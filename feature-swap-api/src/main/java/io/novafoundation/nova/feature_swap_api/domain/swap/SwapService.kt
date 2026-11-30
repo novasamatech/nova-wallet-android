@@ -10,6 +10,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFeeArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgress
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuotePreview
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmissionResult
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
@@ -17,6 +18,16 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+
+enum class SwapAssetRole { PAY, RECEIVE, EITHER }
+
+class SwapRegionUnavailableException : Exception()
+
+class SwapSelectionAvailability(
+    val available: Set<FullChainAssetId>,
+    val compatible: Set<FullChainAssetId>,
+    val regionRestricted: Set<FullChainAssetId>
+)
 
 interface SwapService {
 
@@ -31,7 +42,15 @@ interface SwapService {
 
     suspend fun sync(coroutineScope: CoroutineScope)
 
-    suspend fun assetsAvailableForSwap(computationScope: CoroutineScope): Flow<Set<FullChainAssetId>>
+    suspend fun assetsAvailableForSwap(computationScope: CoroutineScope, role: SwapAssetRole = SwapAssetRole.EITHER): Flow<Set<FullChainAssetId>>
+
+    suspend fun isSelectionCompatible(
+        selected: FullChainAssetId,
+        opposite: FullChainAssetId,
+        selectingPay: Boolean,
+        metaAccountId: Long,
+        scope: CoroutineScope
+    ): Boolean
 
     suspend fun availableSwapDirectionsFor(
         asset: Chain.Asset,
@@ -39,14 +58,17 @@ interface SwapService {
         metaAccountId: Long? = null
     ): Flow<Set<FullChainAssetId>>
 
-    suspend fun availableAssetsForSelection(
-        oppositeAsset: FullChainAssetId,
+    suspend fun selectionAvailability(
+        oppositeAsset: FullChainAssetId?,
         selectingPay: Boolean,
         metaAccountId: Long,
         computationScope: CoroutineScope
-    ): Flow<Set<FullChainAssetId>>
+    ): Flow<SwapSelectionAvailability>
 
     suspend fun hasAvailableSwapDirections(asset: Chain.Asset, computationScope: CoroutineScope): Flow<Boolean>
+
+    // TODO(NW-2502): Once Review supports ExternalSwapQuote, use quote() for both the form and Review and remove preview().
+    suspend fun preview(args: SwapQuoteArgs, computationSharingScope: CoroutineScope): SwapQuotePreview
 
     suspend fun quote(
         args: SwapQuoteArgs,
