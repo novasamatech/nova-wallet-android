@@ -17,6 +17,7 @@ class NetworkApiCreator(
         val retrofit = Retrofit.Builder()
             .client(okHttpClient)
             .baseUrl(customBaseUrl)
+            .addConverterFactory(OneShotRequestConverterFactory)
             .addConverterFactory(ScalarsConverterFactory.create())
             .addConverterFactory(GsonConverterFactory.create())
             .build()

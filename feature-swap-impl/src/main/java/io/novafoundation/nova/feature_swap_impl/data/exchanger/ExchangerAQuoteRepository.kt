@@ -5,7 +5,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmoun
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAQuoteResult
 
 class ExchangerAQuoteRepository(
-    private val source: ExchangerAQuoteSource,
+    private val source: ExchangerASource,
     private val amountConstraints: ExchangerAAmountConstraints
 ) {
 

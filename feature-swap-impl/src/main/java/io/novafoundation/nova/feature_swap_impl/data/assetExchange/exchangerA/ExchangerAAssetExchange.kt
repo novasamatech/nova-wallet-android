@@ -1,5 +1,9 @@
 package io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapRestrictionKind
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import io.novafoundation.nova.common.utils.graph.Path
 import io.novafoundation.nova.common.utils.graph.WeightedEdge
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
@@ -12,6 +16,7 @@ import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.QuotedA
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.AssetExchange
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.FeePaymentProviderOverride
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerASource
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAQuoteRepository
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountPrecisionExceeded
@@ -28,15 +33,24 @@ import javax.inject.Inject
 class ExchangerAAssetExchange @Inject constructor(
     private val catalogue: ExchangerATaoCatalogue,
     private val quotes: ExchangerAQuoteRepository,
-    private val constraints: ExchangerAAmountConstraints
+    private val constraints: ExchangerAAmountConstraints,
+    private val source: ExchangerASource
 ) : AssetExchange.External {
 
     override fun supportsDestination(asset: FullChainAssetId) = asset == ExchangerATaoCatalogue.receiveAsset
 
     override suspend fun sync() = Unit
 
-    override suspend fun availableDirectSwapConnections(): List<SwapGraphEdge> =
-        request { catalogue.availablePairs() }.map { ExchangerAEdge(it) }
+    override suspend fun availableDirectSwapConnections(): List<SwapGraphEdge> = request {
+        val kind = try {
+            source.requireRegionAccess()
+            SwapRestrictionKind.NONE
+        } catch (_: SwapRegionUnavailableException) {
+            SwapRestrictionKind.REGION
+        }
+        val restriction = MutableStateFlow(kind)
+        catalogue.availablePairs().map { ExchangerAEdge(it, restriction) }
+    }
 
     override fun feePaymentOverrides(): List<FeePaymentProviderOverride> = emptyList()
 
@@ -46,13 +60,20 @@ class ExchangerAAssetExchange @Inject constructor(
         block()
     } catch (cancelled: CancellationException) {
         throw cancelled
+    } catch (refusal: SwapRegionUnavailableException) {
+        throw refusal
     } catch (precision: ExchangerAAmountPrecisionExceeded) {
         throw QuoteProviderException.AmountPrecisionExceeded(precision.constraints)
     } catch (error: Exception) {
         throw QuoteProviderException.Unavailable(error)
     }
 
-    private inner class ExchangerAEdge(private val pair: ExchangerASwapPair) : SwapGraphEdge {
+    private inner class ExchangerAEdge(
+        private val pair: ExchangerASwapPair,
+        private val restriction: MutableStateFlow<SwapRestrictionKind>
+    ) : SwapGraphEdge {
+
+        override val restrictionKind: StateFlow<SwapRestrictionKind> = restriction
 
         override val exchangeId = "exchanger-a"
         override val from = pair.assetIn.fullId
@@ -80,8 +101,17 @@ class ExchangerAAssetExchange @Inject constructor(
         override suspend fun quote(amount: Balance, direction: SwapDirection): Balance = quoteAmounts(amount, direction).counterpart
 
         override suspend fun quoteAmounts(amount: Balance, direction: SwapDirection, isIntermediate: Boolean): QuotedAmounts {
+            when (restriction.value) {
+                SwapRestrictionKind.REGION -> throw SwapRegionUnavailableException()
+                SwapRestrictionKind.NONE -> Unit
+            }
             val requestAmount = if (isIntermediate) intermediateAmount(amount, direction) else amount
-            val result = request { quotes.quote(ExchangerAQuoteArgs(pair.assetIn, pair.assetOut, requestAmount, direction)) }
+            val result = try {
+                request { quotes.quote(ExchangerAQuoteArgs(pair.assetIn, pair.assetOut, requestAmount, direction)) }
+            } catch (refused: SwapRegionUnavailableException) {
+                restriction.value = SwapRestrictionKind.REGION
+                throw refused
+            }
             return when (result) {
                 is ExchangerAQuoteResult.OutOfRange -> throw when (result.reason) {
                     ExchangerAQuoteResult.OutOfRange.Reason.BELOW_MINIMUM -> QuoteProviderException.DepositLimit.BelowMinimum(pair.assetIn, result.limits.min)

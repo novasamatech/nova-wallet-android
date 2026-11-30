@@ -3,6 +3,7 @@ package io.novafoundation.nova.feature_swap_impl.data.exchanger
 import io.novafoundation.nova.common.data.network.NetworkApiCreator
 import io.novafoundation.nova.infrastructure.InfrastructureUrlMissingException
 import io.novafoundation.nova.infrastructure.InfrastructureUrls
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -16,13 +17,14 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.HttpException
 
-class ExchangerAQuoteSourceTest {
+class ExchangerASourceTest {
 
     private val payAsset = ExchangerAAssetReference("asset-hub", 1)
 
@@ -84,6 +86,7 @@ class ExchangerAQuoteSourceTest {
         val sent = fixture.backend.requests.single()
         assertEquals("POST", sent.method)
         assertEquals("https://infra.test/v1/exchanger-a/quotes", sent.url.toString())
+        assertFalse(sent.body!!.isOneShot())
         assertEquals(
             """{"from":{"chainId":"asset-hub","assetId":1},"to":{"chainId":"bittensor","assetId":0},"payAmount":"100.000001"}""",
             sent.bodyText()
@@ -204,6 +207,98 @@ class ExchangerAQuoteSourceTest {
         }
     }
 
+    @Test
+    fun `region check distinguishes access refusals from errors on each entry`() = runBlocking {
+        val allowed = Fixture("""{"available":true}""")
+        repeat(2) { allowed.source.requireRegionAccess() }
+        assertEquals(listOf("/v1/exchanger-a/region-check", "/v1/exchanger-a/region-check"), allowed.backend.requests.map { it.url.encodedPath })
+
+        for (fixture in listOf(Fixture("""{"available":false}"""), Fixture(REGION_REFUSAL, status = 451))) {
+            assertTrue(runCatching { fixture.source.requireRegionAccess() }.exceptionOrNull() is SwapRegionUnavailableException)
+        }
+        for (fixture in listOf(Fixture("{}"), Fixture("""{"available":null}"""))) {
+            assertTrue(runCatching { fixture.source.requireRegionAccess() }.exceptionOrNull() is IOException)
+        }
+        for (fixture in listOf(Fixture("", 451), Fixture(REGION_REFUSAL, 403), Fixture("{}", 503))) {
+            val failure = runCatching { fixture.source.requireRegionAccess() }.exceptionOrNull()
+            assertTrue(failure != null && failure !is SwapRegionUnavailableException)
+        }
+    }
+
+    @Test
+    fun `quote and create map a late regional refusal without repeating the request`() = runBlocking {
+        val fixture = Fixture(REGION_REFUSAL, status = 451)
+        val quote = ExchangerAQuoteRequest.pay(payAsset, receiveAsset, "12.34")
+        val order = ExchangerAOrderRequest(payAsset, receiveAsset, "12.34", "recipient", "refund")
+        assertTrue(runCatching { fixture.source.quote(quote) }.exceptionOrNull() is SwapRegionUnavailableException)
+        assertTrue(runCatching { fixture.source.createOrder(order) }.exceptionOrNull() is SwapRegionUnavailableException)
+        assertEquals(listOf("/v1/exchanger-a/quotes", "/v1/exchanger-a/orders"), fixture.backend.requests.map { it.url.encodedPath })
+        assertTrue(fixture.backend.requests.last().body!!.isOneShot())
+    }
+
+    @Test
+    fun `create sends the precise deposit and both addresses in one POST`() = runBlocking {
+        val fixture = Fixture(CREATED_ORDER)
+        val order = fixture.source.createOrder(ExchangerAOrderRequest(payAsset, receiveAsset, "12.34", "recipient", "refund"))
+        assertEquals("0123456789abcd", order.orderId)
+        assertEquals("deposit", order.depositAddress)
+        assertEquals(30, order.pollAfterSeconds)
+        val request = fixture.backend.requests.single()
+        assertEquals("POST", request.method)
+        assertTrue(request.body!!.isOneShot())
+        assertEquals("""{"from":{"chainId":"asset-hub","assetId":1},"to":{"chainId":"bittensor","assetId":0},"payAmount":"12.34","payoutAddress":"recipient","refundAddress":"refund"}""", request.bodyText())
+    }
+
+    @Test
+    fun `create distinguishes a zero polling delay from a missing delay`() = runBlocking {
+        val request = ExchangerAOrderRequest(payAsset, receiveAsset, "12.34", "recipient", "refund")
+        val terminal = CREATED_ORDER.replace("awaiting_deposit", "completed").replace(":30,", ":0,")
+        assertEquals(0, Fixture(terminal).source.createOrder(request).pollAfterSeconds)
+
+        for (json in listOf(CREATED_ORDER.replace("\"pollAfterSeconds\":30,", ""), CREATED_ORDER.replace(":30,", ":null,"))) {
+            val fixture = Fixture(json)
+            assertTrue(runCatching { fixture.source.createOrder(request) }.exceptionOrNull() is IOException)
+            assertEquals(1, fixture.backend.requests.size)
+        }
+    }
+
+    @Test
+    fun `order status stays readable without a region check and validates the path segment`() = runBlocking {
+        val id = "0123456789abcd"
+        val fixture = Fixture("""{"orderId":"$id","state":"on_hold","pollAfterSeconds":300,"payAmount":{"expected":"12.34","actual":"12.34"},"receiveAmount":{"expected":"0.1","actual":null},"refund":{"amount":null,"txHash":null}}""")
+        assertTrue(runCatching { fixture.source.orderStatus("../orders") }.exceptionOrNull() is IllegalArgumentException)
+        val status = fixture.source.orderStatus(id)
+        assertEquals("on_hold", status.state)
+        assertEquals("12.34", status.payAmount.actual)
+        assertNull(status.receiveAmount.actual)
+        assertNull(status.refund.txHash)
+        val request = fixture.backend.requests.single()
+        assertEquals("GET", request.method)
+        assertEquals("/v1/exchanger-a/orders/$id", request.url.encodedPath)
+        assertTrue(request.cacheControl.noStore)
+    }
+
+    @Test
+    fun `status requires both amount objects and the refund object`() = runBlocking {
+        val id = "0123456789abcd"
+        val details = mapOf("payAmount" to "{}", "receiveAmount" to "{}", "refund" to "{}")
+        for (missing in details.keys) {
+            val fields = (details - missing).map { (key, value) -> "\"$key\":$value" }.joinToString(",")
+            val fixture = Fixture("""{"orderId":"$id","state":"on_hold",$fields}""")
+            assertTrue(runCatching { fixture.source.orderStatus(id) }.exceptionOrNull() is IOException)
+        }
+    }
+
+    @Test
+    fun `incomplete create response is never retried and status must identify the requested order`() = runBlocking {
+        val fixture = Fixture("""{"orderId":"abcdef01234567","state":"awaiting_deposit"}""")
+        val order = ExchangerAOrderRequest(payAsset, receiveAsset, "1", "recipient", "refund")
+        assertTrue(runCatching { fixture.source.createOrder(order) }.exceptionOrNull() is IOException)
+        assertEquals(1, fixture.backend.requests.size)
+        assertTrue(runCatching { fixture.source.orderStatus("0123456789abcd") }.exceptionOrNull() is IOException)
+        assertEquals(2, fixture.backend.requests.size)
+    }
+
     private class Fixture(
         body: String,
         status: Int = 200,
@@ -218,7 +313,9 @@ class ExchangerAQuoteSourceTest {
 
         private val api = apiCreator.create(ExchangerAApi::class.java)
 
-        val source = ExchangerAQuoteSource(api, urls)
+        private val gson = com.google.gson.Gson()
+
+        val source = ExchangerASource(api, urls, gson)
     }
 
     private class Backend(private val body: String, private val status: Int) : Interceptor {
@@ -245,6 +342,10 @@ class ExchangerAQuoteSourceTest {
     }
 
     companion object {
+
+        private const val REGION_REFUSAL = """{"error":{"code":"region_unavailable","message":"Unavailable"}}"""
+
+        private const val CREATED_ORDER = """{"orderId":"0123456789abcd","state":"awaiting_deposit","pollAfterSeconds":30,"depositAddress":"deposit","payAmount":"12.34","receiveAmount":"0.1","payoutAddress":"recipient","refundAddress":"refund"}"""
 
         private val QUOTE = """
             {"kind":"quote","payAmount":"100.000001","receiveAmount":"0.0421139",

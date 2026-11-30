@@ -1,10 +1,18 @@
 package io.novafoundation.nova.feature_swap_api.domain.model
 
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import io.novafoundation.nova.common.utils.graph.Graph
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.QuotableEdge
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 
+enum class SwapRestrictionKind { NONE, REGION }
+
+private val unrestricted: StateFlow<SwapRestrictionKind> = MutableStateFlow(SwapRestrictionKind.NONE)
+
 interface SwapGraphEdge : QuotableEdge {
+
+    val restrictionKind: StateFlow<SwapRestrictionKind> get() = unrestricted
 
     /** Stable exchange identifier used to restore a reviewed route from navigation arguments. */
     val exchangeId: String

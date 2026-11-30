@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.di
 
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerATaoCatalogue
+import com.google.gson.Gson
 import dagger.Module
 import dagger.Provides
 import io.novafoundation.nova.common.data.network.NetworkApiCreator
@@ -8,7 +9,7 @@ import io.novafoundation.nova.common.di.scope.FeatureScope
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAApi
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAAssetsRepository
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAQuoteRepository
-import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAQuoteSource
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerASource
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.RealExchangerATaoCatalogue
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
@@ -20,7 +21,7 @@ class ExchangerAModule {
 
     @Provides
     @FeatureScope
-    fun provideExchangerAAssetsRepository(source: ExchangerAQuoteSource, chainRegistry: ChainRegistry): ExchangerAAssetsRepository {
+    fun provideExchangerAAssetsRepository(source: ExchangerASource, chainRegistry: ChainRegistry): ExchangerAAssetsRepository {
         return ExchangerAAssetsRepository(source, chainRegistry)
     }
 
@@ -38,7 +39,7 @@ class ExchangerAModule {
 
     @Provides
     @FeatureScope
-    fun provideExchangerAQuoteRepository(source: ExchangerAQuoteSource, amountConstraints: ExchangerAAmountConstraints): ExchangerAQuoteRepository {
+    fun provideExchangerAQuoteRepository(source: ExchangerASource, amountConstraints: ExchangerAAmountConstraints): ExchangerAQuoteRepository {
         return ExchangerAQuoteRepository(source, amountConstraints)
     }
 
@@ -50,7 +51,7 @@ class ExchangerAModule {
 
     @Provides
     @FeatureScope
-    fun provideExchangerAQuoteSource(api: ExchangerAApi, infrastructureUrls: InfrastructureUrls): ExchangerAQuoteSource {
-        return ExchangerAQuoteSource(api, infrastructureUrls)
+    fun provideExchangerASource(api: ExchangerAApi, infrastructureUrls: InfrastructureUrls, gson: Gson): ExchangerASource {
+        return ExchangerASource(api, infrastructureUrls, gson)
     }
 }

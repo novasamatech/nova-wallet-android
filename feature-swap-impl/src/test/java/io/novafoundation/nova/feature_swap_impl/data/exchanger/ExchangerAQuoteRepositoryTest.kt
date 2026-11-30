@@ -33,7 +33,7 @@ class ExchangerAQuoteRepositoryTest {
 
     private val assetOut = asset("bittensor", 0, 9)
 
-    private val source = mock(ExchangerAQuoteSource::class.java)
+    private val source = mock(ExchangerASource::class.java)
 
     private val amountConstraints = ExchangerAAmountConstraints()
 

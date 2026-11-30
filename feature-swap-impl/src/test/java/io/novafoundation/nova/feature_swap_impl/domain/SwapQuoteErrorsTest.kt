@@ -1,6 +1,11 @@
 package io.novafoundation.nova.feature_swap_impl.domain
 
 import io.novafoundation.nova.feature_swap_api.domain.model.OnChainSwapEdge
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapRestrictionKind
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapFlowSession
+import io.novafoundation.nova.feature_swap_impl.domain.swap.RealSwapService.Companion.externalConnections
+import kotlinx.coroutines.plus
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
 import io.novafoundation.nova.feature_swap_impl.domain.swap.outputCommission
 import io.novafoundation.nova.feature_swap_impl.domain.swap.operationPrototypes
@@ -11,6 +16,7 @@ import io.novafoundation.nova.feature_swap_core_api.data.paths.PathFeeEstimator
 import io.novafoundation.nova.feature_swap_core_api.data.paths.model.PathRoughFeeEstimation
 import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedEdge
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerASource
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAQuoteRepository
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAPayLimits
@@ -42,10 +48,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
 import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.times
 import org.mockito.Mockito.mockStatic
 
 class SwapQuoteErrorsTest {
@@ -101,11 +110,50 @@ class SwapQuoteErrorsTest {
     }
 
     @Test
+    fun `a provider refusal blocks all its pairs until the next directions load`() = runBlocking<Unit> {
+        val catalogue = mock(ExchangerATaoCatalogue::class.java)
+        val quotes = mock(ExchangerAQuoteRepository::class.java)
+        val source = mock(ExchangerASource::class.java)
+        val constraints = ExchangerAAmountConstraints()
+        val exchange = ExchangerAAssetExchange(catalogue, quotes, constraints, source)
+        val pairs = listOf(ExchangerASwapPair(input, output), ExchangerASwapPair(asset(1), output))
+        `when`(catalogue.availablePairs()).thenReturn(pairs)
+        var blockedAtEntry = false
+        `when`(source.requireRegionAccess()).thenAnswer {
+            if (blockedAtEntry) throw SwapRegionUnavailableException()
+            Unit
+        }
+        val formScope = this + SwapFlowSession("first")
+        val pickerScope = this + SwapFlowSession("first")
+        val open = cache.externalConnections(formScope).getOrCompute(exchange)
+        assertEquals(listOf(SwapRestrictionKind.NONE, SwapRestrictionKind.NONE), open.map { it.restrictionKind.value })
+
+        val refused = SwapRegionUnavailableException()
+        `when`(quotes.quote(any())).thenAnswer { throw refused }
+        assertSame(refused, runCatching { open.first().quote(BigInteger.ONE, SwapDirection.SPECIFIED_IN) }.exceptionOrNull())
+        val cached = cache.externalConnections(pickerScope).getOrCompute(exchange)
+        assertEquals(listOf(SwapRestrictionKind.REGION, SwapRestrictionKind.REGION), cached.map { it.restrictionKind.value })
+        val secondFailure = runCatching { cached.last().quote(BigInteger.ONE, SwapDirection.SPECIFIED_IN) }.exceptionOrNull()
+        assertTrue(secondFailure is SwapRegionUnavailableException)
+        verify(quotes).quote(any())
+        verify(source).requireRegionAccess()
+
+        blockedAtEntry = true
+        val denied = cache.externalConnections(this + SwapFlowSession("second")).getOrCompute(exchange)
+        assertEquals(listOf(SwapRestrictionKind.REGION, SwapRestrictionKind.REGION), denied.map { it.restrictionKind.value })
+        blockedAtEntry = false
+        val reopened = cache.externalConnections(this + SwapFlowSession("third")).getOrCompute(exchange)
+        assertEquals(listOf(SwapRestrictionKind.NONE, SwapRestrictionKind.NONE), reopened.map { it.restrictionKind.value })
+        verify(source, times(3)).requireRegionAccess()
+    }
+
+    @Test
     fun `deposit limits on a receive quote are reported in the deposit asset`() = runBlocking<Unit> {
         val catalogue = mock(ExchangerATaoCatalogue::class.java)
         val quotes = mock(ExchangerAQuoteRepository::class.java)
+        val source = mock(ExchangerASource::class.java)
         `when`(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(input, output)))
-        val edge = ExchangerAAssetExchange(catalogue, quotes, ExchangerAAmountConstraints()).availableDirectSwapConnections().single()
+        val edge = ExchangerAAssetExchange(catalogue, quotes, ExchangerAAmountConstraints(), source).availableDirectSwapConnections().single()
 
         suspend fun quoteWithLimit(reason: ExchangerAQuoteResult.OutOfRange.Reason, maximum: BigInteger?): Throwable? {
             val args = ExchangerAQuoteArgs(input, output, BigInteger.TEN, SwapDirection.SPECIFIED_OUT)
@@ -131,8 +179,9 @@ class SwapQuoteErrorsTest {
         `when`(bridge.precision).thenReturn(10.asPrecision())
         val catalogue = mock(ExchangerATaoCatalogue::class.java)
         val quotes = mock(ExchangerAQuoteRepository::class.java)
+        val source = mock(ExchangerASource::class.java)
         val constraints = ExchangerAAmountConstraints()
-        val exchange = ExchangerAAssetExchange(catalogue, quotes, constraints)
+        val exchange = ExchangerAAssetExchange(catalogue, quotes, constraints, source)
         `when`(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(bridge, output)))
         val terminal = exchange.availableDirectSwapConnections().single()
         val prefix = object : QuotableEdge {

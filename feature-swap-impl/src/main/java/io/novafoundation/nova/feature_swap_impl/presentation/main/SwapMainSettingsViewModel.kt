@@ -1,5 +1,11 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapFlowSession
+import io.novafoundation.nova.common.utils.childScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.plus
+import kotlinx.coroutines.cancel
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import io.novafoundation.nova.feature_swap_impl.presentation.main.QuotingState.Loaded.PreviewOnly
 import io.novafoundation.nova.feature_swap_impl.presentation.main.QuotingState.Loaded.ReadyForReview
 import io.novafoundation.nova.feature_swap_impl.domain.swap.QuoteProviderException
@@ -196,6 +202,10 @@ class SwapMainSettingsViewModel(
 
     private val swapFlowScope = viewModelScope
 
+    private var session = SwapFlowSession()
+
+    private var directionsScope = openDirectionsScope(session)
+
     private val isTab = when (display) {
         SwapFormDisplay.TAB -> true
         SwapFormDisplay.STANDALONE -> false
@@ -249,7 +259,7 @@ class SwapMainSettingsViewModel(
     val quoteFailed = quotingState.map { state ->
         when (state) {
             is QuotingState.Error -> when (state.error) {
-                is SwapQuoteException, is QuoteProviderException.AmountPrecisionExceeded -> false
+                is SwapQuoteException, is QuoteProviderException.AmountPrecisionExceeded, is SwapRegionUnavailableException -> false
                 else -> true
             }
             QuotingState.Default, QuotingState.Loading, is QuotingState.Loaded, is QuotingState.PayLimit -> false
@@ -267,6 +277,7 @@ class SwapMainSettingsViewModel(
                 is QuoteProviderException.AmountPrecisionExceeded -> with(error.constraints) {
                     resourceManager.getString(R.string.swap_quote_amount_precision, maxIntegerDigits, maxFractionDigits)
                 }
+                is SwapRegionUnavailableException -> resourceManager.getString(R.string.swap_region_unavailable)
                 SwapQuoteException.NoRoute -> resourceManager.getString(R.string.swap_error_pair_not_supported)
                 SwapQuoteException.NotEnoughLiquidity -> null // Displayed beside the amount field.
                 else -> resourceManager.getString(R.string.swap_quote_failed)
@@ -443,8 +454,6 @@ class SwapMainSettingsViewModel(
             entryPayload.value = retry
         }.launchIn(viewModelScope)
 
-        launch { swapInteractor.warmUpSwapCommonlyUsedChains(swapFlowScope) }
-
         handleInputChanges(amountInInput, SwapSettings::assetIn, SwapDirection.SPECIFIED_IN)
         handleInputChanges(amountOutInput, SwapSettings::assetOut, SwapDirection.SPECIFIED_OUT)
 
@@ -467,8 +476,17 @@ class SwapMainSettingsViewModel(
         if (entryPayload.value === payload) return
 
         analyticsService.track(AnalyticsEvent.SwapScreenOpened(payload.source.toAnalyticsSource()))
+        directionsScope.cancel()
+        session = SwapFlowSession()
+        directionsScope = openDirectionsScope(session)
         chart.onEntry(collapsed = payload.collapseChartOnEntry())
         entryPayload.value = payload
+    }
+
+    private fun openDirectionsScope(session: SwapFlowSession): CoroutineScope {
+        val scope = viewModelScope.childScope() + session
+        scope.launch { swapInteractor.warmUpSwapCommonlyUsedChains(scope) }
+        return scope
     }
 
     private fun selectToken(selectingPay: Boolean) = launchUnit {
@@ -479,7 +497,7 @@ class SwapMainSettingsViewModel(
         val requestId = UUID.randomUUID().toString()
         selectionRequestId = requestId
         tokenSelectionCommunicator.openRequest(
-            SwapTokenSelectionCommunicator.Request(requestId, selectingPay, opposite?.toAssetPayload(), selected?.toAssetPayload(), metaAccountId)
+            SwapTokenSelectionCommunicator.Request(requestId, selectingPay, opposite?.toAssetPayload(), selected?.toAssetPayload(), metaAccountId, session.id)
         )
     }
 
@@ -860,7 +878,7 @@ class SwapMainSettingsViewModel(
                 val refreshOnChain = when (state) {
                     is ReadyForReview -> true
                     is QuotingState.Error -> when (state.error) {
-                        is QuoteProviderException -> false
+                        is QuoteProviderException, is SwapRegionUnavailableException -> false
                         else -> true
                     }
                     QuotingState.Default, QuotingState.Loading, is PreviewOnly, is QuotingState.PayLimit -> false
@@ -893,7 +911,7 @@ class SwapMainSettingsViewModel(
                     if (BuildConfig.DEBUG) {
                         Log.d("Swaps", "Quote requested: origin=$origin, direction=${swapQuoteArgs.swapDirection}, amountPlanks=${swapQuoteArgs.amount}")
                     }
-                    swapInteractor.preview(swapQuoteArgs, swapFlowScope).toQuotingState(swapQuoteArgs, origin, settings)
+                    swapInteractor.preview(swapQuoteArgs, directionsScope).toQuotingState(swapQuoteArgs, origin, settings)
                 } ?: QuotingState.Error(IOException("Swap quote timed out"))
             } catch (cancelled: CancellationException) {
                 throw cancelled

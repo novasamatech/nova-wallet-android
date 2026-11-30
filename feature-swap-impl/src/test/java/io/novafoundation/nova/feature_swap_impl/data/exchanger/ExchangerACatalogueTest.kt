@@ -24,7 +24,7 @@ class ExchangerACatalogueTest {
 
     private val gson = Gson()
 
-    private val source = mock(ExchangerAQuoteSource::class.java)
+    private val source = mock(ExchangerASource::class.java)
 
     private val registry = mock(ChainRegistry::class.java)
 

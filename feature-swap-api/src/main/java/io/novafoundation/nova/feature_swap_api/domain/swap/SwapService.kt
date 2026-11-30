@@ -21,6 +21,14 @@ import kotlinx.coroutines.flow.Flow
 
 enum class SwapAssetRole { PAY, RECEIVE, EITHER }
 
+class SwapRegionUnavailableException : Exception()
+
+class SwapSelectionAvailability(
+    val available: Set<FullChainAssetId>,
+    val compatible: Set<FullChainAssetId>,
+    val regionRestricted: Set<FullChainAssetId>
+)
+
 interface SwapService {
 
     suspend fun resolveRoute(
@@ -36,7 +44,13 @@ interface SwapService {
 
     suspend fun assetsAvailableForSwap(computationScope: CoroutineScope, role: SwapAssetRole = SwapAssetRole.EITHER): Flow<Set<FullChainAssetId>>
 
-    suspend fun canSwap(pay: FullChainAssetId, receive: FullChainAssetId, metaAccountId: Long, scope: CoroutineScope): Boolean
+    suspend fun isSelectionCompatible(
+        selected: FullChainAssetId,
+        opposite: FullChainAssetId,
+        selectingPay: Boolean,
+        metaAccountId: Long,
+        scope: CoroutineScope
+    ): Boolean
 
     suspend fun availableSwapDirectionsFor(
         asset: Chain.Asset,
@@ -44,12 +58,12 @@ interface SwapService {
         metaAccountId: Long? = null
     ): Flow<Set<FullChainAssetId>>
 
-    suspend fun availableAssetsForSelection(
-        oppositeAsset: FullChainAssetId,
+    suspend fun selectionAvailability(
+        oppositeAsset: FullChainAssetId?,
         selectingPay: Boolean,
         metaAccountId: Long,
         computationScope: CoroutineScope
-    ): Flow<Set<FullChainAssetId>>
+    ): Flow<SwapSelectionAvailability>
 
     suspend fun hasAvailableSwapDirections(asset: Chain.Asset, computationScope: CoroutineScope): Flow<Boolean>
 

@@ -6,7 +6,7 @@ import io.novafoundation.nova.runtime.multiNetwork.enabledChainById
 import java.io.IOException
 
 class ExchangerAAssetsRepository(
-    private val source: ExchangerAQuoteSource,
+    private val source: ExchangerASource,
     private val chainRegistry: ChainRegistry
 ) {
 

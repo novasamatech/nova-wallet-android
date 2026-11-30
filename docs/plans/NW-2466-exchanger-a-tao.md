@@ -8,9 +8,11 @@
 - [x] Проверить маршруты, лимиты, недоступность провайдера и обычные свапы тестами и сборкой.
 - [ ] NW-2502 — Когда экран подтверждения начнёт обрабатывать `ExternalSwapQuote`, перевести форму и подтверждение на общий `quote()`. Удалить `preview()` из `SwapService` и `SwapInteractor`, затем убрать оставшийся без вызовов код временной интеграции. Проверить оба типа котировок.
 
-Это часть NW-2500. Отдельно остаются проверка доступа по региону, транспорт создания и статуса ордера и проверка на устройстве.
+- [x] NW-2500 — Проверять регион перед показом направлений провайдера. Недоступные по региону токены видны в общей группе Unavailable, нажатие объясняет причину. Загруженные направления всех провайдеров участвуют в одном поиске маршрута.
+- [x] NW-2500 — Добавить в Android-клиент создание ордера и чтение статуса по ID. Подключение кнопки Confirm к созданию ордера относится к NW-2503. Чтение статуса работает вне региональной проверки, чтобы история могла сопровождать ранее созданные ордера.
+- [ ] Проверить на устройстве с dev-бэкендом, включая отказ на стороне Cloudflare после выкладки NW-2525.
 
-Проверено локально 25 ноября: debug APK и ktlint, 241 модульный тест прошёл, существующий тест производительности графа пропущен. Проверки котировки использовали тестовые ответы провайдера.
+Проверено локально 26 ноября. Debug APK собран, ktlint прошёл. В модулях свапов, выбора активов и тестах фильтра ввода прошёл 261 JVM-тест. Региональный отказ, нажатие недоступного токена и операции клиента проверены с тестовыми ответами.
 Для ревью по порядку: `ExchangerAAssetExchange.kt` → `RealSwapService.kt` → `SwapTokenSelectionInteractor.kt`.
 
 Agreed scope on 2026-11-24. Android implementation starts from `origin/master`
@@ -123,9 +125,12 @@ and OpenAPI when implementing transport.
 - The current client contract supplies pollAfterSeconds, while Jira mentions
   approximately 10 seconds. Proposed implementation follows server intervals;
   resolve this discrepancy before finalizing polling behavior.
-- The current contract describes HTTP 451 / region_unavailable; the newer
-  access-check task describes indirect Cloudflare signals. Do not guess that
-  endpoint or classify every HTTP refusal as a country restriction.
+- NW-2524 merged in infrastructure PR #92. On each swap form opening Android calls
+  `GET /v1/exchanger-a/region-check`. An explicit `available: false` or HTTP
+  451 with `error.code = region_unavailable` establishes a region refusal.
+  The form and its picker reuse the same external edges. A regional refusal on a quote
+  marks all edges from that provider for this opening. Other failures leave on-chain routes available. Quotes and order creation can
+  also report the refusal. Order status uses its own unrestricted endpoint.
 
 ## Progress
 

@@ -3251,6 +3251,8 @@ claimed</string>
     <string name="swap_select_other_tokens">Other tokens</string>
     <string name="swap_select_not_swappable">Not swappable with %s</string>
     <string name="swap_select_loading_error">Could not load tokens. Please try again.</string>
+    <string name="swap_select_unavailable">Unavailable</string>
+    <string name="swap_region_unavailable">Swaps through this provider are unavailable in your region.</string>
     <string name="swap_select_route_error">Could not check this swap pair. Please try again.</string>
     <plurals name="swap_select_network_count">
         <item quantity="one">%d network</item>

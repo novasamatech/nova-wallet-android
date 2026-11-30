@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_assets.domain.swap
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapRestrictionKind
 import io.novafoundation.nova.common.utils.flowOfAll
 import io.novafoundation.nova.common.utils.applyFilter
 import io.novafoundation.nova.feature_assets.domain.assets.search.AssetSearchUseCase
@@ -7,7 +8,7 @@ import io.novafoundation.nova.feature_assets.domain.common.AssetWithNetwork
 import io.novafoundation.nova.feature_assets.domain.common.getTokenAssetBaseComparator
 import io.novafoundation.nova.feature_assets.domain.common.totalWithOffChain
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapService
-import io.novafoundation.nova.feature_swap_api.domain.swap.SwapAssetRole
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapSelectionAvailability
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.feature_wallet_api.domain.model.Asset
 import io.novafoundation.nova.runtime.ext.fullId
@@ -22,9 +23,9 @@ import io.novafoundation.nova.runtime.multiNetwork.enabledChainsFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import io.novasama.substrate_sdk_android.hash.isPositive
 
@@ -37,15 +38,13 @@ class SwapTokenSelectionInteractor(
 ) {
 
     fun observe(metaAccountId: Long, opposite: FullChainAssetId?, selectingPay: Boolean, scope: CoroutineScope): Flow<SwapTokenSelectionData> {
-        val selectionAssetsFlow = observeAvailableCatalogue(scope, selectingPay)
-            .flatMapLatest { catalogue -> observeWalletAssets(metaAccountId, catalogue) }
-        val compatibleAssetIdsFlow = observeCompatibleAssetIds(opposite, selectingPay, metaAccountId, scope)
-
-        return combine(
-            selectionAssetsFlow,
-            compatibleAssetIdsFlow
-        ) { selectionAssets, compatibleAssetIds ->
-            mapSelectionData(selectionAssets, compatibleAssetIds, opposite)
+        val availability = flowOfAll { swapService.selectionAvailability(opposite, selectingPay, metaAccountId, scope) }
+        return combine(chainRegistry.enabledChainsFlow(), availability) { chains, selection ->
+            mapCatalogue(chains, selection)
+        }.flatMapLatest { catalogue ->
+            observeWalletAssets(metaAccountId, catalogue).map { walletAssets ->
+                mapSelectionData(walletAssets, catalogue.availability, opposite)
+            }
         }
     }
 
@@ -84,31 +83,17 @@ class SwapTokenSelectionInteractor(
     ): Boolean = withContext(Dispatchers.Default) {
         if (opposite == null) return@withContext false
 
-        val payAssetId = if (selectingPay) selected else opposite
-        val receiveAssetId = if (selectingPay) opposite else selected
-        !swapService.canSwap(payAssetId, receiveAssetId, metaAccountId, scope)
+        !swapService.isSelectionCompatible(selected, opposite, selectingPay, metaAccountId, scope)
     }
 
-    private fun observeAvailableCatalogue(scope: CoroutineScope, selectingPay: Boolean): Flow<SwapSelectionCatalogue> {
-        val role = if (selectingPay) SwapAssetRole.PAY else SwapAssetRole.RECEIVE
-        val supportedAssetIdsFlow = flowOfAll { swapService.assetsAvailableForSwap(scope, role) }
-
-        return combine(
-            chainRegistry.enabledChainsFlow(),
-            supportedAssetIdsFlow
-        ) { enabledChains, supportedAssetIds ->
-            mapCatalogue(enabledChains, supportedAssetIds)
-        }
-    }
-
-    private fun mapCatalogue(enabledChains: List<Chain>, supportedAssetIds: Set<FullChainAssetId>): SwapSelectionCatalogue {
+    private fun mapCatalogue(enabledChains: List<Chain>, availability: SwapSelectionAvailability): SwapSelectionCatalogue {
         val chainFilter = filterFactory.createChainFilter(enabledChains)
         val availableChains = enabledChains.applyFilter(chainFilter)
         val assetConfigurations = availableChains
             .flatMap { it.assets }
-            .filter { it.fullId in supportedAssetIds }
+            .filter { it.fullId in availability.available || it.fullId in availability.regionRestricted }
 
-        return SwapSelectionCatalogue(availableChains, assetConfigurations)
+        return SwapSelectionCatalogue(availableChains, assetConfigurations, availability)
     }
 
     private fun observeWalletAssets(metaAccountId: Long, catalogue: SwapSelectionCatalogue): Flow<SwapSelectionAssets> {
@@ -131,24 +116,9 @@ class SwapTokenSelectionInteractor(
         }
     }
 
-    private fun observeCompatibleAssetIds(
-        oppositeAssetId: FullChainAssetId?,
-        selectingPay: Boolean,
-        metaAccountId: Long,
-        scope: CoroutineScope
-    ): Flow<Set<FullChainAssetId>> {
-        return flowOfAll {
-            if (oppositeAssetId == null) {
-                flowOf(emptySet())
-            } else {
-                swapService.availableAssetsForSelection(oppositeAssetId, selectingPay, metaAccountId, scope)
-            }
-        }
-    }
-
     private fun mapSelectionData(
         selectionAssets: SwapSelectionAssets,
-        compatibleAssetIds: Set<FullChainAssetId>,
+        availability: SwapSelectionAvailability,
         oppositeAssetId: FullChainAssetId?
     ): SwapTokenSelectionData {
         val oppositeAssetFilter = filterFactory.createOppositeAssetFilter(oppositeAssetId)
@@ -158,7 +128,8 @@ class SwapTokenSelectionInteractor(
         return SwapTokenSelectionData(
             assets = selectableAssets,
             chains = selectionAssets.chains.filter { it.id in selectableChainIds },
-            compatible = compatibleAssetIds,
+            compatible = availability.compatible,
+            regionRestricted = availability.regionRestricted,
             hasOpposite = oppositeAssetId != null,
             oppositeSymbol = findOppositeSymbol(selectionAssets.chains, oppositeAssetId)
         )
@@ -201,6 +172,7 @@ class SwapTokenSelectionInteractor(
         val isIncompatible = data.hasOpposite && asset.token.configuration.fullId !in data.compatible
 
         return when {
+            asset.token.configuration.fullId in data.regionRestricted -> SwapTokenSection.UNAVAILABLE
             isIncompatible -> SwapTokenSection.INCOMPATIBLE
             asset.totalInPlanks.isPositive() -> SwapTokenSection.YOUR_TOKENS
             else -> SwapTokenSection.OTHER_TOKENS
@@ -208,7 +180,11 @@ class SwapTokenSelectionInteractor(
     }
 }
 
-private class SwapSelectionCatalogue(val chains: List<Chain>, val assetConfigurations: List<Chain.Asset>)
+private class SwapSelectionCatalogue(
+    val chains: List<Chain>,
+    val assetConfigurations: List<Chain.Asset>,
+    val availability: SwapSelectionAvailability
+)
 
 private class SwapSelectionAssets(val chains: List<Chain>, val assets: List<Asset>)
 
@@ -217,9 +193,13 @@ class SwapTokenSelectionData(
     val chains: List<Chain>,
     val compatible: Set<FullChainAssetId>,
     val hasOpposite: Boolean,
-    val oppositeSymbol: String? = null
-)
+    val oppositeSymbol: String? = null,
+    val regionRestricted: Set<FullChainAssetId> = emptySet()
+) {
+    internal fun restrictionKind(id: FullChainAssetId): SwapRestrictionKind =
+        if (id in regionRestricted) SwapRestrictionKind.REGION else SwapRestrictionKind.NONE
+}
 
-enum class SwapTokenSection { YOUR_TOKENS, OTHER_TOKENS, INCOMPATIBLE }
+enum class SwapTokenSection { YOUR_TOKENS, OTHER_TOKENS, INCOMPATIBLE, UNAVAILABLE }
 
 private const val BIFROST_POLKADOT = "262e1b2ad728475fd6fe88e62d34c200abe6fd693931ddad144059b1eb884e5b"

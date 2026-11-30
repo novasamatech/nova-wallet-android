@@ -1,5 +1,11 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+class ExchangerARegionRemote(val available: Boolean?)
+
+internal class ExchangerAErrorEnvelope(val error: Error?) {
+    class Error(val code: String?)
+}
+
 class ExchangerAAssetsRemote(
     val assets: List<ExchangerAAssetRemote?>?
 )

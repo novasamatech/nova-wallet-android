@@ -9,6 +9,7 @@ import io.novafoundation.nova.common.utils.images.asUrlIcon
 import io.novafoundation.nova.feature_assets.R
 import io.novafoundation.nova.feature_assets.domain.common.AssetWithNetwork
 import io.novafoundation.nova.feature_assets.domain.swap.SwapTokenSection
+import io.novafoundation.nova.feature_assets.domain.swap.SwapTokenSelectionData
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.AmountFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatAmountToAmountModel
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.AmountConfig
@@ -31,7 +32,7 @@ class SwapTokenSelectionFormatter(
 
     internal fun tokens(
         groups: Map<SwapTokenSection, List<AssetWithNetwork>>,
-        oppositeSymbol: String?,
+        data: SwapTokenSelectionData,
         selected: FullChainAssetId?
     ): List<Any> = groups.toListWithHeaders(
         keyMapper = { section, _ ->
@@ -39,7 +40,8 @@ class SwapTokenSelectionFormatter(
                 when (section) {
                     SwapTokenSection.YOUR_TOKENS -> resourceManager.getString(R.string.swap_select_your_tokens)
                     SwapTokenSection.OTHER_TOKENS -> resourceManager.getString(R.string.swap_select_other_tokens)
-                    SwapTokenSection.INCOMPATIBLE -> resourceManager.getString(R.string.swap_select_not_swappable, oppositeSymbol.orEmpty())
+                    SwapTokenSection.UNAVAILABLE -> resourceManager.getString(R.string.swap_select_unavailable)
+                    SwapTokenSection.INCOMPATIBLE -> resourceManager.getString(R.string.swap_select_not_swappable, data.oppositeSymbol.orEmpty())
                 }
             )
         },
@@ -58,6 +60,7 @@ class SwapTokenSelectionFormatter(
                     null
                 },
                 networkIcon = network(item.chain, false).icon,
+                restrictionKind = data.restrictionKind(id),
                 selected = id == selected
             )
         }
