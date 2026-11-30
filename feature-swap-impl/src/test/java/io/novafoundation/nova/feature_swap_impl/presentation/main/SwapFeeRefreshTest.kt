@@ -1,14 +1,12 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
-import io.novafoundation.nova.feature_swap_impl.presentation.main.QuotingState.Loaded.PreviewOnly
-import io.novafoundation.nova.feature_swap_impl.presentation.main.QuotingState.Loaded.ReadyForReview
 import io.novafoundation.nova.common.utils.Fraction
 import io.novafoundation.nova.common.utils.Fraction.Companion.percents
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionEstimate
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
+import io.novafoundation.nova.feature_swap_api.domain.model.OnChainSwapEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
-import io.novafoundation.nova.feature_swap_api.domain.model.ExternalSwapQuote
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
 import io.novafoundation.nova.feature_swap_api.presentation.state.DEFAULT_SLIPPAGE
 import io.novafoundation.nova.feature_swap_api.presentation.state.SwapSettings
@@ -32,9 +30,13 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.Mockito.`when`
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
+import io.novafoundation.nova.feature_swap_api.domain.model.routeId
 import org.mockito.Mockito.mock
 import java.math.BigInteger
 import kotlin.time.Duration
@@ -48,7 +50,7 @@ class SwapFeeRefreshTest {
 
     private val token = mock(Token::class.java)
 
-    private val edge = mock(SwapGraphEdge::class.java)
+    private val edge = mock(OnChainSwapEdge::class.java)
 
     private val swapFee = mock(SwapFee::class.java)
 
@@ -66,10 +68,39 @@ class SwapFeeRefreshTest {
         quoteState.value = loadedQuote()
         runCurrent()
         advanceTimeBy(100)
-        quoteState.value = PreviewOnly(mock(ExternalSwapQuote::class.java))
-        advanceTimeBy(2_000)
+        val deposit = mock(SwapGraphEdge::class.java)
+        val mixed = loadedQuote(route = listOf(edge, deposit))
+        assertSame(quoteState.value, quoteState.value.readyForReviewOrNull())
+        assertEquals(SwapFormDetails.ON_CHAIN, quoteState.value.formDetails())
+        assertEquals(SwapFormDetails.EXTERNAL, mixed.formDetails())
+        assertEquals(SwapFormDetails.HIDDEN, QuotingState.Default.formDetails())
+        assertNull(QuotingState.Loading.formDetails())
+        assertNull(mixed.readyForReviewOrNull())
+        assertNull(loadedQuote(route = listOf(deposit)).readyForReviewOrNull())
+        quoteState.value = mixed
+        advanceTimeBy(4_000)
         runCurrent()
-        assertTrue(startedAt.isEmpty())
+        assertEquals(listOf(400L), startedAt)
+        assertSame(mixed, completedFees.single().quote)
+    }
+
+    @Test
+    fun `a fee for an on-chain route does not match the same pair through an external exchange`() {
+        val pay = FullChainAssetId("a", 0)
+        val receive = FullChainAssetId("b", 0)
+        val external = mock(SwapGraphEdge::class.java)
+        for (step in listOf(edge, external)) {
+            `when`(step.from).thenReturn(pay)
+            `when`(step.to).thenReturn(receive)
+        }
+        `when`(edge.exchangeId).thenReturn("on-chain")
+        `when`(external.exchangeId).thenReturn("external")
+        val originalRoute = listOf(edge.routeId())
+        `when`(swapFee.route).thenReturn(originalRoute)
+
+        val snapshot = SwapFeeSnapshot(loadedQuote(), swapFee)
+        assertTrue(snapshot.matchesQuote(loadedQuote(output = 2_000)))
+        assertFalse(snapshot.matchesQuote(loadedQuote(route = listOf(external))))
     }
 
     @Test
@@ -85,7 +116,7 @@ class SwapFeeRefreshTest {
         assertEquals(listOf(300L, 10_300L, 20_300L), startedAt)
         assertEquals(3, completedFees.size)
         assertEquals(BigInteger.valueOf(1_010), completedFees.last().quote.quote.planksOut)
-        assertEquals(BigInteger.valueOf(1_011), (quoteState.value as ReadyForReview).quote.planksOut)
+        assertEquals(BigInteger.valueOf(1_011), (quoteState.value as QuotingState.Loaded).quote.planksOut)
         assertTrue(completedFees.last().matchesInputs(settings, metaAccountId = 1))
     }
 
@@ -255,11 +286,12 @@ class SwapFeeRefreshTest {
         output: Long = 1_000,
         origin: QuoteRefreshOrigin = QuoteRefreshOrigin.SUBSCRIPTION,
         quoteSettings: SwapSettings = settings,
-    ): ReadyForReview {
+        route: List<SwapGraphEdge> = listOf(edge),
+    ): QuotingState.Loaded {
         val amountIn = requireNotNull(quoteSettings.amount)
         val amountOut = BigInteger.valueOf(output)
         val direction = requireNotNull(quoteSettings.swapDirection)
-        val path = QuotedPath(direction, listOf(QuotedEdge(amountIn, amountOut, edge)), PathRoughFeeEstimation.zero(), netAmountOut = amountOut)
+        val path = QuotedPath(direction, route.map { QuotedEdge(amountIn, amountOut, it) }, PathRoughFeeEstimation.zero(), netAmountOut = amountOut)
         val quote = SwapQuote(
             amountIn = ChainAssetWithAmount(assetIn, amountIn),
             amountOut = ChainAssetWithAmount(assetOut, amountOut),
@@ -269,6 +301,6 @@ class SwapFeeRefreshTest {
             direction = direction,
         )
         val args = SwapQuoteArgs(token, token, amountIn, direction, metaAccountId = 1)
-        return ReadyForReview(quote, args, origin, quoteSettings)
+        return QuotingState.Loaded(quote, args, origin, quoteSettings)
     }
 }

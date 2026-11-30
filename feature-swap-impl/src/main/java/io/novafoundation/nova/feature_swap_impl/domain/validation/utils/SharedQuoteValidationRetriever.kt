@@ -29,7 +29,16 @@ class SharedQuoteValidationRetriever(
                 SwapDirection.SPECIFIED_OUT -> value.amountOut.amount
             }
 
-            val quoteArgs = SwapQuoteArgs(assetIn.token, assetOut.token, amount, direction, metaAccountId)
+            val quoteArgs = SwapQuoteArgs(
+                tokenIn = assetIn.token,
+                tokenOut = assetOut.token,
+                amount = amount,
+                swapDirection = direction,
+                metaAccountId = metaAccountId,
+                // TODO(NW-2502): Remove this routeScope argument together with the one in SwapConfirmationViewModel
+                // so validation and Review re-quote the same set of routes.
+                routeScope = SwapQuoteArgs.RouteScope.ON_CHAIN
+            )
 
             result = swapService.quote(quoteArgs, CoroutineScope(coroutineContext))
         }

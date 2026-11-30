@@ -1,17 +1,15 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
+import kotlinx.coroutines.flow.onStart
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapAmountInputConstraints
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapFlowSession
 import io.novafoundation.nova.common.utils.childScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.cancel
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
-import io.novafoundation.nova.feature_swap_impl.presentation.main.QuotingState.Loaded.PreviewOnly
-import io.novafoundation.nova.feature_swap_impl.presentation.main.QuotingState.Loaded.ReadyForReview
 import io.novafoundation.nova.feature_swap_impl.domain.swap.QuoteProviderException
 import io.novafoundation.nova.common.utils.formatting.toStripTrailingZerosString
-import io.novafoundation.nova.common.utils.withTokenSymbol
-import io.novafoundation.nova.feature_wallet_api.domain.model.decimalAmount
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetWithAmount
 import io.novafoundation.nova.feature_swap_api.domain.model.SlippageConfig
 import io.novafoundation.nova.feature_swap_impl.presentation.main.chart.SwapChartMixinFactory
@@ -76,13 +74,15 @@ import io.novafoundation.nova.common.validation.progressConsumer
 import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
+import io.novafoundation.nova.feature_swap_impl.domain.swap.forQuotedRoute
+import io.novafoundation.nova.feature_swap_api.domain.model.routeId
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.toExecuteArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.swapRate
 import io.novafoundation.nova.feature_swap_impl.domain.swap.swapRateDescriptionMode
 import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.SwapRateDescriptionMode
-import io.novafoundation.nova.feature_swap_api.domain.model.totalTime
+import io.novafoundation.nova.feature_swap_impl.presentation.common.SwapExecutionTimeFormatter
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.mapFromModel
@@ -98,6 +98,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
 import io.novafoundation.nova.feature_swap_impl.domain.validation.toSwapState
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.createForSwap
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.DepositLimitFieldValidator
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.LiquidityFieldValidatorFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.SwapReceiveAmountAboveEDFieldValidatorFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapMaxActionProvider
@@ -178,6 +179,7 @@ class SwapMainSettingsViewModel(
     private val assetUseCase: ArbitraryAssetUseCase,
     payload: SwapSettingsPayload,
     private val validationExecutor: ValidationExecutor,
+    private val depositLimitFieldValidatorFactory: DepositLimitFieldValidator.Factory,
     private val liquidityFieldValidatorFactory: LiquidityFieldValidatorFactory,
     private val swapReceiveAmountAboveEDFieldValidatorFactory: SwapReceiveAmountAboveEDFieldValidatorFactory,
     private val enoughAmountValidatorFactory: EnoughAmountValidatorFactory,
@@ -189,6 +191,7 @@ class SwapMainSettingsViewModel(
     private val maxActionProviderFactory: SwapMaxActionProviderFactory,
     private val operationMapper: SwapOperationPayloadMapper,
     private val tokenFormatter: TokenFormatter,
+    private val executionTimeFormatter: SwapExecutionTimeFormatter,
     private val priceImpactFormatter: PriceImpactFormatter,
     private val priceImpactThresholds: PriceImpactThresholds,
     private val getAssetOptionsMixinFactory: GetAssetOptionsMixin.Factory,
@@ -245,12 +248,23 @@ class SwapMainSettingsViewModel(
     private val assetOutFlow = swapSettings.assetFlowOf(SwapSettings::assetOut)
     private val assetInFlow = swapSettings.assetFlowOf(SwapSettings::assetIn)
 
-    private val priceImpact = quotingState.map { state ->
-        when (state) {
-            is ReadyForReview -> state.quote.priceImpact
-            is PreviewOnly, is QuotingState.PayLimit, is QuotingState.Error, QuotingState.Default, QuotingState.Loading -> null
+    private val pairInputConstraints = combine(
+        swapSettings.map { it.assetIn to it.assetOut }.distinctUntilChanged(),
+        entryPayload
+    ) { pair, _ -> pair to directionsScope }
+        .flatMapLatest { (pair, scope) ->
+            constraintsForPair(pair.first, pair.second, scope).map { pair to it }
         }
-    }
+        .distinctUntilChanged()
+        .shareInBackground()
+
+    val amountInputConstraints = pairInputConstraints.map { it.second }
+
+    val receiveAmountIsApproximate = quotingState.map { it.loadedOrNull()?.quote?.hasExternalStep == true }
+        .distinctUntilChanged()
+
+    // TODO(NW-2501): Enable price impact for external quotes with the other external rate details.
+    private val priceImpact = quotingState.map { it.loadedOrNull()?.quote?.takeUnless { quote -> quote.hasExternalStep }?.priceImpact }
 
     val swapExecutionTime = quotingState
         .map { it.toExecutionEstimate() }
@@ -266,13 +280,8 @@ class SwapMainSettingsViewModel(
         }
     }
 
-    private fun formatFullAmount(value: ChainAssetWithAmount): String {
-        return value.decimalAmount.toStripTrailingZerosString().withTokenSymbol(value.chainAsset.symbol)
-    }
-
     val quoteProblem = quotingState.map { state ->
         when (state) {
-            is QuotingState.PayLimit -> formatPayLimit(state.limit)
             is QuotingState.Error -> when (val error = state.error) {
                 is QuoteProviderException.AmountPrecisionExceeded -> with(error.constraints) {
                     resourceManager.getString(R.string.swap_quote_amount_precision, maxIntegerDigits, maxFractionDigits)
@@ -282,7 +291,7 @@ class SwapMainSettingsViewModel(
                 SwapQuoteException.NotEnoughLiquidity -> null // Displayed beside the amount field.
                 else -> resourceManager.getString(R.string.swap_quote_failed)
             }
-            QuotingState.Default, QuotingState.Loading, is QuotingState.Loaded -> null
+            QuotingState.Default, QuotingState.Loading, is QuotingState.Loaded, is QuotingState.PayLimit -> null
         }
     }
 
@@ -321,11 +330,15 @@ class SwapMainSettingsViewModel(
     )
 
     val swapRouteState = combine(quotingState, feeSnapshot, feeMixin.fee) { quote, snapshot, fee ->
-        val review = quote.readyForReviewOrNull() ?: return@combine quote.toLoadingState { null }
+        val loaded = quote.loadedOrNull() ?: return@combine quote.toLoadingState { null }
+        if (loaded.quote.hasExternalStep) {
+            return@combine ExtendedLoadingState.Loaded(swapRouteFormatter.formatSwapRoute(loaded.quote))
+        }
+
         when (fee) {
             FeeStatus.Error -> ExtendedLoadingState.Loaded(null)
             FeeStatus.NoFee, is FeeStatus.Loading -> ExtendedLoadingState.Loading
-            is FeeStatus.Loaded -> if (snapshot?.matchesInputs(review.settings, review.quoteArgs.metaAccountId) == true) {
+            is FeeStatus.Loaded -> if (snapshot?.matchesQuote(loaded) == true) {
                 ExtendedLoadingState.Loaded(swapRouteFormatter.formatSwapRoute(snapshot.quote.quote))
             } else {
                 ExtendedLoadingState.Loading
@@ -334,8 +347,9 @@ class SwapMainSettingsViewModel(
     }.shareInBackground()
 
     val minimumReceived = combine(quotingState, feeSnapshot) { quote, snapshot ->
-        val review = quote.readyForReviewOrNull() ?: return@combine null
-        snapshot?.takeIf { it.matchesInputs(review.settings, review.quoteArgs.metaAccountId) }?.let {
+        val loaded = quote.loadedOrNull() ?: return@combine null
+        if (loaded.quote.hasExternalStep) return@combine null
+        snapshot?.takeIf { it.matchesQuote(loaded) }?.let {
             tokenFormatter.formatToken(it.fee.segments.last().netFlow.amountOutMin, it.quote.quote.assetOut)
         }
     }
@@ -363,21 +377,13 @@ class SwapMainSettingsViewModel(
 
     val rateDetails: Flow<ExtendedLoadingState<String>> = quotingState.map {
         when (it) {
-            is ReadyForReview -> ExtendedLoadingState.Loaded(formatRate(it.quote))
-            is PreviewOnly, is QuotingState.PayLimit, is QuotingState.Error, QuotingState.Default, QuotingState.Loading -> ExtendedLoadingState.Loading
+            is QuotingState.Loaded -> ExtendedLoadingState.Loaded(formatRate(it.quote))
+            is QuotingState.PayLimit, is QuotingState.Error, QuotingState.Default, QuotingState.Loading -> ExtendedLoadingState.Loading
         }
     }
         .shareInBackground()
 
-    val showDetails: Flow<Boolean> = quotingState.mapNotNull {
-        when (it) {
-            is ReadyForReview -> true
-            is PreviewOnly, is QuotingState.PayLimit,
-            is QuotingState.Default, is QuotingState.Error -> false
-
-            QuotingState.Loading -> null // Keep the current visibility while refreshing.
-        }
-    }
+    val formDetails = quotingState.mapNotNull { it.formDetails() }
         .distinctUntilChanged()
         .shareInBackground()
 
@@ -577,13 +583,13 @@ class SwapMainSettingsViewModel(
 
             proceededToConfirmation = true
 
-            trackSwapInitiated(entryPayload.value.source.toAnalyticsSource())
+            trackSwapInitiated(entryPayload.value.source.toAnalyticsSource(), validPayload.swapQuote)
             openSwapConfirmation(validPayload)
         }
     }
 
     fun rateDetailsClicked() {
-        val mode = quotingState.value.readyForReviewOrNull()?.quote?.swapRateDescriptionMode()
+        val mode = quotingState.value.loadedOrNull()?.quote?.swapRateDescriptionMode()
             ?: SwapRateDescriptionMode.Default
         launchSwapRateDescription(resourceManager, mode)
     }
@@ -622,9 +628,7 @@ class SwapMainSettingsViewModel(
         swapRouter.back()
     }
 
-    private fun trackSwapInitiated(source: SwapSource) = launch {
-        val quote = quotingState.value.readyForReviewOrNull()?.quote ?: return@launch
-
+    private fun trackSwapInitiated(source: SwapSource, quote: SwapQuote) = launch {
         // fiat estimation is honestly unavailable without a token rate - skip the event in that case
         val usdAmount = usdRateRepository.planksToUsd(quote.assetIn, quote.planksIn)
 
@@ -660,6 +664,19 @@ class SwapMainSettingsViewModel(
         return operationMapper.toPayload(payload.toSwapState(), requireNotNull(payload.metaAccountId), returnToTab = isTab)
     }
 
+    private fun constraintsForPair(pay: Chain.Asset?, receive: Chain.Asset?, scope: CoroutineScope): Flow<SwapAmountInputConstraints> {
+        val rules = swapInteractor.amountInputConstraints(pay, receive, scope)
+        if (pay == null || receive == null) return rules
+
+        val routes = quotingState.mapNotNull { state ->
+            when (state) {
+                is QuotingState.Loaded -> state.quote.takeIf { state.settings.assetIn == pay && state.settings.assetOut == receive }
+                QuotingState.Default, QuotingState.Loading, is QuotingState.Error, is QuotingState.PayLimit -> null
+            }
+        }.onStart<SwapQuote?> { emit(null) }
+        return combine(rules, routes) { constraints, route -> constraints.forQuotedRoute(route) }
+    }
+
     private fun createMaxActionProvider(): SwapMaxActionProvider {
         return maxActionProviderFactory.create(
             scope = viewModelScope,
@@ -667,7 +684,10 @@ class SwapMainSettingsViewModel(
             outputAssets = swapSettings.map { it.assetOut },
             maxActive = amountInInputState.map { it.inputKind.isMaxAction() }.distinctUntilChanged(),
             feeLoaderMixin = feeMixin,
-            feeResetVersion = maxFeeResetVersion
+            feeResetVersion = maxFeeResetVersion,
+            payConstraints = { pay, receive ->
+                pairInputConstraints.filter { it.first == (pay to receive) }.map { it.second.pay }
+            }
         )
     }
 
@@ -742,11 +762,17 @@ class SwapMainSettingsViewModel(
 
     private fun FeeLoaderMixinV2.Presentation<SwapFee, FeeDisplay>.setupFees() {
         quotingState
-            .onEach {
-                when (it) {
-                    is QuotingState.Loading -> setFeeLoading()
-                    is PreviewOnly, is QuotingState.PayLimit, is QuotingState.Error, QuotingState.Default -> setFeeStatus(FeeStatus.NoFee)
-                    is ReadyForReview -> Unit
+            .onEach { state ->
+                when (state) {
+                    QuotingState.Loading -> setFeeLoading()
+                    is QuotingState.PayLimit, is QuotingState.Error, QuotingState.Default -> setFeeStatus(FeeStatus.NoFee)
+                    is QuotingState.Loaded -> {
+                        val previous = feeSnapshot.value
+                        if (previous != null && !previous.matchesQuote(state)) {
+                            feeSnapshot.value = null
+                            setFeeLoading()
+                        }
+                    }
                 }
             }
             .throttleFeeRefreshes()
@@ -755,7 +781,7 @@ class SwapMainSettingsViewModel(
             .launchIn(viewModelScope)
     }
 
-    private fun FeeLoaderMixinV2.Presentation<SwapFee, FeeDisplay>.loadSwapFee(quoteState: ReadyForReview) {
+    private fun FeeLoaderMixinV2.Presentation<SwapFee, FeeDisplay>.loadSwapFee(quoteState: QuotingState.Loaded) {
         loadFee { feePaymentCurrency ->
             val swapArgs = quoteState.quote.toExecuteArgs(
                 slippage = quoteState.settings.slippage,
@@ -764,14 +790,18 @@ class SwapMainSettingsViewModel(
             )
 
             val fee = swapInteractor.estimateFee(swapArgs)
-            val snapshot = SwapFeeSnapshot(quoteState, fee)
             val settings = swapSettings.first()
             val account = selectedAccountUseCase.getSelectedMetaAccount()
             coroutineContext.ensureActive()
             // Market quotes can change during estimation; only changed form inputs invalidate this result.
-            if (!snapshot.matchesInputs(settings, account.id)) return@loadFee null
+            val current = quotingState.value
+            if (current !is QuotingState.Loaded || current.settings != settings || quoteState.settings != settings ||
+                quoteState.quoteArgs.metaAccountId != account.id || current.quote.quotedPath.path.map { it.edge.routeId() } != fee.route
+            ) {
+                return@loadFee null
+            }
 
-            feeSnapshot.value = snapshot
+            feeSnapshot.value = SwapFeeSnapshot(quoteState, fee)
             fee
         }
     }
@@ -876,12 +906,12 @@ class SwapMainSettingsViewModel(
             .onEach {
                 val state = quotingState.value
                 val refreshOnChain = when (state) {
-                    is ReadyForReview -> true
+                    is QuotingState.Loaded -> !state.quote.hasExternalStep
                     is QuotingState.Error -> when (state.error) {
                         is QuoteProviderException, is SwapRegionUnavailableException -> false
                         else -> true
                     }
-                    QuotingState.Default, QuotingState.Loading, is PreviewOnly, is QuotingState.PayLimit -> false
+                    QuotingState.Default, QuotingState.Loading, is QuotingState.PayLimit -> false
                 }
                 if (refreshOnChain && quotingJob?.isActive != true) {
                     performQuote(swapSettings.first(), shouldShowLoading = false, origin = QuoteRefreshOrigin.SUBSCRIPTION)
@@ -911,7 +941,8 @@ class SwapMainSettingsViewModel(
                     if (BuildConfig.DEBUG) {
                         Log.d("Swaps", "Quote requested: origin=$origin, direction=${swapQuoteArgs.swapDirection}, amountPlanks=${swapQuoteArgs.amount}")
                     }
-                    swapInteractor.preview(swapQuoteArgs, directionsScope).toQuotingState(swapQuoteArgs, origin, settings)
+                    val quote = swapInteractor.quote(swapQuoteArgs, directionsScope).getOrThrow()
+                    QuotingState.Loaded(quote, swapQuoteArgs, origin, settings)
                 } ?: QuotingState.Error(IOException("Swap quote timed out"))
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -930,8 +961,7 @@ class SwapMainSettingsViewModel(
 
             quotingState.value = state
             when (state) {
-                is ReadyForReview -> updateQuotedInput(settings, state.quote.amountIn, state.quote.amountOut)
-                is PreviewOnly -> updateQuotedInput(settings, state.quote.amountIn, state.quote.amountOut, exact = true)
+                is QuotingState.Loaded -> updateQuotedInput(settings, state.quote.amountIn, state.quote.amountOut, exact = state.quote.hasExternalStep)
                 QuotingState.Default, QuotingState.Loading, is QuotingState.Error, is QuotingState.PayLimit -> {
                     settings.swapDirection.clearCalculatedInput(amountInInput, amountOutInput)
                 }
@@ -940,24 +970,7 @@ class SwapMainSettingsViewModel(
     }
 
     private fun QuotingState.toExecutionEstimate(): ExtendedLoadingState<String?> {
-        return toLoadingState {
-            val estimatedDuration = it.executionEstimate.totalTime()
-            resourceManager.formatDuration(estimatedDuration, estimated = true)
-        }
-    }
-
-    private suspend fun formatPayLimit(limit: QuoteProviderException.DepositLimit): String {
-        val asset = limit.asset
-        val network = chainRegistry.getChain(asset.chainId).name
-        return when (limit) {
-            is QuoteProviderException.DepositLimit.BelowMinimum ->
-                resourceManager.getString(R.string.swap_minimum_deposit_amount, network, formatFullAmount(ChainAssetWithAmount(asset, limit.minimum)))
-
-            is QuoteProviderException.DepositLimit.AboveMaximum -> {
-                val max = limit.maximum ?: return resourceManager.getString(R.string.swap_deposit_above_limit, network)
-                resourceManager.getString(R.string.swap_maximum_deposit_amount, network, formatFullAmount(ChainAssetWithAmount(asset, max)))
-            }
-        }
+        return toLoadingState { quote -> executionTimeFormatter.format(quote.executionEstimate) }
     }
 
     private fun updateQuotedInput(settings: SwapSettings, amountIn: ChainAssetWithAmount, amountOut: ChainAssetWithAmount, exact: Boolean = false) {
@@ -1033,6 +1046,7 @@ class SwapMainSettingsViewModel(
 
     private fun getAmountInFieldValidator(): FieldValidator {
         return CompoundFieldValidator(
+            depositLimitFieldValidatorFactory.create(quotingState),
             enoughAmountValidatorFactory.create(
                 maxAssetInProvider.affordableBalanceProvider,
                 errorMessageRes = R.string.swap_field_validation_not_enough_amount_to_swap

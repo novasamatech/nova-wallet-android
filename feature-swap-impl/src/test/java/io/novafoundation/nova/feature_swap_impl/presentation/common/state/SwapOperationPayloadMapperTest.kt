@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.ArgumentMatchers.any
@@ -66,6 +67,8 @@ class SwapOperationPayloadMapperTest {
         }
         val restored = SwapOperationPayloadMapper(registry, service).fromPayload(payload, this)
         assertEquals(state.quote.planksIn, restored.quote.planksIn)
+        assertEquals(listOf(12.seconds), restored.quote.executionEstimate?.atomicOperationsEstimates)
+        assertEquals(3.seconds, restored.quote.executionEstimate?.additionalBuffer)
         assertEquals(state.quote.planksOut, restored.quote.planksOut)
         assertEquals(state.quote.planksOut, restored.quote.quotedPath.netAmountOut)
         assertEquals(state.slippage, restored.slippage)
@@ -104,6 +107,18 @@ class SwapOperationPayloadMapperTest {
         restored.fee.initialSubmissionFee.submissionOrigin.signingAccount[0] = 8
         assertArrayEquals(byteArrayOf(1), savedFee.executingAccount)
         assertArrayEquals(byteArrayOf(2), savedFee.signingAccount)
+    }
+
+    @Test
+    fun `restoring a quote without a duration keeps the estimate absent`() = runBlocking {
+        prepare()
+        val original = state()
+        val withoutTime = SwapState(original.quote.copy(executionEstimate = null), original.fee, original.slippage)
+        val payload = mapper.toPayload(withoutTime, 42, true)
+        `when`(service.resolveRoute(listOf(edge.routeId()), this)).thenReturn(listOf(edge))
+        `when`(service.constructOperations(any() ?: unusedArgs)).thenReturn(listOf(operation))
+
+        assertNull(mapper.fromPayload(payload, this).quote.executionEstimate)
     }
 
     @Test

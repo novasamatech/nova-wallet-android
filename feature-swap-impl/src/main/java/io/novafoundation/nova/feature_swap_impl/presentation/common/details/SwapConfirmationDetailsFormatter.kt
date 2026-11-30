@@ -56,7 +56,7 @@ class RealSwapConfirmationDetailsFormatter(
             priceDifference = formatPriceDifference(quote.priceImpact),
             slippage = slippage.formatPercents(),
             swapRouteModel = swapRouteFormatter.formatSwapRoute(quote),
-            estimatedExecutionTime = resourceManager.formatDuration(quote.executionEstimate.totalTime(), estimated = true)
+            estimatedExecutionTime = quote.executionEstimate?.let { resourceManager.formatDuration(it.totalTime(), estimated = true) }
         )
     }
 

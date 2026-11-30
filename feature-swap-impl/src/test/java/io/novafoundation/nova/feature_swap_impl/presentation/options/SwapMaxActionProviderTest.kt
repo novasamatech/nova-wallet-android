@@ -1,5 +1,9 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.options
 
+import io.novafoundation.nova.feature_swap_impl.domain.roundMaxDown
+
+import io.novafoundation.nova.common.view.input.DecimalInputConstraints
+
 import io.novafoundation.nova.common.utils.Precision
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
 import io.novafoundation.nova.feature_swap_api.domain.model.SubmissionFeeWithLabel
@@ -170,6 +174,28 @@ class SwapMaxActionProviderTest {
         provider.awaitBalance(8_922)
     }
 
+    @Test
+    fun `Max applies Pay precision before the quote and after fees including for dust validation`() = runBlocking {
+        prepareReserve()
+        `when`(input.precision).thenReturn(Precision(10))
+        val limits = DecimalInputConstraints.Bounded(8, 15)
+        val provider = createProvider(fees, limits)
+        provider.awaitBalance(9_900)
+        fees.value = feeStatus(125)
+        provider.awaitBalance(9_800)
+        provider.affordableBalanceProvider.awaitBalance(9_815)
+        assertEquals(SwapDustCheckFee.MaxFeeWithMargin(126.toBigInteger()), provider.dustCheckFeeFor(quote(9_800)))
+        assertEquals(SwapDustCheckFee.QuoteFee, provider.dustCheckFeeFor(quote(9_814)))
+    }
+
+    @Test
+    fun `Max fits both integer and fractional request limits`() {
+        `when`(input.precision).thenReturn(Precision(6))
+        val limits = DecimalInputConstraints.Bounded(maxFractionDigits = 2, maxIntegerDigits = 3)
+        assertEquals(999990000.toBigInteger(), limits.roundMaxDown(1000000000.toBigInteger(), input))
+        assertEquals(BigInteger.ZERO, limits.roundMaxDown(9999.toBigInteger(), input))
+    }
+
     private fun quote(amount: Long, pool: String = "pool"): SwapQuote {
         val amountIn = BigInteger.valueOf(amount)
         val inputId = input.fullId
@@ -202,14 +228,18 @@ class SwapMaxActionProviderTest {
         `when`(deduction.invoke(input, output, true)).thenReturn(BigInteger.valueOf(100))
     }
 
-    private fun createProvider(feeStatuses: MutableStateFlow<FeeStatus<SwapFee, Unit>>) =
+    private fun createProvider(
+        feeStatuses: MutableStateFlow<FeeStatus<SwapFee, Unit>>,
+        constraints: DecimalInputConstraints = DecimalInputConstraints.Unlimited
+    ) =
         factory.create(
             scope = scope,
             assets = assets,
             outputAssets = flowOf(output),
             maxActive = amountInputState.map { it.inputKind.isMaxAction() }.distinctUntilChanged(),
             feeLoaderMixin = mock<FeeLoaderMixinV2<SwapFee, Unit>>().also { `when`(it.fee).thenReturn(feeStatuses) },
-            feeResetVersion = feeResetVersion
+            feeResetVersion = feeResetVersion,
+            payConstraints = { _, _ -> flowOf(constraints) }
         )
 
     private suspend fun MaxActionProvider.awaitBalance(amount: Long) {

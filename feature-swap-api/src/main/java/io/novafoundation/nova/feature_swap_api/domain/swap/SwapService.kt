@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_api.domain.swap
 
+import io.novafoundation.nova.common.view.input.DecimalInputConstraints
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapRouteEdgeId
@@ -10,7 +11,6 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFeeArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgress
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuotePreview
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmissionResult
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
@@ -22,6 +22,11 @@ import kotlinx.coroutines.flow.Flow
 enum class SwapAssetRole { PAY, RECEIVE, EITHER }
 
 class SwapRegionUnavailableException : Exception()
+
+data class SwapAmountInputConstraints(
+    val pay: DecimalInputConstraints = DecimalInputConstraints.Unlimited,
+    val receive: DecimalInputConstraints = DecimalInputConstraints.Unlimited,
+)
 
 class SwapSelectionAvailability(
     val available: Set<FullChainAssetId>,
@@ -58,6 +63,8 @@ interface SwapService {
         metaAccountId: Long? = null
     ): Flow<Set<FullChainAssetId>>
 
+    fun amountInputConstraints(pay: Chain.Asset?, receive: Chain.Asset?, scope: CoroutineScope): Flow<SwapAmountInputConstraints>
+
     suspend fun selectionAvailability(
         oppositeAsset: FullChainAssetId?,
         selectingPay: Boolean,
@@ -66,9 +73,6 @@ interface SwapService {
     ): Flow<SwapSelectionAvailability>
 
     suspend fun hasAvailableSwapDirections(asset: Chain.Asset, computationScope: CoroutineScope): Flow<Boolean>
-
-    // TODO(NW-2502): Once Review supports ExternalSwapQuote, use quote() for both the form and Review and remove preview().
-    suspend fun preview(args: SwapQuoteArgs, computationSharingScope: CoroutineScope): SwapQuotePreview
 
     suspend fun quote(
         args: SwapQuoteArgs,

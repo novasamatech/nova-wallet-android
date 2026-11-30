@@ -1,5 +1,15 @@
 package io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmissionResult
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionCorrection
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperationSubmissionArgs
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperationArgs
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationDisplayData
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee.SwapSegment.SegmentNetFlow
+import io.novafoundation.nova.feature_swap_impl.domain.SwapDepositFeeEstimator
+import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapRestrictionKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,14 +40,23 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.emptyFlow
 import javax.inject.Inject
 
-class ExchangerAAssetExchange @Inject constructor(
+class ExchangerAAssetExchange @Inject internal constructor(
     private val catalogue: ExchangerATaoCatalogue,
     private val quotes: ExchangerAQuoteRepository,
     private val constraints: ExchangerAAmountConstraints,
-    private val source: ExchangerASource
+    private val source: ExchangerASource,
+    private val depositFees: SwapDepositFeeEstimator,
 ) : AssetExchange.External {
 
+    companion object {
+        internal const val EXCHANGE_ID = "exchanger-a"
+    }
+
+    override val exchangeId = EXCHANGE_ID
+
     override fun supportsDestination(asset: FullChainAssetId) = asset == ExchangerATaoCatalogue.receiveAsset
+
+    override fun amountInputConstraints(asset: Chain.Asset) = constraints.forAsset(asset)
 
     override suspend fun sync() = Unit
 
@@ -75,10 +94,40 @@ class ExchangerAAssetExchange @Inject constructor(
 
         override val restrictionKind: StateFlow<SwapRestrictionKind> = restriction
 
-        override val exchangeId = "exchanger-a"
+        override val exchangeId = this@ExchangerAAssetExchange.exchangeId
         override val from = pair.assetIn.fullId
         override val to = pair.assetOut.fullId
         override val isTerminal = true
+
+        override suspend fun beginOperation(args: AtomicSwapOperationArgs): AtomicSwapOperation = DepositOperation(args)
+
+        private inner class DepositOperation(private val args: AtomicSwapOperationArgs) : AtomicSwapOperation {
+
+            override val assetIn = from
+
+            override val assetOut = to
+
+            override val estimatedSwapLimit = args.estimatedSwapLimit
+
+            override suspend fun estimateFee(isServiceCommissionOperation: Boolean) = depositFees.estimateFee(pair.assetIn, args)
+
+            override suspend fun additionalMaxAmountDeduction() = depositFees.minimumBalance(pair.assetIn)
+
+            override suspend fun requiredAmountInToGetAmountOut(extraOutAmount: Balance) = quote(extraOutAmount, SwapDirection.SPECIFIED_OUT)
+
+            // TODO(NW-2503): Submit the deposit to the persisted order address and track its outcome.
+            override suspend fun submit(args: AtomicSwapOperationSubmissionArgs): Result<SwapSubmissionResult> =
+                Result.failure(UnsupportedOperationException("External deposit submission is not implemented"))
+
+            // TODO(NW-2503): Execute the deposit against the saved order and report its outcome.
+            override suspend fun execute(args: AtomicSwapOperationSubmissionArgs): Result<SwapExecutionCorrection> =
+                Result.failure(UnsupportedOperationException("External deposit execution is not implemented"))
+
+            override suspend fun constructDisplayData(netFlow: SegmentNetFlow) = AtomicOperationDisplayData.Swap(
+                from = assetIn.withAmount(netFlow.amountIn),
+                to = assetOut.withAmount(netFlow.amountOut),
+            )
+        }
 
         override suspend fun debugLabel() = "Exchanger A"
 
@@ -118,8 +167,8 @@ class ExchangerAAssetExchange @Inject constructor(
                     ExchangerAQuoteResult.OutOfRange.Reason.ABOVE_MAXIMUM -> QuoteProviderException.DepositLimit.AboveMaximum(pair.assetIn, result.limits.max)
                 }
                 is ExchangerAQuoteResult.Quote -> when (direction) {
-                    SwapDirection.SPECIFIED_IN -> QuotedAmounts(result.amountIn.amount, result.amountOut.amount)
-                    SwapDirection.SPECIFIED_OUT -> QuotedAmounts(result.amountOut.amount, result.amountIn.amount)
+                    SwapDirection.SPECIFIED_IN -> QuotedAmounts(result.amountIn.amount, result.amountOut.amount, result.executionTime)
+                    SwapDirection.SPECIFIED_OUT -> QuotedAmounts(result.amountOut.amount, result.amountIn.amount, result.executionTime)
                 }
             }
         }

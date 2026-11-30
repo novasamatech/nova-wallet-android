@@ -35,6 +35,7 @@ import io.novafoundation.nova.common.utils.hideKeyboard
 import io.novafoundation.nova.common.utils.postToUiThread
 import io.novafoundation.nova.common.utils.setSelectionEnd
 import io.novafoundation.nova.common.utils.setVisible
+import io.novafoundation.nova.common.view.showLoadingState
 import io.novafoundation.nova.common.view.showValueOrHide
 import io.novafoundation.nova.common.view.bottomSheet.description.observeDescription
 import io.novafoundation.nova.common.view.ExpandableViewState
@@ -115,6 +116,26 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
 
             hideKeyboard()
         }
+    }
+
+    private fun showFormDetails(details: SwapFormDetails) {
+        binder.swapMainSettingsDetails.setVisible(details != SwapFormDetails.HIDDEN)
+        val onChain = when (details) {
+            SwapFormDetails.HIDDEN -> return
+            SwapFormDetails.ON_CHAIN -> true
+            SwapFormDetails.EXTERNAL -> false
+        }
+        binder.swapMainSettingsSlippage.setVisible(onChain)
+        binder.swapMainSettingsMinReceived.setVisible(onChain)
+
+        // TODO(NW-2501): Enable the external rows when their Rate, Route and Network fees sheets are available.
+        val infoIcon = if (onChain) R.drawable.ic_info else null
+        binder.swapMainSettingsDetailsRate.setTitleIconEnd(infoIcon, null)
+        binder.swapMainSettingsRoute.setTitleIconEnd(infoIcon)
+        binder.swapMainSettingsDetailsNetworkFee.setTitleIconEnd(infoIcon, null)
+        binder.swapMainSettingsDetailsRate.isClickable = onChain
+        binder.swapMainSettingsRoute.isClickable = onChain
+        binder.swapMainSettingsDetailsNetworkFee.isClickable = onChain
     }
 
     private fun setupHeader() {
@@ -270,6 +291,11 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
         observeChart(viewModel)
         observeDescription(viewModel)
         observeValidations(viewModel)
+        viewModel.receiveAmountIsApproximate.observe(binder.swapMainSettingsReceiveInput::setApproximate)
+        viewModel.amountInputConstraints.observe { limits ->
+            binder.swapMainSettingsPayInput.setInputConstraints(limits.pay)
+            binder.swapMainSettingsReceiveInput.setInputConstraints(limits.receive)
+        }
         setupSwapAmountInput(viewModel.amountInInput, binder.swapMainSettingsPayInput, binder.swapMainSettingsMaxAmount)
         setupSwapAmountInput(viewModel.amountOutInput, binder.swapMainSettingsReceiveInput, maxAvailableView = null)
         viewModel.getAssetOptionsMixin.bindGetAsset(binder.swapMainSettingsGetAssetIn)
@@ -286,8 +312,11 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
 
         viewModel.rateDetails.observe { binder.swapMainSettingsDetailsRate.showLoadingValue(it) }
         viewModel.swapRouteState.observe(binder.swapMainSettingsRoute::setSwapRouteState)
-        viewModel.swapExecutionTime.observe(binder.swapMainSettingsExecutionTime::showLoadingValue)
-        viewModel.showDetails.observe { binder.swapMainSettingsDetails.setVisible(it) }
+        viewModel.swapExecutionTime.observe { state ->
+            val row = binder.swapMainSettingsExecutionTime
+            row.showLoadingState(state) { row.showValueOrHide(it) }
+        }
+        viewModel.formDetails.observe(::showFormDetails)
         viewModel.buttonState.observe(binder.swapMainSettingsContinue::setState)
 
         viewModel.swapDirectionFlipped.observeEvent {

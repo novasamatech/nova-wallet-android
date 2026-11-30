@@ -29,6 +29,8 @@ Model finite UI choices with enums or sealed types instead of magic integers. Ke
 
 Refactor to solve a concrete correctness, ownership, consistency, duplication, testability, or complexity problem, not personal stylistic preference. Inspect existing implementations first. Keep authoritative state in one place and derive dependent values; inject dependencies rather than constructing them inside consumers. Distinguish unavailable data from zero or empty data, and do not disguise mocks or incomplete integrations as working functionality.
 
+For temporary preview behavior, put a `TODO(<issue key>)` next to each preview-only path or workaround when adding it. Name the condition that makes it obsolete and what to remove or replace.
+
 Prioritize operation correctness, then state and error handling, then architecture and duplication, then readability. For each change, identify the problem, the intended improvement, and the verification. Separate behavior changes from behavior-preserving refactoring. Avoid unrelated cleanup and speculative abstractions in `common`.
 
 Use named Boolean arguments when the meaning is not obvious at the call site. Give compound conditions descriptive names and keep their domain reasons explicit; the receiving field must describe the full condition.

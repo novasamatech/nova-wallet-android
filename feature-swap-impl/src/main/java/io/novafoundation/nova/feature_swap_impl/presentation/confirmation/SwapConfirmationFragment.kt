@@ -8,6 +8,7 @@ import io.novafoundation.nova.common.di.FeatureUtils
 import io.novafoundation.nova.common.mixin.impl.observeValidations
 import io.novafoundation.nova.common.view.bottomSheet.description.observeDescription
 import io.novafoundation.nova.common.utils.setVisible
+import io.novafoundation.nova.common.view.showValueOrHide
 import io.novafoundation.nova.common.view.setMessageOrHide
 import io.novafoundation.nova.common.view.setProgressState
 import io.novafoundation.nova.feature_account_api.view.showWallet
@@ -69,7 +70,7 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
             binder.swapConfirmationRate.showValue(it.rate)
             binder.swapConfirmationSlippage.showValue(it.slippage)
             binder.swapConfirmationRoute.setSwapRouteModel(it.swapRouteModel)
-            binder.swapConfirmationExecutionTime.showValue(it.estimatedExecutionTime)
+            binder.swapConfirmationExecutionTime.showValueOrHide(it.estimatedExecutionTime)
         }
 
         viewModel.wallet.observe { binder.swapConfirmationWallet.showWallet(it) }

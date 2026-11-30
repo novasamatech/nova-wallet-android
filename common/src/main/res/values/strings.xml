@@ -506,6 +506,7 @@ claimed</string>
     </plurals>
 
     <string name="swap_execution_time">Execution time</string>
+    <string name="swap_execution_time_range_minutes">%1$d–%2$d min</string>
 
     <string name="common_total_fee">Total fee</string>
 
@@ -1237,6 +1238,7 @@ claimed</string>
     <string name="assets_swap_flow_receive_title">Token to receive</string>
 
     <string name="swap_error_pair_not_supported">This pair is not supported</string>
+    <string name="swap_approximation_sign" translatable="false">≈</string>
     <string name="swap_price_impact">%s ≈ %s</string>
 
     <string name="swap_field_subtitle_default">Select a token</string>

@@ -466,6 +466,9 @@ class SwapConfirmationViewModel(
                 amount = if (swapQuote.direction == SwapDirection.SPECIFIED_IN) swapQuote.planksIn else swapQuote.planksOut,
                 swapDirection = swapQuote.quotedPath.direction,
                 metaAccountId = operationPayload.metaAccountId,
+                // TODO(NW-2502): Remove this routeScope argument when Review handles external terms and recipients.
+                // Re-quotes will then use the same default (ALL) as the form.
+                routeScope = SwapQuoteArgs.RouteScope.ON_CHAIN,
             )
 
             feeMixin.setFee(swapState.fee)

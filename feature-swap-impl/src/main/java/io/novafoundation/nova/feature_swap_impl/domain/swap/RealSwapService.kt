@@ -1,5 +1,8 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs.RouteScope
+import kotlinx.coroutines.flow.flowOf
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapAmountInputConstraints
 import kotlinx.coroutines.launch
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapFlowSession
 import io.novafoundation.nova.common.data.memory.LazyAsyncCache
@@ -58,15 +61,13 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgress
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgressStep
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
-import io.novafoundation.nova.feature_swap_api.domain.model.ExternalSwapQuote
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuotePreview
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmissionResult
 import io.novafoundation.nova.feature_swap_api.domain.model.UsdConverter
 import io.novafoundation.nova.feature_swap_api.domain.model.amountToLeaveOnOriginToPayTxFees
 import io.novafoundation.nova.feature_swap_api.domain.model.buildSwapSegments
 import io.novafoundation.nova.feature_swap_api.domain.model.replaceAmountIn
-import io.novafoundation.nova.feature_swap_api.domain.model.totalFeeEnsuringSubmissionAsset
+import io.novafoundation.nova.feature_swap_api.domain.model.amountRequiredFrom
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapService
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapSelectionAvailability
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapAssetRole
@@ -133,6 +134,7 @@ import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.MathContext
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -233,6 +235,9 @@ internal class RealSwapService(
         }
     }
 
+    override fun amountInputConstraints(pay: Chain.Asset?, receive: Chain.Asset?, scope: CoroutineScope): Flow<SwapAmountInputConstraints> =
+        externalExchange.inputConstraintsForPair(pay, receive) { computationalCache.externalConnections(scope).getOrCompute(externalExchange) }
+
     override suspend fun selectionAvailability(
         oppositeAsset: FullChainAssetId?,
         selectingPay: Boolean,
@@ -250,27 +255,6 @@ internal class RealSwapService(
         return directionsGraph(computationScope).map { it.hasOutcomingDirections(asset.fullId) }
     }
 
-    // TODO(NW-2502): Merge preview() into quote() once Review supports external routes.
-    override suspend fun preview(args: SwapQuoteArgs, computationSharingScope: CoroutineScope): SwapQuotePreview = withContext(Dispatchers.Default) {
-        val trade = quoteTrade<SwapGraphEdge>(
-            chainAssetIn = args.tokenIn.configuration,
-            chainAssetOut = args.tokenOut.configuration,
-            amount = args.amount,
-            swapDirection = args.swapDirection,
-            computationSharingScope = computationSharingScope,
-            metaAccountId = args.metaAccountId
-        )
-        if (trade.path.any { it.edge !is OnChainSwapEdge }) {
-            ExternalSwapQuote(
-                amountIn = args.tokenIn.configuration.withAmount(trade.amountIn()),
-                amountOut = args.tokenOut.configuration.withAmount(trade.netAmountOut),
-                quotedPath = trade
-            )
-        } else {
-            onChainQuote(args, trade)
-        }
-    }
-
     override suspend fun quote(
         args: SwapQuoteArgs,
         computationSharingScope: CoroutineScope
@@ -279,6 +263,7 @@ internal class RealSwapService(
             runCatching {
                 quoteInternal(args, computationSharingScope)
             }.onFailure {
+                if (it is CancellationException) throw it
                 Log.e("RealSwapService", "Error while quoting", it)
             }
         }
@@ -307,6 +292,7 @@ internal class RealSwapService(
         computationScope: CoroutineScope
     ): List<SwapGraphEdge> {
         require(route.isNotEmpty())
+        // TODO(NW-2502): Include external exchanges when Review can restore their order details.
         val results = exchangeRegistry(computationScope).allExchanges().filterNot { it is AssetExchange.External }.mapAsync { exchange ->
             runCatching { exchange.availableDirectSwapConnections() }.onFailure { currentCoroutineContext().ensureActive() }
         }
@@ -323,6 +309,14 @@ internal class RealSwapService(
 
     override suspend fun swap(calculatedFee: SwapFee): Flow<SwapProgress> {
         val segments = calculatedFee.segments
+        // TODO(NW-2503): Remove this early return once the terminal deposit can use a persisted order.
+        if (calculatedFee.requiresExternalOrder()) {
+            val segment = segments.last()
+            val display = segment.operation.constructDisplayData(segment.netFlow)
+            val step = SwapProgressStep(segments.lastIndex, display, segment.operation)
+            return flowOf(SwapProgress.Failure(IllegalStateException("Route requires a confirmed external order"), step))
+        }
+
         val serviceFeeOperationIndex = segments.indexOfLast { it.operation.chargesServiceCommission }
 
         val initialCorrection: Result<SwapExecutionCorrection?> = Result.success(null)
@@ -382,6 +376,10 @@ internal class RealSwapService(
     }
 
     override suspend fun submitFirstSwapStep(calculatedFee: SwapFee): Result<SwapSubmissionResult> {
+        // TODO(NW-2503): Remove this early return once the terminal deposit can use a persisted order.
+        if (calculatedFee.requiresExternalOrder()) {
+            return Result.failure(IllegalStateException("Route requires a confirmed external order"))
+        }
         val (_, operation) = calculatedFee.segments.firstOrNull() ?: return Result.failure(IllegalStateException("No segments"))
 
         val amountIn = operation.estimatedSwapLimit.estimatedAmountIn() + calculatedFee.additionalAmountForSwap.amount
@@ -394,6 +392,9 @@ internal class RealSwapService(
 
         return operation.submit(segmentSubmissionArgs)
     }
+
+    // TODO(NW-2503): Remove this check with the two submission guards when deposits support order execution.
+    private fun SwapFee.requiresExternalOrder(): Boolean = route.lastOrNull()?.exchange == externalExchange.exchangeId
 
     private fun SwapLimit.estimatedAmountIn(): Balance {
         return when (this) {
@@ -412,7 +413,7 @@ internal class RealSwapService(
 
             amountInToGetFeesForOut + if (index != 0) {
                 // Ensure everything is in the same asset
-                operationFee.totalFeeEnsuringSubmissionAsset()
+                operationFee.amountRequiredFrom(chainRegistry.asset(swapOperation.assetIn))
             } else {
                 // First segment is not included
                 BigInteger.ZERO
@@ -429,10 +430,10 @@ internal class RealSwapService(
         executionPath.forEachIndexed { index, segmentExecuteArgs ->
             val quotedEdge = segmentExecuteArgs.quotedSwapEdge
 
-            val edge = requireNotNull(quotedEdge.edge as? OnChainSwapEdge) { "Route requires an external order" }
+            val edge = quotedEdge.edge
             val operationArgs = AtomicSwapOperationArgs(
                 estimatedSwapLimit = SwapLimit(direction, quotedEdge.quotedAmount, slippage, quotedEdge.quote),
-                feePaymentCurrency = segmentExecuteArgs.quotedSwapEdge.edge.identifySegmentCurrency(
+                feePaymentCurrency = edge.identifySegmentCurrency(
                     isFirstSegment = index == 0,
                     firstSegmentFees = firstSegmentFees,
                 ),
@@ -477,8 +478,8 @@ internal class RealSwapService(
         args: SwapQuoteArgs,
         computationSharingScope: CoroutineScope
     ): SwapQuote {
-        // TODO(NW-2502): Allow external edges here once Review can confirm external routes.
-        val quotedTrade = quoteTrade<OnChainSwapEdge>(
+        val trade = quoteTrade(
+            routeScope = args.routeScope,
             chainAssetIn = args.tokenIn.configuration,
             chainAssetOut = args.tokenOut.configuration,
             amount = args.amount,
@@ -487,18 +488,13 @@ internal class RealSwapService(
             metaAccountId = args.metaAccountId
         )
 
-        return onChainQuote(args, quotedTrade)
-    }
-
-    private suspend fun onChainQuote(args: SwapQuoteArgs, trade: QuotedTrade): SwapQuote {
-        val prototypes = trade.path.map { it.edge }.operationPrototypes()
         val amountIn = trade.amountIn()
         return SwapQuote(
             amountIn = args.tokenIn.configuration.withAmount(amountIn),
             amountOut = args.tokenOut.configuration.withAmount(trade.netAmountOut),
             priceImpact = args.calculatePriceImpact(amountIn, trade.grossAmountOut()),
             quotedPath = trade,
-            executionEstimate = SwapExecutionEstimate(prototypes.map { it.value.maximumExecutionTime() }, ADDITIONAL_ESTIMATE_BUFFER),
+            executionEstimate = trade.path.executionEstimate(),
             direction = args.swapDirection,
         )
     }
@@ -678,7 +674,8 @@ internal class RealSwapService(
         }
     }
 
-    private suspend inline fun <reified E : SwapGraphEdge> quoteTrade(
+    private suspend fun quoteTrade(
+        routeScope: RouteScope,
         chainAssetIn: Chain.Asset,
         chainAssetOut: Chain.Asset,
         amount: Balance,
@@ -692,10 +689,13 @@ internal class RealSwapService(
         val pay = chainAssetIn.fullId
         val receive = chainAssetOut.fullId
         val session = computationSharingScope.coroutineContext[SwapFlowSession]?.id
-        val key = "$QUOTER_CACHE:${account.id}:$session:$pay:$receive:${E::class.java.name}:$includeServiceCommission"
+        val key = "$QUOTER_CACHE:${account.id}:$session:$pay:$receive:$routeScope:$includeServiceCommission"
         val quoter = computationalCache.useCache(key, computationSharingScope) {
-            val filter = nodeVisitFilter(computationSharingScope, account.id).forEdgeType<E>()
-            val graph = catalogueForPair(pay, receive, filter, computationSharingScope).map { it.graphForPair(pay, receive, filter) }
+            val filter = nodeVisitFilter(computationSharingScope, account.id).forRoutes(routeScope)
+            val graph = when (routeScope) {
+                RouteScope.ALL -> catalogueForPair(pay, receive, filter, computationSharingScope).map { it.graphForPair(pay, receive, filter) }
+                RouteScope.ON_CHAIN -> directionsGraph(computationSharingScope)
+            }
             quoterFactory.create(graph, this, SwapPathFeeEstimator(includeServiceCommission), filter)
         }
         val bestPathQuote = quoter.findBestPath(chainAssetIn, chainAssetOut, amount, swapDirection)
@@ -811,7 +811,8 @@ internal class RealSwapService(
     ) : AssetExchange.SwapHost {
 
         override suspend fun quote(quoteArgs: ParentQuoterArgs): Balance {
-            return quoteTrade<OnChainSwapEdge>(
+            return quoteTrade(
+                routeScope = RouteScope.ON_CHAIN,
                 chainAssetIn = quoteArgs.chainAssetIn,
                 chainAssetOut = quoteArgs.chainAssetOut,
                 amount = quoteArgs.amount,
@@ -1080,6 +1081,14 @@ internal class RealSwapService(
             }
         }
     }
+}
+
+internal suspend fun Path<QuotedEdge<SwapGraphEdge>>.executionEstimate(): SwapExecutionEstimate? {
+    val last = last()
+    val terminalTime = if (last.edge is OnChainSwapEdge) null else last.executionTime ?: return null
+    val times = map { it.edge }.operationPrototypes().map { it.value.maximumExecutionTime() }
+    val buffer = if (times.isEmpty()) Duration.ZERO else ADDITIONAL_ESTIMATE_BUFFER
+    return SwapExecutionEstimate(times, buffer, terminalTime)
 }
 
 private typealias QuotedTrade = QuotedPath<SwapGraphEdge>

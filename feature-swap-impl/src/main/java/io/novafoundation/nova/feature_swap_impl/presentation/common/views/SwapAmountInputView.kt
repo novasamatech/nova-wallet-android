@@ -1,10 +1,13 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.common.views
 
+import io.novafoundation.nova.common.view.input.DecimalInputFilter
 import io.novafoundation.nova.common.view.input.setupDecimalInput
 import io.novafoundation.nova.common.view.input.setDecimalInputConstraints
 import io.novafoundation.nova.common.view.input.DecimalInputConstraints
 import android.content.Context
 import android.util.AttributeSet
+import android.view.ViewGroup
+import androidx.core.view.updateLayoutParams
 import android.widget.EditText
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isVisible
@@ -13,6 +16,7 @@ import io.novafoundation.nova.common.di.FeatureUtils
 import io.novafoundation.nova.common.utils.WithContextExtensions
 import io.novafoundation.nova.common.utils.images.Icon
 import io.novafoundation.nova.common.utils.images.setIconOrMakeGone
+import io.novafoundation.nova.common.utils.keyboard.showSoftKeyboard
 import io.novafoundation.nova.common.utils.inflater
 import io.novafoundation.nova.common.utils.setImageTint
 import io.novafoundation.nova.common.validation.FieldValidationResult
@@ -44,6 +48,7 @@ class SwapAmountInputView @JvmOverloads constructor(
 
     init {
         amountInput.setupDecimalInput()
+        binder.swapAmountInputEditor.setOnClickListener { amountInput.showSoftKeyboard() }
         binder.swapAmountInputContainer.background = context.getInputBackground()
         binder.swapAmountInputContainer.setAddStatesFromChildren(true)
     }
@@ -57,12 +62,31 @@ class SwapAmountInputView @JvmOverloads constructor(
         amountInput.setDecimalInputConstraints(constraints)
     }
 
+    fun setApproximate(approximate: Boolean) {
+        if (binder.swapAmountInputApproximation.isVisible == approximate) return
+        binder.swapAmountInputApproximation.isVisible = approximate
+        amountInput.updateLayoutParams<ViewGroup.LayoutParams> {
+            width = if (approximate) ViewGroup.LayoutParams.WRAP_CONTENT else ViewGroup.LayoutParams.MATCH_PARENT
+        }
+    }
+
+    override fun renderAmount(value: String) {
+        // A quote can contain more decimals than the provider accepts in a request.
+        val filters = amountInput.filters
+        amountInput.filters = filters.filterNot { it is DecimalInputFilter }.toTypedArray()
+        try {
+            amountInput.setText(value)
+        } finally {
+            amountInput.filters = filters
+        }
+    }
+
     fun setModel(model: SwapInputAssetModel) {
         setAssetIcon(model.assetIcon)
         setTitle(model.title)
         setSubtitle(model.subtitleIcon, model.subtitle)
         binder.swapAmountInputFiat.isVisible = model.showInput
-        amountInput.isVisible = model.showInput
+        binder.swapAmountInputEditor.isVisible = model.showInput
     }
 
     override fun setFiatAmount(fiat: CharSequence?) {

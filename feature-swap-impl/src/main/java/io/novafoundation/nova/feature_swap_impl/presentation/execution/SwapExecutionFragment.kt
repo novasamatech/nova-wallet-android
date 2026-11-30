@@ -133,7 +133,7 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
     }
 
     private fun setSwapInterrupted(model: SwapProgressModel.Interrupted) {
-        binder.swapExecutionTimer.setState(ExecutionTimerView.State.Error)
+        setTimerState(ExecutionTimerView.State.Error)
         binder.swapExecutionTitleSwitcher.setText(getString(R.string.swap_execution_unknown_title), colorRes = R.color.text_warning)
         binder.swapExecutionSubtitleSwitcher.setText(model.at, colorRes = R.color.text_secondary)
         binder.swapExecutionStepLabel.text = model.reason
@@ -146,7 +146,7 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
     }
 
     private fun setSwapCompleted(model: SwapProgressModel.Completed) {
-        binder.swapExecutionTimer.setState(ExecutionTimerView.State.Success)
+        setTimerState(ExecutionTimerView.State.Success)
 
         binder.swapExecutionTitleSwitcher.setText(getString(R.string.common_completed), colorRes = R.color.text_positive)
         binder.swapExecutionSubtitleSwitcher.setText(model.at, colorRes = R.color.text_secondary)
@@ -164,7 +164,7 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
 
     private fun setSwapFailed(model: SwapProgressModel.Failed) {
         showSteps(model.steps)
-        binder.swapExecutionTimer.setState(ExecutionTimerView.State.Error)
+        setTimerState(ExecutionTimerView.State.Error)
 
         binder.swapExecutionTitleSwitcher.setText(getString(R.string.common_failed), colorRes = R.color.text_negative)
         binder.swapExecutionSubtitleSwitcher.setText(model.at, colorRes = R.color.text_secondary)
@@ -181,7 +181,7 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
     }
 
     private fun setSwapInProgress(model: SwapProgressModel.InProgress) {
-        binder.swapExecutionTimer.setState(ExecutionTimerView.State.CountdownTimer(model.remainingTime))
+        setTimerState(model.remainingTime?.let { ExecutionTimerView.State.CountdownTimer(it) })
 
         binder.swapExecutionTitleSwitcher.setCurrentText(getString(R.string.common_do_not_close_app), colorRes = R.color.text_primary)
         binder.swapExecutionSubtitleSwitcher.setCurrentText(model.stepDescription, colorRes = R.color.button_text_accent)
@@ -193,6 +193,11 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
         binder.swapExecutionStepContainer.background = requireContext().getBlockDrawable()
 
         binder.swapExecutionActionButton.makeGone()
+    }
+
+    private fun setTimerState(state: ExecutionTimerView.State?) {
+        binder.swapExecutionTimer.setVisible(state != null)
+        if (state == null) binder.swapExecutionTimer.stopTimer() else binder.swapExecutionTimer.setState(state)
     }
 
     private fun TextSwitcher.applyTitleFactory() {

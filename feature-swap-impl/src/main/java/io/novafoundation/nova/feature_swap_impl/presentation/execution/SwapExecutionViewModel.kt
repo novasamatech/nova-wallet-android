@@ -246,7 +246,7 @@ class SwapExecutionViewModel(
 
     private suspend fun SwapProgress.StepStarted.toUi(swapState: SwapState): SwapProgressModel.InProgress {
         val stepDescription = step.displayData.formatStep()
-        val remainingExecutionTime = swapState.quote.executionEstimate.remainingTimeWhenExecuting(step.index)
+        val remainingExecutionTime = swapState.quote.executionEstimate?.remainingTimeWhenExecuting(step.index)
 
         return SwapProgressModel.InProgress(
             stepDescription = stepDescription,

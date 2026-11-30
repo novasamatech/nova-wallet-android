@@ -16,6 +16,10 @@ interface AmountInputView {
 
     val amountInput: EditText
 
+    fun renderAmount(value: String) {
+        amountInput.setText(value)
+    }
+
     fun setFiatAmount(fiat: CharSequence?)
 
     fun setError(errorState: FieldValidationResult)
@@ -88,7 +92,13 @@ private fun BaseFragment<*, *>.bindInputStateToField(
     flow: MutableSharedFlow<InputState<String>>,
     scope: CoroutineScope
 ) {
-    amountInputView.amountInput.bindTo(flow, scope, toT = { InputState(it, initiatedByUser = true, InputState.InputKind.REGULAR) }, fromT = { it.value })
+    amountInputView.amountInput.bindTo(
+        flow,
+        scope,
+        renderText = amountInputView::renderAmount,
+        toT = { InputState(it, initiatedByUser = true, InputState.InputKind.REGULAR) },
+        fromT = { it.value }
+    )
 
     flow.observe { amountInputView.setEnabled(it.inputKind.isInputAllowed()) }
 }

@@ -17,6 +17,10 @@ interface SwapGraphEdge : QuotableEdge {
     /** Stable exchange identifier used to restore a reviewed route from navigation arguments. */
     val exchangeId: String
 
+    suspend fun beginOperation(args: AtomicSwapOperationArgs): AtomicSwapOperation
+
+    suspend fun appendToOperation(currentTransaction: AtomicSwapOperation, args: AtomicSwapOperationArgs): AtomicSwapOperation? = null
+
     /**
      * Debug label to describe this edge for logging
      */
@@ -59,18 +63,6 @@ interface SwapGraphEdge : QuotableEdge {
 }
 
 interface OnChainSwapEdge : SwapGraphEdge {
-
-    /**
-     * Begin a fully-constructed, ready to submit operation
-     */
-    suspend fun beginOperation(args: AtomicSwapOperationArgs): AtomicSwapOperation
-
-    /**
-     * Append current swap edge execution to the existing transaction
-     * Return null if it is not possible, indicating that the new transaction should be initiated to handle this edge via
-     * [beginOperation]
-     */
-    suspend fun appendToOperation(currentTransaction: AtomicSwapOperation, args: AtomicSwapOperationArgs): AtomicSwapOperation?
 
     /**
      * Begin a operation prototype that should reflect similar structure to [beginOperation] and [appendToOperation] but is limited to available functionality

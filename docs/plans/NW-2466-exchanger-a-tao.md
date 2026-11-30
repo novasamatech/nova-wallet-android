@@ -6,7 +6,9 @@
 - [x] Вернуть Token select на `SwapService`. Учитывать направление Pay/Receive при выборе первого актива.
 - [x] Убрать отдельный роутер формы. Общий поиск и котировка должны поддерживать Asset Hub → TAO и Hydration → Asset Hub → TAO для обеих сторон ввода.
 - [x] Проверить маршруты, лимиты, недоступность провайдера и обычные свапы тестами и сборкой.
-- [ ] NW-2502 — Когда экран подтверждения начнёт обрабатывать `ExternalSwapQuote`, перевести форму и подтверждение на общий `quote()`. Удалить `preview()` из `SwapService` и `SwapInteractor`, затем убрать оставшийся без вызовов код временной интеграции. Проверить оба типа котировок.
+- [x] Форма и Review получают один `SwapQuote` через `quote()`. Для расчёта суммы и комиссии используется один `QuotingState.Loaded`.
+- [ ] NW-2502 — Подключить условия и получателя в Review, открыть переход для внешнего маршрута и подключить его восстановление. Время на Review выводить через `SwapExecutionTimeFormatter`, как на форме.
+- [ ] NW-2503 — После сохранения ордера реализовать отправку депозита на его адрес. Снять временный запрет запуска прямого и смешанного маршрутов в обоих методах отправки.
 
 - [x] NW-2500 — Проверять регион перед показом направлений провайдера. Недоступные по региону токены видны в общей группе Unavailable, нажатие объясняет причину. Загруженные направления всех провайдеров участвуют в одном поиске маршрута.
 - [x] NW-2500 — Добавить в Android-клиент создание ордера и чтение статуса по ID. Подключение кнопки Confirm к созданию ордера относится к NW-2503. Чтение статуса работает вне региональной проверки, чтобы история могла сопровождать ранее созданные ордера.
@@ -20,6 +22,20 @@ at `9c3a83db1`, in branch `feature/NW-2466-changenow-tao`.
 Keep implementation changes in small, separately reviewable increments.
 Leave each increment uncommitted until the user reviews and approves it.
 
+## NW-2501 — форма обмена, первая итерация
+
+- [x] Подключить ограничения точности к ручному вводу Pay и Receive до первого запроса котировки. Сохранить точность ответа провайдера при выводе результата.
+- [x] Проверить котировку в обоих направлениях ввода. Сохранить введённую сумму и поставить знак ≈ у оценки Receive без дополнительной подписи под полем.
+- [x] Показать минимум или максимум под Pay по ответу провайдера, в том числе при вводе Receive. Снимать ошибку при следующей подходящей котировке.
+- [x] Депозит Exchanger A — последняя атомарная операция маршрута. Общий `estimateFee()` включает её сетевую комиссию в `SwapFee`, который использует Max. Для пути через Hydration расходы промежуточных операций пересчитываются в Pay. Прямой депозит округляется вниз до точности запроса, при on-chain первом шаге Pay сохраняет точность своего токена.
+- [x] Показать на форме Rate, Route и Network fees. Для прямого депозита Route показывает сеть отправки, текст ChangeNOW и сеть получения. Иконку провайдера сверить с макетом.
+- [x] Подключить диапазон Execution time из котировки провайдера, учитывая предыдущие on-chain шаги.
+- [ ] Проверить на устройстве форму Asset Hub → TAO и обычный on-chain свап.
+
+## NW-2502 — детали обмена
+
+- [ ] Подключить к строкам формы существующие экраны курса, маршрута и сетевых комиссий для ChangeNOW, а также пояснение разницы цен, когда она показана. Проверить прямой и смешанный маршруты вместе с Review.
+
 ## Release 1 — Buy TAO
 
 Buy native TAO on Bittensor with any backend-enabled asset on Polkadot Asset Hub,
@@ -31,8 +47,8 @@ Receive remains an estimate at a floating exchange rate.
 | Jira task | Release 1 | Release 2 |
 | --- | --- | --- |
 | [NW-2500](https://novasama-technologies.atlassian.net/browse/NW-2500) | Attested Exchanger A client, backend asset availability, Asset Hub → TAO selection, access check, service errors and country refusal at Confirm | General Swaps catalogue and routing, other supported pairs, full Unavailable group |
-| [NW-2501](https://novasama-technologies.atlassian.net/browse/NW-2501) | Pay/Receive quotes, approximate output, min/max, Max with deposit network fee, rate, route, fee and duration values | Full Rate, Route and Network fees sheets |
-| [NW-2502](https://novasama-technologies.atlassian.net/browse/NW-2502) | Review, paying wallet's TAO recipient, provider-specific rows, one-time terms agreement | Apply the same flow to further networks and directions |
+| [NW-2501](https://novasama-technologies.atlassian.net/browse/NW-2501) | Pay/Receive quotes, approximate output, min/max, Max with deposit network fee, rate, route, fee and duration values | — |
+| [NW-2502](https://novasama-technologies.atlassian.net/browse/NW-2502) | Review, paying wallet's TAO recipient, provider-specific rows, one-time terms agreement, existing Rate/Route/Network fees details | Apply the same flow to further networks and directions, final designs for quote-detail sheets |
 | [NW-2503](https://novasama-technologies.atlassian.net/browse/NW-2503) | Create order, save before deposit, transfer, status tracking, process restoration and all result states | Further networks and integration with multi-step routes |
 | [NW-2504](https://novasama-technologies.atlassian.net/browse/NW-2504) | Durable local order storage, simple TAO exchange list and details, unfinished indicator, history accessible during country refusal | Unified history including new on-chain swaps, filters, full operation details and Continue |
 | [NW-2505](https://novasama-technologies.atlassian.net/browse/NW-2505) | Existing account requirements and applicable unsupported-wallet alerts before creating an order | Add/import account from either side of Token select and restore the selected pair |

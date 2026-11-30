@@ -135,7 +135,7 @@ private class RealPathQuoter<E : QuotableEdge>(
             val amounts = edge.quoteAmounts(available, SwapDirection.SPECIFIED_IN, isIntermediate = index > 0)
             val grossOutput = amounts.counterpart
             available = if (commission?.index == index) grossOutput - commission.value.serviceCommissionIncludedIn(grossOutput) else grossOutput
-            QuotedEdge(amounts.specified, grossOutput, edge)
+            QuotedEdge(amounts.specified, grossOutput, edge, amounts.executionTime)
         }
         return quoted.withFees(SwapDirection.SPECIFIED_IN, netAmountOut = available)
     }
@@ -148,7 +148,7 @@ private class RealPathQuoter<E : QuotableEdge>(
             val fee = if (commission?.index == index) commission.value.serviceCommissionToAddOnTop(required) else BigInteger.ZERO
             val edge = path[index]
             val amounts = edge.quoteAmounts(required + fee, SwapDirection.SPECIFIED_OUT, isIntermediate = index < path.lastIndex)
-            quoted.add(QuotedEdge(amounts.specified, amounts.counterpart, edge))
+            quoted.add(QuotedEdge(amounts.specified, amounts.counterpart, edge, amounts.executionTime))
             if (index == path.lastIndex) netAmountOut = amounts.specified - fee
             required = amounts.counterpart
         }

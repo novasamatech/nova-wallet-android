@@ -71,8 +71,9 @@ class SwapOperationPayloadMapper @Inject constructor(
                 },
                 roughFeeIn = quote.quotedPath.roughFeeEstimation.inAssetIn,
                 roughFeeOut = quote.quotedPath.roughFeeEstimation.inAssetOut,
-                executionMillis = quote.executionEstimate.atomicOperationsEstimates.map { it.inWholeMilliseconds },
-                executionBufferMillis = quote.executionEstimate.additionalBuffer.inWholeMilliseconds
+                // TODO(NW-2502): Save and restore the terminal time range when external routes enter Review.
+                executionMillis = quote.executionEstimate?.atomicOperationsEstimates.orEmpty().map { it.inWholeMilliseconds },
+                executionBufferMillis = quote.executionEstimate?.additionalBuffer?.inWholeMilliseconds ?: 0L
             ),
             slippage = state.slippage.inFraction,
             fee = state.fee.toPayload(),
@@ -88,6 +89,14 @@ class SwapOperationPayloadMapper @Inject constructor(
             scope
         )
         val direction = snapshot.direction.mapFromModel()
+        val executionEstimate = if (snapshot.executionMillis.isEmpty()) {
+            null
+        } else {
+            SwapExecutionEstimate(
+                atomicOperationsEstimates = snapshot.executionMillis.map { it.milliseconds },
+                additionalBuffer = snapshot.executionBufferMillis.milliseconds
+            )
+        }
         val quote = SwapQuote(
             amountIn = chainRegistry.asset(snapshot.assetIn.fullChainAssetId).withAmount(snapshot.amountIn),
             amountOut = chainRegistry.asset(snapshot.assetOut.fullChainAssetId).withAmount(snapshot.amountOut),
@@ -98,10 +107,7 @@ class SwapOperationPayloadMapper @Inject constructor(
                 netAmountOut = snapshot.amountOut,
                 roughFeeEstimation = PathRoughFeeEstimation(snapshot.roughFeeOut, snapshot.roughFeeIn)
             ),
-            executionEstimate = SwapExecutionEstimate(
-                snapshot.executionMillis.map { it.milliseconds },
-                snapshot.executionBufferMillis.milliseconds
-            ),
+            executionEstimate = executionEstimate,
             direction = direction
         )
         val feeAsset = chainRegistry.asset(payload.fee.segments.first().submissionFee.asset.fullChainAssetId)

@@ -6,7 +6,7 @@ sealed class SwapProgressModel {
 
     class InProgress(
         val stepDescription: String,
-        val remainingTime: Duration,
+        val remainingTime: Duration?,
         val operationsLabel: String
     ) : SwapProgressModel()
 

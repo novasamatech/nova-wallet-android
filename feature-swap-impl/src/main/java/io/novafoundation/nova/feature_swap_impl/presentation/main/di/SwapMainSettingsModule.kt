@@ -31,6 +31,8 @@ import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPa
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.PriceImpactFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.SwapExecutionTimeFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.DepositLimitFieldValidator
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.LiquidityFieldValidatorFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.SwapReceiveAmountAboveEDFieldValidatorFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapMaxActionProviderFactory
@@ -101,6 +103,7 @@ class SwapMainSettingsModule {
         chainRegistry: ChainRegistry,
         assetUseCase: ArbitraryAssetUseCase,
         feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
+        depositLimitFieldValidatorFactory: DepositLimitFieldValidator.Factory,
         liquidityFieldValidatorFactory: LiquidityFieldValidatorFactory,
         swapReceiveAmountAboveEDFieldValidatorFactory: SwapReceiveAmountAboveEDFieldValidatorFactory,
         payload: SwapSettingsPayload,
@@ -112,6 +115,7 @@ class SwapMainSettingsModule {
         maxActionProviderFactory: SwapMaxActionProviderFactory,
         operationMapper: SwapOperationPayloadMapper,
         tokenFormatter: TokenFormatter,
+        executionTimeFormatter: SwapExecutionTimeFormatter,
         priceImpactFormatter: PriceImpactFormatter,
         priceImpactThresholds: PriceImpactThresholds,
         swapRouteFormatter: SwapRouteFormatter,
@@ -137,6 +141,7 @@ class SwapMainSettingsModule {
             payload = payload,
             swapInputMixinPriceImpactFiatFormatterFactory = swapInputMixinPriceImpactFiatFormatterFactory,
             validationExecutor = validationExecutor,
+            depositLimitFieldValidatorFactory = depositLimitFieldValidatorFactory,
             liquidityFieldValidatorFactory = liquidityFieldValidatorFactory,
             swapReceiveAmountAboveEDFieldValidatorFactory = swapReceiveAmountAboveEDFieldValidatorFactory,
             descriptionBottomSheetLauncher = descriptionBottomSheetLauncher,
@@ -146,6 +151,7 @@ class SwapMainSettingsModule {
             enoughAmountValidatorFactory = enoughAmountValidatorFactory,
             operationMapper = operationMapper,
             tokenFormatter = tokenFormatter,
+            executionTimeFormatter = executionTimeFormatter,
             priceImpactFormatter = priceImpactFormatter,
             priceImpactThresholds = priceImpactThresholds,
             maxActionProviderFactory = maxActionProviderFactory,

@@ -4,7 +4,7 @@ import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.common.base.BaseViewModel
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.withSafeLoading
-import io.novafoundation.nova.feature_account_api.data.mappers.mapChainToUi
+import io.novafoundation.nova.feature_swap_impl.presentation.common.route.toRouteStop
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationDisplayData
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationFeeDisplayData
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationFeeDisplayData.SwapFeeType
@@ -91,11 +91,11 @@ class SwapFeeViewModel(
 
     private suspend fun AtomicOperationDisplayData.Swap.toFeeOperationModel(): FeeOperationModel {
         val chain = chainRegistry.getChain(from.chainAssetId.chainId)
-        val chains = listOf(mapChainToUi(chain))
+        val stops = listOf(chain.toRouteStop())
 
         return FeeOperationModel(
             label = resourceManager.getString(R.string.swap_route_segment_swap_title),
-            swapRoute = SwapRouteModel(chains)
+            swapRoute = SwapRouteModel(stops)
         )
     }
 
@@ -103,11 +103,11 @@ class SwapFeeViewModel(
         val chainFrom = chainRegistry.getChain(from.chainId)
         val chainTo = chainRegistry.getChain(to.chainId)
 
-        val chains = listOf(mapChainToUi(chainFrom), mapChainToUi(chainTo))
+        val stops = listOf(chainFrom.toRouteStop(), chainTo.toRouteStop())
 
         return FeeOperationModel(
             label = resourceManager.getString(R.string.swap_route_segment_transfer_title),
-            swapRoute = SwapRouteModel(chains)
+            swapRoute = SwapRouteModel(stops)
         )
     }
 }

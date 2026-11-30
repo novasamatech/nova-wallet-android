@@ -2,6 +2,7 @@ package io.novafoundation.nova.feature_swap_api.domain.model
 
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicExecutionResult
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency
+import io.novafoundation.nova.feature_account_api.data.model.getAmountByExecutingAccount
 import io.novafoundation.nova.feature_account_api.data.model.FeeBase
 import io.novafoundation.nova.feature_account_api.data.model.totalAmount
 import io.novafoundation.nova.feature_account_api.data.model.totalPlanksEnsuringAsset
@@ -76,11 +77,11 @@ fun AtomicSwapOperationFee.amountToLeaveOnOriginToPayTxFees(): Balance {
     return submissionFee.amount + postSubmissionFees.paidByAccount.totalAmount(submissionAsset, submissionFee.submissionOrigin.executingAccount)
 }
 
-fun AtomicSwapOperationFee.totalFeeEnsuringSubmissionAsset(): Balance {
-    val postSubmissionFeesByAccount = postSubmissionFees.paidByAccount.totalPlanksEnsuringAsset(submissionFee.asset)
-    val postSubmissionFeesFromHolding = postSubmissionFees.paidByAccount.totalPlanksEnsuringAsset(submissionFee.asset)
-
-    return submissionFee.amount + postSubmissionFeesByAccount + postSubmissionFeesFromHolding
+fun AtomicSwapOperationFee.amountRequiredFrom(assetIn: Chain.Asset): Balance {
+    val executingAccount = submissionFee.submissionOrigin.executingAccount
+    val fromAccount = postSubmissionFees.paidByAccount.totalAmount(assetIn, executingAccount)
+    val fromHolding = postSubmissionFees.paidFromAmount.totalPlanksEnsuringAsset(assetIn)
+    return submissionFee.getAmountByExecutingAccount(assetIn) + fromAccount + fromHolding
 }
 
 /**

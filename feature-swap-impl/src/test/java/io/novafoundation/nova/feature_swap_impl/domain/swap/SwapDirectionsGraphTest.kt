@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs.RouteScope
 import io.novafoundation.nova.common.utils.graph.EdgeVisitFilter
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -188,9 +189,9 @@ class SwapDirectionsGraphTest {
         val catalogue = combineSwapDirections(listOf(flowOf(listOf(onChain))), loadExternalDirections { listOf(external) })
         val filter = EdgeVisitFilter<SwapGraphEdge> { _, _ -> true }
         val graph = catalogue.readyForPair(dot, usdt, filter).first().graph
-        val allRoutes = graph.findDijkstraPathsBetween(dot, usdt, 2, filter.forEdgeType<SwapGraphEdge>())
+        val allRoutes = graph.findDijkstraPathsBetween(dot, usdt, 2, filter.forRoutes(RouteScope.ALL))
         assertEquals(setOf(listOf(onChain), listOf(external)), allRoutes.toSet())
-        val reviewRoutes = graph.findDijkstraPathsBetween(dot, usdt, 2, filter.forEdgeType<OnChainSwapEdge>())
+        val reviewRoutes = graph.findDijkstraPathsBetween(dot, usdt, 2, filter.forRoutes(RouteScope.ON_CHAIN))
         assertEquals(listOf(listOf(onChain)), reviewRoutes)
     }
 

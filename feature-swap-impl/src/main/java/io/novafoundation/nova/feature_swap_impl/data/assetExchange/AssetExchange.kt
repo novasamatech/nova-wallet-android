@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.assetExchange
 
+import io.novafoundation.nova.common.view.input.DecimalInputConstraints
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentProvider
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
@@ -18,7 +19,11 @@ interface AssetExchange {
     /** Optional remote catalogue. The picker can show other exchanges while this one loads. */
     interface External : AssetExchange {
 
+        val exchangeId: String
+
         fun supportsDestination(asset: FullChainAssetId): Boolean
+
+        fun amountInputConstraints(asset: Chain.Asset): DecimalInputConstraints
     }
 
     interface SingleChainFactory {
