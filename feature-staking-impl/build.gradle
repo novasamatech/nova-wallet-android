@@ -74,6 +74,7 @@ dependencies {
     testImplementation jUnitDep
     testImplementation mockitoDep
     testImplementation coroutinesTestDep
+    testImplementation project(':test-shared')
 
     implementation bouncyCastleDep
     implementation 'com.google.crypto.tink:tink-android:1.8.0'

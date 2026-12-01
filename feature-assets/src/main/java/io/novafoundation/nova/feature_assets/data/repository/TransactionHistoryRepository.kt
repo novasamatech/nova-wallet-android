@@ -22,6 +22,7 @@ import io.novafoundation.nova.feature_staking_api.data.nominationPools.pool.pool
 import io.novafoundation.nova.feature_swap_api.data.history.SwapTransferFilterFactory
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.AssetHistory
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.HISTORY_RUNTIME_WAIT_TIMEOUT
 import io.novafoundation.nova.feature_wallet_api.data.repository.CoinPriceRepository
 import io.novafoundation.nova.feature_wallet_api.data.repository.getAllCoinPriceHistory
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TransactionFilter
@@ -33,13 +34,16 @@ import io.novafoundation.nova.runtime.ext.addressOf
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novasama.substrate_sdk_android.runtime.AccountId
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.math.BigInteger
 import java.math.MathContext
 import kotlin.time.Duration.Companion.milliseconds
@@ -93,6 +97,9 @@ class RealTransactionHistoryRepository(
         val historySource = historySourceFor(chainAsset)
         val accountAddress = chain.addressOf(accountId)
 
+        // Started next to the request, so that looking the system accounts up does not add to the page load
+        val systemAccountTransferFilters = async { firstPageSystemAccountTransferFilters(chain, chainAsset) }
+
         val dataPageResult = runCatching {
             // Persist gross swap amounts and their transfers together. Commission is deducted only
             // when presenting history, otherwise a later database emission can deduct it twice.
@@ -111,7 +118,11 @@ class RealTransactionHistoryRepository(
         val dataPage = dataPageResult.getOrThrow()
 
         val reconciled = dataPage.replaceKnownCommissionOperations(accountId, chain, chainAsset)
-        val localOperations = reconciled.map { mapOperationToOperationLocalDb(it, OperationBaseLocal.Source.REMOTE) }
+        // Only transfers sent by system accounts are dropped before storing, so that a pool payout is not listed
+        // next to its reward. Swap commission transfers and the outer Utility.batchAll of a commissioned swap
+        // still have to be stored: they are reconciled when the history is presented.
+        val storedOperations = reconciled.withoutSystemAccountTransfers(systemAccountTransferFilters)
+        val localOperations = storedOperations.map { mapOperationToOperationLocalDb(it, OperationBaseLocal.Source.REMOTE) }
 
         operationDao.insertFromRemote(accountAddress, chain.id, chainAsset.id, localOperations)
     }
@@ -340,16 +351,45 @@ class RealTransactionHistoryRepository(
     )
 
     private suspend fun AssetHistory.createTransactionFilters(chain: Chain, chainAsset: Chain.Asset): List<Filter<Operation>> {
-        val systemAccountFilterCreator = { matcher: SystemAccountMatcher? ->
-            matcher?.let { IgnoreTransfersFromSystemAccount(it, chain) }
+        val safetyFilters = listOf(IgnoreUnsafeOperations(this))
+        val swapFilters = listOfNotNull(swapTransferFilterFactory.create(chain))
+
+        return safetyFilters + createSystemAccountTransferFilters(chain, chainAsset) + swapFilters
+    }
+
+    private suspend fun createSystemAccountTransferFilters(chain: Chain, chainAsset: Chain.Asset): List<Filter<Operation>> {
+        val systemAccountMatchers = listOfNotNull(
+            poolAccountDerivation.poolRewardAccountMatcher(chain.id),
+            mythosMainPotMatcherFactory.create(chainAsset),
+        )
+
+        return systemAccountMatchers.map { IgnoreTransfersFromSystemAccount(it, chain) }
+    }
+
+    /**
+     * The system accounts are derived from the chain runtime, while the first page comes from the history source
+     * alone. The page must not wait for a runtime that is not built yet: after the timeout it is stored with
+     * these transfers left in, and the next refresh of the history hides them.
+     */
+    private suspend fun firstPageSystemAccountTransferFilters(chain: Chain, chainAsset: Chain.Asset): List<Filter<Operation>> {
+        val filters = withTimeoutOrNull(HISTORY_RUNTIME_WAIT_TIMEOUT) {
+            createSystemAccountTransferFilters(chain, chainAsset)
         }
 
-        return listOfNotNull(
-            IgnoreUnsafeOperations(this),
-            systemAccountFilterCreator(poolAccountDerivation.poolRewardAccountMatcher(chain.id)),
-            systemAccountFilterCreator(mythosMainPotMatcherFactory.create(chainAsset)),
-            swapTransferFilterFactory.create(chain),
-        )
+        return filters.orEmpty()
+    }
+
+    private suspend fun List<Operation>.withoutSystemAccountTransfers(
+        systemAccountTransferFilters: Deferred<List<Filter<Operation>>>
+    ): List<Operation> {
+        val hasTransfers = any { it.type is Operation.Type.Transfer }
+        if (!hasTransfers) {
+            // Nothing on the page can come from a system account, so it is not held back by their lookup
+            systemAccountTransferFilters.cancel()
+            return this
+        }
+
+        return applyFilters(systemAccountTransferFilters.await())
     }
 
     private class IgnoreTransfersFromSystemAccount(

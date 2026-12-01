@@ -28,9 +28,11 @@ import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.ext.legacyAddressOfOrNull
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novasama.substrate_sdk_android.runtime.AccountId
+import retrofit2.HttpException
 import kotlin.time.Duration.Companion.seconds
 
 abstract class SubstrateAssetHistory(
+    private val poolRewardsHistoryAvailability: PoolRewardsHistoryAvailability,
     private val subqueryApi: SubQueryOperationsApi,
     private val cursorStorage: TransferCursorStorage,
     private val realtimeOperationFetcherFactory: SubstrateRealtimeOperationFetcher.Factory,
@@ -132,17 +134,19 @@ abstract class SubstrateAssetHistory(
             else -> error("SubQuery requires cursor pagination")
         }
 
-        val request = SubqueryHistoryRequest(
+        fun createRequest(includePoolRewards: Boolean) = SubqueryHistoryRequest(
             accountAddress = chain.addressOf(accountId),
             legacyAccountAddress = chain.legacyAddressOfOrNull(accountId),
             pageSize = pageSize,
             cursor = cursor,
             filters = filters,
             asset = chainAsset,
-            chain = chain
+            chain = chain,
+            includePoolRewards = includePoolRewards
         )
 
-        val subqueryResponse = subqueryApi.getOperationsHistory(apiUrl, request).data.query
+        val poolRewardsListed = poolRewardsHistoryAvailability.arePoolRewardsListed(chain, chainAsset)
+        val subqueryResponse = requestHistory(chain, apiUrl, poolRewardsListed, ::createRequest)
 
         val priceHistory = getPriceHistory(chainAsset, currency)
 
@@ -162,6 +166,24 @@ abstract class SubstrateAssetHistory(
 
     private fun Chain.substrateTransfersApi(): Chain.ExternalApi.Transfers.Substrate? {
         return externalApi()
+    }
+
+    private suspend fun requestHistory(
+        chain: Chain,
+        apiUrl: String,
+        poolRewardsListed: Boolean,
+        createRequest: (includePoolRewards: Boolean) -> SubqueryHistoryRequest
+    ): SubqueryHistoryElementResponse.Query {
+        return try {
+            subqueryApi.getOperationsHistory(apiUrl, createRequest(poolRewardsListed)).data.query
+        } catch (error: HttpException) {
+            val poolRewardsRefused = poolRewardsListed && poolRewardsHistoryAvailability.arePoolRewardsRefused(chain, error)
+            if (!poolRewardsRefused) throw error
+
+            // The history of such a source simply has no pool rows, so it is requested once more without them
+            val includePoolRewards = false
+            subqueryApi.getOperationsHistory(apiUrl, createRequest(includePoolRewards)).data.query
+        }
     }
 
     private fun mapNodeToOperation(

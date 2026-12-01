@@ -15,6 +15,7 @@ import io.novafoundation.nova.feature_wallet_api.domain.validation.EnoughTotalTo
 import io.novafoundation.nova.feature_wallet_api.domain.validation.PhishingValidationFactory
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.StaticAssetSource
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.balances.equilibrium.EquilibriumAssetBalance
+import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.history.PoolRewardsHistoryAvailability
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.history.equilibrium.EquilibriumAssetHistory
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.transfers.equilibrium.EquilibriumAssetTransfers
 import io.novafoundation.nova.feature_wallet_impl.data.network.subquery.SubQueryOperationsApi
@@ -65,12 +66,14 @@ class EquilibriumAssetsModule {
     @FeatureScope
     fun provideHistory(
         chainRegistry: ChainRegistry,
+        poolRewardsHistoryAvailability: PoolRewardsHistoryAvailability,
         realtimeOperationFetcherFactory: SubstrateRealtimeOperationFetcher.Factory,
         subQueryOperationsApi: SubQueryOperationsApi,
         cursorStorage: TransferCursorStorage,
         coinPriceRepository: CoinPriceRepository
     ) = EquilibriumAssetHistory(
         chainRegistry = chainRegistry,
+        poolRewardsHistoryAvailability = poolRewardsHistoryAvailability,
         walletOperationsApi = subQueryOperationsApi,
         cursorStorage = cursorStorage,
         coinPriceRepository = coinPriceRepository,
