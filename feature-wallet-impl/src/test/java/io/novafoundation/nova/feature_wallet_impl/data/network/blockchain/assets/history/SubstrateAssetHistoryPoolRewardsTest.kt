@@ -5,6 +5,7 @@ import io.novafoundation.nova.common.data.model.PageOffset
 import io.novafoundation.nova.common.data.network.subquery.SubQueryResponse
 import io.novafoundation.nova.common.utils.Modules
 import io.novafoundation.nova.feature_currency_api.domain.model.Currency
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.AssetHistoryPage
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.HISTORY_RUNTIME_WAIT_TIMEOUT
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.realtime.substrate.SubstrateRealtimeOperationFetcher
 import io.novafoundation.nova.feature_wallet_api.data.repository.CoinPriceRepository
@@ -41,6 +42,7 @@ import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -115,9 +117,10 @@ class SubstrateAssetHistoryPoolRewardsTest {
 
     @Test
     fun `native token lists pool rewards by the pallet without staking types in the config`() = runTest {
-        loadFirstPage()
+        val page = loadFirstPage()
 
         verifyRequestedOnce(listOf(POOL_REWARD))
+        assertTrue(page.requestedWithPoolRewards)
     }
 
     @Test
@@ -134,18 +137,20 @@ class SubstrateAssetHistoryPoolRewardsTest {
         runtimeHasModules(Modules.BALANCES)
         whenever(asset.staking).thenReturn(listOf(StakingType.RELAYCHAIN, StakingType.NOMINATION_POOLS))
 
-        loadFirstPage()
+        val page = loadFirstPage()
 
         verifyRequestedOnce(listOf(DIRECT_REWARD))
+        assertFalse(page.requestedWithPoolRewards)
     }
 
     @Test
     fun `other tokens of a network with the pallet request no pool rewards and do not ask for the runtime`() = runTest {
         whenever(asset.id).thenReturn(UTILITY_ASSET_ID + 1)
 
-        loadFirstPage()
+        val page = loadFirstPage()
 
         verifyRequestedOnce(emptyList())
+        assertFalse(page.requestedWithPoolRewards)
         verify(chainRegistry, never()).getRuntimeProvider(any())
     }
 
@@ -163,20 +168,22 @@ class SubstrateAssetHistoryPoolRewardsTest {
     fun `wait for a runtime that is not ready is bounded and the request then goes without pool rewards`() = runTest {
         whenever(runtimeProvider.get()).thenSuspendUntilCancelled()
 
-        loadFirstPage()
+        val page = loadFirstPage()
 
         // The runtime never arrives, so the history spends the whole allowed wait and nothing beyond it
         assertEquals(HISTORY_RUNTIME_WAIT_TIMEOUT.inWholeMilliseconds, currentTime)
         verifyRequestedOnce(emptyList())
+        assertFalse(page.requestedWithPoolRewards)
     }
 
     @Test
     fun `disabled chain does not fail the history and the request goes without pool rewards`() = runTest {
         whenever(chainRegistry.getRuntimeProvider(CHAIN_ID)).thenThrowUnsafe(DisabledChainException())
 
-        loadFirstPage()
+        val page = loadFirstPage()
 
         verifyRequestedOnce(emptyList())
+        assertFalse(page.requestedWithPoolRewards)
     }
 
     @Test
@@ -193,9 +200,21 @@ class SubstrateAssetHistoryPoolRewardsTest {
     fun `history source without pool operations in its schema is requested once more without them`() = runTest {
         poolRewardsRequestFailsWith(badRequest(validationFailure(SELECTION_REFUSAL)))
 
-        loadFirstPage()
+        val page = loadFirstPage()
 
         verifyRequestedOnce(listOf(POOL_REWARD))
+        verifyRequestedOnce(emptyList())
+        // The answer came from the repeated request, so the page counts as requested without pool rewards
+        assertFalse(page.requestedWithPoolRewards)
+    }
+
+    @Test
+    fun `absent error next to the refusal is ignored`() = runTest {
+        val refusal = mapOf("message" to SELECTION_REFUSAL, "extensions" to mapOf("code" to "GRAPHQL_VALIDATION_FAILED"))
+        poolRewardsRequestFailsWith(badRequest(gson.toJson(mapOf("errors" to listOf(null, refusal)))))
+
+        loadFirstPage()
+
         verifyRequestedOnce(emptyList())
     }
 
@@ -245,6 +264,7 @@ class SubstrateAssetHistoryPoolRewardsTest {
             badRequest(validationFailure("Cannot query field \"swap\" on type \"HistoryElement\".")),
             badRequest(graphQlError("Syntax Error near \"poolReward\".", code = "GRAPHQL_PARSE_FAILED")),
             badRequest("poolReward is not json"),
+            badRequest("""{"errors":[null]}"""),
             httpFailure(HttpURLConnection.HTTP_INTERNAL_ERROR, poolRewardsRefusal)
         )
 
@@ -267,8 +287,8 @@ class SubstrateAssetHistoryPoolRewardsTest {
         verify(logger, never()).log(any<String>())
     }
 
-    private suspend fun loadFirstPage() {
-        history.getOperations(
+    private suspend fun loadFirstPage(): AssetHistoryPage {
+        return history.getOperations(
             pageSize = PAGE_SIZE,
             pageOffset = PageOffset.Loadable.FirstPage,
             filters = TransactionFilter.values().toSet(),

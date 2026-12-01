@@ -43,7 +43,7 @@ interface AssetHistory {
         chain: Chain,
         chainAsset: Chain.Asset,
         currency: Currency,
-    ): DataPage<Operation>
+    ): AssetHistoryPage
 
     suspend fun getSyncedPageOffset(
         accountId: AccountId,

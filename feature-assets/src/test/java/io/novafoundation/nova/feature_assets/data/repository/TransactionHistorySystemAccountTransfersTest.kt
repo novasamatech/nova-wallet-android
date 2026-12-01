@@ -14,6 +14,7 @@ import io.novafoundation.nova.feature_swap_api.data.history.SwapTransferFilterFa
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSource
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.AssetHistory
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.AssetHistoryPage
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.HISTORY_RUNTIME_WAIT_TIMEOUT
 import io.novafoundation.nova.feature_wallet_api.data.repository.CoinPriceRepository
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TransactionFilter
@@ -23,20 +24,27 @@ import io.novafoundation.nova.test_shared.any
 import io.novafoundation.nova.test_shared.argThat
 import io.novafoundation.nova.test_shared.eq
 import io.novafoundation.nova.test_shared.thenSuspendUntilCancelled
+import io.novafoundation.nova.test_shared.thenThrowUnsafe
 import io.novafoundation.nova.test_shared.whenever
 import io.novasama.substrate_sdk_android.runtime.AccountId
 import io.novasama.substrate_sdk_android.ss58.SS58Encoder.toAddress
+import io.novasama.substrate_sdk_android.wsrpc.logging.Logger
 import java.math.BigInteger
-import kotlin.time.measureTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 
-class TransactionHistoryFirstPageTest {
+class TransactionHistorySystemAccountTransfersTest {
 
     private val assetSourceRegistry = mock(AssetSourceRegistry::class.java)
 
@@ -54,6 +62,11 @@ class TransactionHistoryFirstPageTest {
 
     private val coinPriceRepository = mock(CoinPriceRepository::class.java)
 
+    private val logger = mock(Logger::class.java)
+
+    // The repository works on this dispatcher, so its waits run on the test's virtual time
+    private val testDispatcher = StandardTestDispatcher()
+
     private val chain = mock(Chain::class.java)
 
     private val chainAsset = mock(Chain.Asset::class.java)
@@ -66,7 +79,9 @@ class TransactionHistoryFirstPageTest {
         poolAccountDerivation = poolAccountDerivation,
         mythosMainPotMatcherFactory = mythosMainPotMatcherFactory,
         swapTransferFilterFactory = swapTransferFilterFactory,
-        coinPriceRepository = coinPriceRepository
+        coinPriceRepository = coinPriceRepository,
+        logger = logger,
+        backgroundDispatcher = testDispatcher
     )
 
     private val userAccountId = ByteArray(32) { 1 }
@@ -118,22 +133,22 @@ class TransactionHistoryFirstPageTest {
     @Before
     fun setup() = runBlocking<Unit> {
         whenever(chain.id).thenReturn(CHAIN_ID)
+        whenever(chain.name).thenReturn(CHAIN_NAME)
         whenever(chain.addressPrefix).thenReturn(ADDRESS_PREFIX.toInt())
         whenever(chainAsset.chainId).thenReturn(CHAIN_ID)
         whenever(chainAsset.id).thenReturn(ASSET_ID)
 
         whenever(assetSourceRegistry.sourceFor(chainAsset)).thenReturn(assetSource)
         whenever(assetSource.history).thenReturn(historySource)
+        whenever(historySource.isOperationSafe(any())).thenReturn(true)
         whenever(operationDao.observeSwapOperations(userAddress, CHAIN_ID)).thenReturn(flowOf(emptyList()))
 
         whenever(poolAccountDerivation.poolAccountMatcher(PoolAccountType.REWARD, CHAIN_ID)).thenReturn(poolRewardAccountMatcher)
-        // The swap filter belongs to presenting the history: the first page must be stored without applying it
-        whenever(swapTransferFilterFactory.create(chain)).thenReturn(hidesEveryOperation)
     }
 
     @Test
-    fun `payout from the pool reward account is not stored next to its reward`() = runBlocking<Unit> {
-        firstPageIs(poolReward, poolPayoutTransfer, incomingTransfer)
+    fun `first page requested with pool rewards does not store the payout transfer next to its reward`() = runTest(testDispatcher) {
+        pageIs(requestedWithPoolRewards = true, poolReward, poolPayoutTransfer, incomingTransfer)
 
         syncFirstPage()
 
@@ -141,8 +156,35 @@ class TransactionHistoryFirstPageTest {
     }
 
     @Test
-    fun `swap commission transfer and the outer batch of a swap are still stored`() = runBlocking<Unit> {
-        firstPageIs(swapBatch, commissionTransfer, poolPayoutTransfer)
+    fun `later page requested with pool rewards hides the payout transfer`() = runTest(testDispatcher) {
+        pageIs(requestedWithPoolRewards = true, poolReward, poolPayoutTransfer, incomingTransfer)
+
+        assertEquals(listOf("pool-reward", "incoming"), loadLaterPage())
+    }
+
+    @Test
+    fun `first page requested without pool rewards keeps the payout transfer and never looks the pool accounts up`() = runTest(testDispatcher) {
+        pageIs(requestedWithPoolRewards = false, poolPayoutTransfer, incomingTransfer)
+
+        syncFirstPage()
+
+        verifyStored("pool-payout", "incoming")
+        verifyPoolAccountsNeverLookedUp()
+    }
+
+    @Test
+    fun `later page requested without pool rewards keeps the payout transfer and never looks the pool accounts up`() = runTest(testDispatcher) {
+        pageIs(requestedWithPoolRewards = false, poolPayoutTransfer, incomingTransfer)
+
+        assertEquals(listOf("pool-payout", "incoming"), loadLaterPage())
+        verifyPoolAccountsNeverLookedUp()
+    }
+
+    @Test
+    fun `swap commission transfer and the outer batch of a swap are still stored on the first page`() = runTest(testDispatcher) {
+        // The swap filter belongs to presenting the history: the first page must be stored without applying it
+        whenever(swapTransferFilterFactory.create(chain)).thenReturn(hidesEveryOperation)
+        pageIs(requestedWithPoolRewards = true, swapBatch, commissionTransfer, poolPayoutTransfer)
 
         syncFirstPage()
 
@@ -150,52 +192,91 @@ class TransactionHistoryFirstPageTest {
     }
 
     @Test
-    fun `network without pool accounts stores the page as it came`() = runBlocking<Unit> {
+    fun `later page still applies the swap filter`() = runTest(testDispatcher) {
+        whenever(swapTransferFilterFactory.create(chain)).thenReturn(hidesEveryOperation)
+        pageIs(requestedWithPoolRewards = true, poolReward, incomingTransfer)
+
+        assertEquals(emptyList<String>(), loadLaterPage())
+    }
+
+    @Test
+    fun `network without pool accounts stores the page as it came`() = runTest(testDispatcher) {
         whenever(poolAccountDerivation.poolAccountMatcher(PoolAccountType.REWARD, CHAIN_ID)).thenReturn(null)
-        firstPageIs(poolPayoutTransfer, incomingTransfer)
+        pageIs(requestedWithPoolRewards = true, poolPayoutTransfer, incomingTransfer)
 
         syncFirstPage()
 
         verifyStored("pool-payout", "incoming")
     }
 
-    /**
-     * Waits for the real timeout: the repository switches to its own dispatcher, so test time does not apply.
-     */
     @Test
-    fun `wait for the system accounts of a runtime that is not ready is bounded and the page is then stored as it came`() = runBlocking<Unit> {
+    fun `page without transfers looks no system accounts up`() = runTest(testDispatcher) {
+        pageIs(requestedWithPoolRewards = true, poolReward, swapBatch)
+
+        syncFirstPage()
+
+        verifyStored("pool-reward", "swap-batch")
+        verifyNoSystemAccountsLookedUp()
+    }
+
+    @Test
+    fun `empty page looks no system accounts up`() = runTest(testDispatcher) {
+        pageIs(requestedWithPoolRewards = true)
+
+        syncFirstPage()
+
+        verifyStored()
+        verifyNoSystemAccountsLookedUp()
+    }
+
+    @Test
+    fun `first page waits for the system accounts for the allowed time only and is then stored as it came`() = runTest(testDispatcher) {
         whenever(poolAccountDerivation.poolAccountMatcher(PoolAccountType.REWARD, CHAIN_ID)).thenSuspendUntilCancelled()
-        firstPageIs(poolReward, poolPayoutTransfer)
+        pageIs(requestedWithPoolRewards = true, poolReward, poolPayoutTransfer)
+
+        syncFirstPage()
+
+        // The lookup never answers, so the page spends the whole allowed wait and nothing beyond it
+        assertEquals(HISTORY_RUNTIME_WAIT_TIMEOUT.inWholeMilliseconds, currentTime)
+        verifyStored("pool-reward", "pool-payout")
+        verify(logger).log(argThat<String> { message -> CHAIN_NAME in message })
+    }
+
+    @Test
+    fun `failed lookup of system accounts leaves the transfers on the first page instead of failing it`() = runTest(testDispatcher) {
+        val failure = IllegalStateException("no runtime calls for the chain")
+        whenever(mythosMainPotMatcherFactory.create(chainAsset)).thenThrowUnsafe(failure)
+        pageIs(requestedWithPoolRewards = true, poolReward, poolPayoutTransfer)
 
         syncFirstPage()
 
         verifyStored("pool-reward", "pool-payout")
+        verify(logger).log(argThat<String> { message -> CHAIN_NAME in message })
+        verify(logger).log(failure)
     }
 
     @Test
-    fun `page without transfers is stored without waiting for a runtime that never arrives`() = runBlocking<Unit> {
-        whenever(poolAccountDerivation.poolAccountMatcher(PoolAccountType.REWARD, CHAIN_ID)).thenSuspendUntilCancelled()
-        firstPageIs(poolReward, swapBatch)
+    fun `failed lookup of system accounts leaves the transfers on a later page instead of failing it`() = runTest(testDispatcher) {
+        whenever(mythosMainPotMatcherFactory.create(chainAsset)).thenThrowUnsafe(IllegalStateException("no runtime calls for the chain"))
+        pageIs(requestedWithPoolRewards = true, poolReward, poolPayoutTransfer)
 
-        val syncDuration = measureTime { syncFirstPage() }
-
-        // Had the page waited for the system accounts, it would have taken the whole allowed wait
-        assertTrue(syncDuration < HISTORY_RUNTIME_WAIT_TIMEOUT)
-        verifyStored("pool-reward", "swap-batch")
+        assertEquals(listOf("pool-reward", "pool-payout"), loadLaterPage())
     }
 
     @Test
-    fun `empty page is stored without waiting for a runtime that never arrives`() = runBlocking<Unit> {
-        whenever(poolAccountDerivation.poolAccountMatcher(PoolAccountType.REWARD, CHAIN_ID)).thenSuspendUntilCancelled()
-        firstPageIs()
+    fun `cancellation during the lookup of system accounts is not turned into a stored page`() = runTest(testDispatcher) {
+        whenever(mythosMainPotMatcherFactory.create(chainAsset)).thenThrowUnsafe(CancellationException("left the screen"))
+        pageIs(requestedWithPoolRewards = true, poolReward, poolPayoutTransfer)
 
-        val syncDuration = measureTime { syncFirstPage() }
+        val result = runCatching { syncFirstPage() }
 
-        assertTrue(syncDuration < HISTORY_RUNTIME_WAIT_TIMEOUT)
-        verifyStored()
+        assertTrue(result.exceptionOrNull() is CancellationException)
+        verify(operationDao, never()).insertFromRemote(any(), any(), eq(ASSET_ID), any())
     }
 
-    private suspend fun firstPageIs(vararg operations: Operation) {
+    private suspend fun pageIs(requestedWithPoolRewards: Boolean, vararg operations: Operation) {
+        val page = AssetHistoryPage(DataPage(PageOffset.FullData, operations.toList()), requestedWithPoolRewards)
+
         whenever(
             historySource.getOperations(
                 eq(PAGE_SIZE),
@@ -206,7 +287,7 @@ class TransactionHistoryFirstPageTest {
                 any(),
                 any()
             )
-        ).thenReturn(DataPage(PageOffset.FullData, operations.toList()))
+        ).thenReturn(page)
     }
 
     private suspend fun syncFirstPage() {
@@ -220,6 +301,20 @@ class TransactionHistoryFirstPageTest {
         )
     }
 
+    private suspend fun loadLaterPage(): List<String> {
+        val page = repository.getOperations(
+            pageSize = PAGE_SIZE,
+            pageOffset = PageOffset.Loadable.Cursor("second page"),
+            filters = TransactionFilter.values().toSet(),
+            accountId = userAccountId,
+            chain = chain,
+            chainAsset = chainAsset,
+            currency = currency
+        )
+
+        return page.map { it.id }
+    }
+
     private suspend fun verifyStored(vararg operationIds: String) {
         verify(operationDao).insertFromRemote(
             eq(userAddress),
@@ -227,6 +322,15 @@ class TransactionHistoryFirstPageTest {
             eq(ASSET_ID),
             argThat { stored: List<OperationLocal> -> stored.map { it.base.id } == operationIds.toList() }
         )
+    }
+
+    private suspend fun verifyPoolAccountsNeverLookedUp() {
+        verify(poolAccountDerivation, never()).poolAccountMatcher(any(), any())
+    }
+
+    private suspend fun verifyNoSystemAccountsLookedUp() {
+        verifyPoolAccountsNeverLookedUp()
+        verify(mythosMainPotMatcherFactory, never()).create(any())
     }
 
     private fun operation(id: String, type: Operation.Type) = Operation(
@@ -251,6 +355,7 @@ class TransactionHistoryFirstPageTest {
     private companion object {
 
         const val CHAIN_ID = "chain"
+        const val CHAIN_NAME = "Test network"
         const val ASSET_ID = 0
         const val PAGE_SIZE = 10
         const val ADDRESS_PREFIX: Short = 42

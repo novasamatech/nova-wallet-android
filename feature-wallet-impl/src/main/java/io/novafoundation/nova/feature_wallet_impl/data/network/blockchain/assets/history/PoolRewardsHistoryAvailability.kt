@@ -105,6 +105,6 @@ class PoolRewardsHistoryAvailability @Inject constructor(
             null
         }
 
-        return errorResponse?.errors.orEmpty()
+        return errorResponse?.errors.orEmpty().filterNotNull()
     }
 }

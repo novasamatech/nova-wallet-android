@@ -22,6 +22,7 @@ import io.novafoundation.nova.feature_staking_api.data.nominationPools.pool.pool
 import io.novafoundation.nova.feature_swap_api.data.history.SwapTransferFilterFactory
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.AssetHistory
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.AssetHistoryPage
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.HISTORY_RUNTIME_WAIT_TIMEOUT
 import io.novafoundation.nova.feature_wallet_api.data.repository.CoinPriceRepository
 import io.novafoundation.nova.feature_wallet_api.data.repository.getAllCoinPriceHistory
@@ -34,9 +35,9 @@ import io.novafoundation.nova.runtime.ext.addressOf
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novasama.substrate_sdk_android.runtime.AccountId
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
+import io.novasama.substrate_sdk_android.wsrpc.logging.Logger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -84,6 +85,8 @@ class RealTransactionHistoryRepository(
     private val mythosMainPotMatcherFactory: MythosMainPotMatcherFactory,
     private val swapTransferFilterFactory: SwapTransferFilterFactory,
     private val coinPriceRepository: CoinPriceRepository,
+    private val logger: Logger,
+    private val backgroundDispatcher: CoroutineDispatcher,
 ) : TransactionHistoryRepository {
 
     override suspend fun syncOperationsFirstPage(
@@ -93,14 +96,11 @@ class RealTransactionHistoryRepository(
         chain: Chain,
         chainAsset: Chain.Asset,
         currency: Currency
-    ) = withContext(Dispatchers.Default) {
+    ) = withContext(backgroundDispatcher) {
         val historySource = historySourceFor(chainAsset)
         val accountAddress = chain.addressOf(accountId)
 
-        // Started next to the request, so that looking the system accounts up does not add to the page load
-        val systemAccountTransferFilters = async { firstPageSystemAccountTransferFilters(chain, chainAsset) }
-
-        val dataPageResult = runCatching {
+        val historyPageResult = runCatching {
             // Persist gross swap amounts and their transfers together. Commission is deducted only
             // when presenting history, otherwise a later database emission can deduct it twice.
             historySource.getOperations(
@@ -113,15 +113,15 @@ class RealTransactionHistoryRepository(
                 currency
             )
         }
-        historySource.additionalFirstPageSync(chain, chainAsset, accountId, dataPageResult)
+        historySource.additionalFirstPageSync(chain, chainAsset, accountId, historyPageResult.map { it.operations })
 
-        val dataPage = dataPageResult.getOrThrow()
+        val historyPage = historyPageResult.getOrThrow()
 
-        val reconciled = dataPage.replaceKnownCommissionOperations(accountId, chain, chainAsset)
-        // Only transfers sent by system accounts are dropped before storing, so that a pool payout is not listed
-        // next to its reward. Swap commission transfers and the outer Utility.batchAll of a commissioned swap
-        // still have to be stored: they are reconciled when the history is presented.
-        val storedOperations = reconciled.withoutSystemAccountTransfers(systemAccountTransferFilters)
+        val reconciled = historyPage.operations.replaceKnownCommissionOperations(accountId, chain, chainAsset)
+        // Only transfers sent by system accounts are dropped before storing. Swap commission transfers and the
+        // outer Utility.batchAll of a commissioned swap still have to be stored: they are reconciled when the
+        // history is presented.
+        val storedOperations = reconciled.applyFilters(firstPageSystemAccountTransferFilters(historyPage, chain, chainAsset))
         val localOperations = storedOperations.map { mapOperationToOperationLocalDb(it, OperationBaseLocal.Source.REMOTE) }
 
         operationDao.insertFromRemote(accountAddress, chain.id, chainAsset.id, localOperations)
@@ -135,7 +135,7 @@ class RealTransactionHistoryRepository(
         chain: Chain,
         chainAsset: Chain.Asset,
         currency: Currency
-    ): DataPage<Operation> = withContext(Dispatchers.Default) {
+    ): DataPage<Operation> = withContext(backgroundDispatcher) {
         val historySource = historySourceFor(chainAsset)
 
         historySource.getFilteredOperations(
@@ -266,9 +266,10 @@ class RealTransactionHistoryRepository(
         chainAsset: Chain.Asset,
         currency: Currency
     ): DataPage<Operation> {
-        val nonFiltered = getOperations(pageSize, pageOffset, filters, accountId, chain, chainAsset, currency)
+        val historyPage = getOperations(pageSize, pageOffset, filters, accountId, chain, chainAsset, currency)
+        val nonFiltered = historyPage.operations
 
-        val pageFilters = createTransactionFilters(chain, chainAsset)
+        val pageFilters = createTransactionFilters(historyPage, chain, chainAsset)
         val reconciled = nonFiltered.replaceKnownCommissionOperations(accountId, chain, chainAsset)
         val filtered = reconciled.withNetSwapAmounts(chain).applyFilters(pageFilters)
 
@@ -350,46 +351,84 @@ class RealTransactionHistoryRepository(
         val assetId: AssetAndChainId,
     )
 
-    private suspend fun AssetHistory.createTransactionFilters(chain: Chain, chainAsset: Chain.Asset): List<Filter<Operation>> {
+    private suspend fun AssetHistory.createTransactionFilters(
+        page: AssetHistoryPage,
+        chain: Chain,
+        chainAsset: Chain.Asset
+    ): List<Filter<Operation>> {
         val safetyFilters = listOf(IgnoreUnsafeOperations(this))
         val swapFilters = listOfNotNull(swapTransferFilterFactory.create(chain))
 
-        return safetyFilters + createSystemAccountTransferFilters(chain, chainAsset) + swapFilters
-    }
-
-    private suspend fun createSystemAccountTransferFilters(chain: Chain, chainAsset: Chain.Asset): List<Filter<Operation>> {
-        val systemAccountMatchers = listOfNotNull(
-            poolAccountDerivation.poolRewardAccountMatcher(chain.id),
-            mythosMainPotMatcherFactory.create(chainAsset),
-        )
-
-        return systemAccountMatchers.map { IgnoreTransfersFromSystemAccount(it, chain) }
+        return safetyFilters + systemAccountTransferFilters(page, chain, chainAsset) + swapFilters
     }
 
     /**
-     * The system accounts are derived from the chain runtime, while the first page comes from the history source
-     * alone. The page must not wait for a runtime that is not built yet: after the timeout it is stored with
-     * these transfers left in, and the next refresh of the history hides them.
+     * The first page comes from the history source alone, while the system accounts are looked up on the chain.
+     * The page is not held until the chain answers: after the wait it is stored with these transfers left in,
+     * and the next refresh of the history hides them.
      */
-    private suspend fun firstPageSystemAccountTransferFilters(chain: Chain, chainAsset: Chain.Asset): List<Filter<Operation>> {
+    private suspend fun firstPageSystemAccountTransferFilters(
+        page: AssetHistoryPage,
+        chain: Chain,
+        chainAsset: Chain.Asset
+    ): List<Filter<Operation>> {
         val filters = withTimeoutOrNull(HISTORY_RUNTIME_WAIT_TIMEOUT) {
-            createSystemAccountTransferFilters(chain, chainAsset)
+            systemAccountTransferFilters(page, chain, chainAsset)
+        }
+        if (filters == null) {
+            logger.log("System accounts of ${chain.name} were not known in time, their transfers stay on the first history page")
         }
 
         return filters.orEmpty()
     }
 
-    private suspend fun List<Operation>.withoutSystemAccountTransfers(
-        systemAccountTransferFilters: Deferred<List<Filter<Operation>>>
-    ): List<Operation> {
-        val hasTransfers = any { it.type is Operation.Type.Transfer }
-        if (!hasTransfers) {
-            // Nothing on the page can come from a system account, so it is not held back by their lookup
-            systemAccountTransferFilters.cancel()
-            return this
+    /**
+     * Hiding these transfers is optional for the page: when the system accounts cannot be looked up,
+     * the transfers stay in the history instead of the page failing.
+     */
+    private suspend fun systemAccountTransferFilters(
+        page: AssetHistoryPage,
+        chain: Chain,
+        chainAsset: Chain.Asset
+    ): List<Filter<Operation>> {
+        val hasTransfers = page.operations.any { it.type is Operation.Type.Transfer }
+        if (!hasTransfers) return emptyList()
+
+        val systemAccountMatchers = try {
+            findSystemAccountMatchers(page, chain, chainAsset)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.log("Failed to look up system accounts of ${chain.name}, their transfers stay in the history")
+            logger.log(e)
+
+            emptyList()
         }
 
-        return applyFilters(systemAccountTransferFilters.await())
+        return systemAccountMatchers.map { IgnoreTransfersFromSystemAccount(it, chain) }
+    }
+
+    private suspend fun findSystemAccountMatchers(
+        page: AssetHistoryPage,
+        chain: Chain,
+        chainAsset: Chain.Asset
+    ): List<SystemAccountMatcher> {
+        return listOfNotNull(
+            poolRewardAccountMatcher(page, chain),
+            mythosMainPotMatcherFactory.create(chainAsset),
+        )
+    }
+
+    /**
+     * A pool payout reaches the history twice: as a pool reward and as a transfer from the pool's reward account.
+     * The transfer is a duplicate only on a page that was requested with pool rewards. On any other page it is
+     * the only trace of the payout, so the pool accounts are not even looked up there. Pool rewards are only
+     * requested for the native token, which keeps the lookup away from every other token as well.
+     */
+    private suspend fun poolRewardAccountMatcher(page: AssetHistoryPage, chain: Chain): SystemAccountMatcher? {
+        if (!page.requestedWithPoolRewards) return null
+
+        return poolAccountDerivation.poolRewardAccountMatcher(chain.id)
     }
 
     private class IgnoreTransfersFromSystemAccount(
