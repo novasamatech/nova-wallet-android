@@ -18,13 +18,13 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOp
 import io.novafoundation.nova.common.mixin.api.Retriable
 import io.novafoundation.nova.feature_swap_impl.presentation.route.model.SwapRouteItemModel
 import io.novafoundation.nova.feature_swap_impl.presentation.route.view.TokenAmountModel
+import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetIdWithAmount
 import io.novafoundation.nova.feature_wallet_api.domain.model.FiatAmount
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.FiatFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatToken
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
-import io.novafoundation.nova.runtime.multiNetwork.asset
 import io.novafoundation.nova.runtime.multiNetwork.chainWithAsset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.map
@@ -57,7 +57,14 @@ class SwapRouteViewModel(
             val displayData = segment.operation.constructDisplayData(segment.netFlow)
             val fee = formatStepFee(segment, fiatFees.getOrNull(index))
             when (displayData) {
-                is AtomicOperationDisplayData.Swap -> displayData.toUi(fee, index)
+                is AtomicOperationDisplayData.Swap -> swapItem(
+                    id = index,
+                    title = resourceManager.getString(R.string.swap_route_segment_swap_title),
+                    from = displayData.from,
+                    to = displayData.to,
+                    fee = fee
+                )
+                is AtomicOperationDisplayData.Exchange -> swapItem(index, displayData.providerName, displayData.from, displayData.to, fee)
                 is AtomicOperationDisplayData.Transfer -> displayData.toUi(fee, index)
             }
         }
@@ -91,19 +98,26 @@ class SwapRouteViewModel(
         )
     }
 
-    private suspend fun AtomicOperationDisplayData.Swap.toUi(fee: String, id: Int): SwapRouteItemModel.Swap {
+    private suspend fun swapItem(
+        id: Int,
+        title: String,
+        from: ChainAssetIdWithAmount,
+        to: ChainAssetIdWithAmount,
+        fee: String
+    ): SwapRouteItemModel.Swap {
         val (chainFrom, assetFrom) = chainRegistry.chainWithAsset(from.chainAssetId)
         val assetFromIcon = assetIconProvider.getAssetIconOrFallback(assetFrom)
 
-        val assetTo = chainRegistry.asset(to.chainAssetId)
+        val (chainTo, assetTo) = chainRegistry.chainWithAsset(to.chainAssetId)
         val assetToIcon = assetIconProvider.getAssetIconOrFallback(assetTo)
 
         return SwapRouteItemModel.Swap(
             id = id,
+            title = title,
             amountFrom = TokenAmountModel.from(assetFrom, assetFromIcon, from.amount),
             amountTo = TokenAmountModel.from(assetTo, assetToIcon, to.amount),
             fee = fee,
-            chain = chainFrom.name
+            chain = if (chainFrom.id == chainTo.id) chainFrom.name else "${chainFrom.name} → ${chainTo.name}"
         )
     }
 

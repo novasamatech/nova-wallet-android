@@ -85,17 +85,24 @@ class SwapFeeViewModel(
     private suspend fun AtomicOperationDisplayData.toFeeOperationModel(): FeeOperationModel {
         return when (this) {
             is AtomicOperationDisplayData.Swap -> toFeeOperationModel()
+            is AtomicOperationDisplayData.Exchange -> toFeeOperationModel()
             is AtomicOperationDisplayData.Transfer -> toFeeOperationModel()
         }
     }
 
     private suspend fun AtomicOperationDisplayData.Swap.toFeeOperationModel(): FeeOperationModel {
         val chain = chainRegistry.getChain(from.chainAssetId.chainId)
-        val stops = listOf(chain.toRouteStop())
-
         return FeeOperationModel(
             label = resourceManager.getString(R.string.swap_route_segment_swap_title),
-            swapRoute = SwapRouteModel(stops)
+            swapRoute = SwapRouteModel(listOf(chain.toRouteStop()))
+        )
+    }
+
+    private suspend fun AtomicOperationDisplayData.Exchange.toFeeOperationModel(): FeeOperationModel {
+        val chain = chainRegistry.getChain(from.chainAssetId.chainId)
+        return FeeOperationModel(
+            label = resourceManager.getString(R.string.swap_route_segment_transfer_title),
+            swapRoute = SwapRouteModel(listOf(chain.toRouteStop(), SwapRouteModel.Stop(providerName)))
         )
     }
 

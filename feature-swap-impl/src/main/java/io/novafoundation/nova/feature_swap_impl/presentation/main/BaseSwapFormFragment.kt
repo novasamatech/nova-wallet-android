@@ -108,6 +108,7 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
         binder.swapMainSettingsFlip.setOnClickListener {
             viewModel.flipAssets()
         }
+        binder.swapMainSettingsPriceImpact.setOnClickListener { viewModel.priceDifferenceClicked() }
         binder.swapMainSettingsDetailsRate.setOnClickListener { viewModel.rateDetailsClicked() }
         binder.swapMainSettingsDetailsNetworkFee.setOnClickListener { viewModel.networkFeeClicked() }
         binder.swapMainSettingsContinue.setOnClickListener { viewModel.continueButtonClicked() }
@@ -127,15 +128,6 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
         }
         binder.swapMainSettingsSlippage.setVisible(onChain)
         binder.swapMainSettingsMinReceived.setVisible(onChain)
-
-        // TODO(NW-2501): Enable the external rows when their Rate, Route and Network fees sheets are available.
-        val infoIcon = if (onChain) R.drawable.ic_info else null
-        binder.swapMainSettingsDetailsRate.setTitleIconEnd(infoIcon, null)
-        binder.swapMainSettingsRoute.setTitleIconEnd(infoIcon)
-        binder.swapMainSettingsDetailsNetworkFee.setTitleIconEnd(infoIcon, null)
-        binder.swapMainSettingsDetailsRate.isClickable = onChain
-        binder.swapMainSettingsRoute.isClickable = onChain
-        binder.swapMainSettingsDetailsNetworkFee.isClickable = onChain
     }
 
     private fun setupHeader() {

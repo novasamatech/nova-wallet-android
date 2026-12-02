@@ -10,7 +10,9 @@ import io.novafoundation.nova.feature_account_api.data.model.SubstrateFee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
 import io.novafoundation.nova.feature_account_api.data.signer.SignerProvider
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationDisplayData
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee.SwapSegment.SegmentNetFlow
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperationArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperationSubmissionArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.FeeWithLabel
@@ -130,6 +132,22 @@ class ExternalRouteFeeTest {
 
         assertTrue(operation.submit(args).exceptionOrNull() is UnsupportedOperationException)
         assertTrue(operation.execute(args).exceptionOrNull() is UnsupportedOperationException)
+    }
+
+    @Test
+    fun `direct route details restore the quoted provider and token amounts`() = runBlocking {
+        val route = listOf(depositEdge(dot).routeId())
+        val restored = service.resolveRoute(route, this).single()
+        assertEquals(route.single(), restored.routeId())
+
+        val limit = SwapLimit.SpecifiedIn(Balance.TEN, Balance.ONE, Balance.ONE)
+        val operation = restored.beginOperation(AtomicSwapOperationArgs(limit, FeePaymentCurrency.Native, 7))
+        val display = operation.constructDisplayData(SegmentNetFlow(Balance.TEN, Balance.ONE, Balance.ONE)) as AtomicOperationDisplayData.Exchange
+        assertEquals("ChangeNOW", display.providerName)
+        assertEquals(dot.fullId, display.from.chainAssetId)
+        assertEquals(Balance.TEN, display.from.amount)
+        assertEquals(tao.fullId, display.to.chainAssetId)
+        assertEquals(Balance.ONE, display.to.amount)
     }
 
     @Test

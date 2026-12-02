@@ -50,6 +50,8 @@ import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.
 import io.novafoundation.nova.feature_wallet_api.presentation.model.toAssetPayload
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.asset
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.runtime.multiNetwork.chainWithAsset
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
@@ -361,16 +363,21 @@ class SwapExecutionViewModel(
             }
 
             is AtomicOperationDisplayData.Transfer -> {
-                val (chainFrom, assetFrom) = chainRegistry.chainWithAsset(from)
-                val chainTo = chainRegistry.getChain(to.chainId)
-                val formattedAmount = tokenFormatter.formatToken(amount, assetFrom)
-
-                if (forFailureMessage) {
-                    resourceManager.getString(R.string.swap_execution_failure_transfer_label, formattedAmount, chainFrom.name, chainTo.name)
-                } else {
-                    resourceManager.getString(R.string.swap_execution_progress_transfer_label, formattedAmount, chainTo.name)
-                }
+                val destination = chainRegistry.getChain(to.chainId)
+                formatTransferStep(from, amount, destination.name, forFailureMessage)
             }
+
+            is AtomicOperationDisplayData.Exchange -> formatTransferStep(from.chainAssetId, from.amount, providerName, forFailureMessage)
+        }
+    }
+
+    private suspend fun formatTransferStep(from: FullChainAssetId, amount: Balance, destination: String, forFailureMessage: Boolean): String {
+        val (chain, asset) = chainRegistry.chainWithAsset(from)
+        val formattedAmount = tokenFormatter.formatToken(amount, asset)
+        return if (forFailureMessage) {
+            resourceManager.getString(R.string.swap_execution_failure_transfer_label, formattedAmount, chain.name, destination)
+        } else {
+            resourceManager.getString(R.string.swap_execution_progress_transfer_label, formattedAmount, destination)
         }
     }
 }

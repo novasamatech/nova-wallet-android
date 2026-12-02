@@ -87,6 +87,7 @@ import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateF
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.mapFromModel
 import io.novafoundation.nova.feature_swap_api.presentation.state.SwapSettings
+import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.launchPriceDifferenceDescription
 import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.launchSwapRateDescription
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.BuildConfig
@@ -263,8 +264,7 @@ class SwapMainSettingsViewModel(
     val receiveAmountIsApproximate = quotingState.map { it.loadedOrNull()?.quote?.hasExternalStep == true }
         .distinctUntilChanged()
 
-    // TODO(NW-2501): Enable price impact for external quotes with the other external rate details.
-    private val priceImpact = quotingState.map { it.loadedOrNull()?.quote?.takeUnless { quote -> quote.hasExternalStep }?.priceImpact }
+    private val priceImpact = quotingState.map { it.loadedOrNull()?.quote?.priceImpact }
 
     val swapExecutionTime = quotingState
         .map { it.toExecutionEstimate() }
@@ -331,10 +331,6 @@ class SwapMainSettingsViewModel(
 
     val swapRouteState = combine(quotingState, feeSnapshot, feeMixin.fee) { quote, snapshot, fee ->
         val loaded = quote.loadedOrNull() ?: return@combine quote.toLoadingState { null }
-        if (loaded.quote.hasExternalStep) {
-            return@combine ExtendedLoadingState.Loaded(swapRouteFormatter.formatSwapRoute(loaded.quote))
-        }
-
         when (fee) {
             FeeStatus.Error -> ExtendedLoadingState.Loaded(null)
             FeeStatus.NoFee, is FeeStatus.Loading -> ExtendedLoadingState.Loading
@@ -562,10 +558,12 @@ class SwapMainSettingsViewModel(
     fun continueButtonClicked() = launchUnit {
         if (_validationProgress.value) return@launchUnit
         _validationProgress.value = true
-        val payload = getValidationPayload() ?: run {
+        val snapshot = currentFeeSnapshot()
+        if (snapshot == null || snapshot.quote.readyForReviewOrNull() == null) {
             _validationProgress.value = false
             return@launchUnit
         }
+        val payload = snapshot.toValidationPayload()
         val dustCheckFee = if (amountInInputState.value.inputKind.isMaxAction()) {
             maxAssetInProvider.dustCheckFeeFor(payload.swapQuote)
         } else {
@@ -586,6 +584,10 @@ class SwapMainSettingsViewModel(
             trackSwapInitiated(entryPayload.value.source.toAnalyticsSource(), validPayload.swapQuote)
             openSwapConfirmation(validPayload)
         }
+    }
+
+    fun priceDifferenceClicked() {
+        launchPriceDifferenceDescription(resourceManager)
     }
 
     fun rateDetailsClicked() {
@@ -660,7 +662,7 @@ class SwapMainSettingsViewModel(
     }
 
     private suspend fun currentOperationPayload(): SwapOperationPayload? {
-        val payload = getValidationPayload() ?: return null
+        val payload = currentFeeSnapshot()?.toValidationPayload() ?: return null
         return operationMapper.toPayload(payload.toSwapState(), requireNotNull(payload.metaAccountId), returnToTab = isTab)
     }
 
@@ -1059,15 +1061,15 @@ class SwapMainSettingsViewModel(
         return swapReceiveAmountAboveEDFieldValidatorFactory.create(assetOutFlow)
     }
 
-    private suspend fun getValidationPayload(): SwapValidationPayload? {
+    private suspend fun currentFeeSnapshot(): SwapFeeSnapshot? {
         val settings = swapSettings.first()
         val account = selectedAccountUseCase.getSelectedMetaAccount()
-        val quote = quotingState.value.readyForReviewOrNull() ?: return null
+        val quote = quotingState.value.loadedOrNull() ?: return null
         val snapshot = feeSnapshot.value ?: return null
         if (!snapshot.matchesInputs(settings, account.id) || !snapshot.matchesQuote(quote)) return null
         if (!feeMixin.fee.value.isLoaded()) return null
 
-        return snapshot.toValidationPayload()
+        return snapshot
     }
 
     private fun formatValidationFailure(

@@ -277,7 +277,8 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:visibility="gone"
-                            app:title="@string/swap_price_difference_title" />
+                            app:title="@string/swap_price_difference_title"
+                            app:titleIcon="@drawable/ic_info" />
 
                         <io.novafoundation.nova.common.view.TableCellView
                             android:id="@+id/swapMainSettingsSlippage"

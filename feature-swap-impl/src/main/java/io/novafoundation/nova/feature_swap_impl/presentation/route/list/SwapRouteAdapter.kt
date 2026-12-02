@@ -61,6 +61,7 @@ class SwapRouteTransferViewHolder(private val binder: ItemRouteTransferBinding) 
 class SwapRouteSwapViewHolder(private val binder: ItemRouteSwapBinding) : SwapRouteViewHolder(binder.root) {
 
     fun bind(model: SwapRouteItemModel.Swap) = with(binder) {
+        itemRouteSwapTitle.text = model.title
         itemRouteSwapAmountFrom.setModel(model.amountFrom)
         itemRouteSwapAmountTo.setModel(model.amountTo)
         itemRouteSwapFee.text = model.fee

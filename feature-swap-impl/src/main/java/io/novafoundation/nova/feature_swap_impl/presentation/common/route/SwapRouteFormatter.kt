@@ -25,7 +25,7 @@ class RealSwapRouteFormatter(
                 val edge = step.edge
                 if (edge.exchangeId == ExchangerAAssetExchange.EXCHANGE_ID) {
                     // TODO(NW-2501): Use the approved route icon once the design is confirmed.
-                    add(SwapRouteModel.Stop("ChangeNOW"))
+                    add(SwapRouteModel.Stop(ExchangerAAssetExchange.DISPLAY_NAME))
                 }
                 if (edge.to.chainId != edge.from.chainId) {
                     add(chains.getValue(edge.to.chainId).toRouteStop())
