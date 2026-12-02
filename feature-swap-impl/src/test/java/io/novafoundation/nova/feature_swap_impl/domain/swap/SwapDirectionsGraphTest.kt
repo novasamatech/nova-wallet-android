@@ -141,6 +141,34 @@ class SwapDirectionsGraphTest {
     }
 
     @Test
+    fun `selected route accepts direct and multi-hop paths for the quoted pair`() {
+        val direct = edge(dot, usdt).routeId()
+        val first = edge(dot, hydraDot).routeId()
+        val last = edge(hydraDot, usdt).routeId()
+
+        RouteScope.Selected(listOf(direct)).requireValidFor(dot, usdt)
+        RouteScope.Selected(listOf(first, last)).requireValidFor(dot, usdt)
+    }
+
+    @Test
+    fun `selected route rejects missing steps mismatched endpoints and an early arrival`() {
+        val direct = edge(dot, usdt).routeId()
+        val toHydra = edge(usdt, hydraDot).routeId()
+        val fromHydra = edge(hydraDot, usdt).routeId()
+        val invalidRoutes = listOf(
+            emptyList(),
+            listOf(fromHydra),
+            listOf(edge(dot, hydraDot).routeId()),
+            listOf(direct, toHydra, fromHydra),
+        )
+
+        for (route in invalidRoutes) {
+            val failure = runCatching { RouteScope.Selected(route).requireValidFor(dot, usdt) }.exceptionOrNull()
+            assertTrue("Expected rejection for $route", failure is IllegalArgumentException)
+        }
+    }
+
+    @Test
     fun `saved route waits for its exact exchange and restores steps in order`() = runTest {
         val tao = FullChainAssetId("bittensor", 0)
         val viaHub = edge(hydraDot, dot)

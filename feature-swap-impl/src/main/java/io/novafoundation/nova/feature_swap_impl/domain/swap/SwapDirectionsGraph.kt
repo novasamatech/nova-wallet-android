@@ -1,6 +1,5 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs.RouteScope
 import io.novafoundation.nova.feature_swap_api.domain.model.OnChainSwapEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import kotlinx.coroutines.flow.map
@@ -54,6 +53,12 @@ internal class SwapRouteCatalogue(
         }
     }
 
+    fun graphForSelectedRouteOrNull(route: List<SwapRouteEdgeId>): SwapGraph? {
+        val edges = resolveRouteOrNull(route) ?: return null
+        if (edges.any { it in restricted }) throw SwapRegionUnavailableException()
+        return Graph.create(edges)
+    }
+
     suspend fun graphForPair(pay: FullChainAssetId, receive: FullChainAssetId, filter: EdgeVisitFilter<SwapGraphEdge>): SwapGraph {
         if (restricted.any { it.to == receive }) {
             val reachable = graph.findAllPossibleDestinations(pay, filter)
@@ -77,9 +82,27 @@ internal class SwapRouteCatalogue(
     }
 }
 
+internal sealed interface RouteScope {
+    data object All : RouteScope
+    data object OnChain : RouteScope
+    data class Selected(val route: List<SwapRouteEdgeId>) : RouteScope {
+
+        fun requireValidFor(pay: FullChainAssetId, receive: FullChainAssetId) {
+            require(route.isNotEmpty()) { "Selected route is empty" }
+            require(route.first().from == pay) { "Selected route must start with the pay asset" }
+            require(route.last().to == receive) { "Selected route must end with the receive asset" }
+            require(route.dropLast(1).none { it.to == receive }) { "Selected route reaches the receive asset before the final step" }
+        }
+    }
+}
+
 internal fun EdgeVisitFilter<SwapGraphEdge>.forRoutes(scope: RouteScope): EdgeVisitFilter<SwapGraphEdge> = when (scope) {
-    RouteScope.ALL -> this
-    RouteScope.ON_CHAIN -> EdgeVisitFilter { edge, previous -> edge is OnChainSwapEdge && shouldVisit(edge, previous) }
+    RouteScope.All -> this
+    RouteScope.OnChain -> EdgeVisitFilter { edge, previous -> edge is OnChainSwapEdge && shouldVisit(edge, previous) }
+    is RouteScope.Selected -> EdgeVisitFilter { edge, previous ->
+        val index = scope.route.indexOf(edge.routeId())
+        index >= 0 && scope.route.getOrNull(index - 1) == previous?.routeId() && shouldVisit(edge, previous)
+    }
 }
 
 internal fun Flow<SwapRouteCatalogue>.readyForPair(

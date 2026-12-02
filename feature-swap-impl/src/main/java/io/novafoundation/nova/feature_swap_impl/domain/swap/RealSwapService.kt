@@ -1,6 +1,5 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs.RouteScope
 import kotlinx.coroutines.flow.flowOf
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapAmountInputConstraints
 import kotlinx.coroutines.launch
@@ -473,10 +472,15 @@ internal class RealSwapService(
         args: SwapQuoteArgs,
         computationSharingScope: CoroutineScope
     ): SwapQuote {
+        val payAsset = args.tokenIn.configuration
+        val receiveAsset = args.tokenOut.configuration
+        val selectedRoute = args.route?.let(RouteScope::Selected)
+        selectedRoute?.requireValidFor(payAsset.fullId, receiveAsset.fullId)
+
         val trade = quoteTrade(
-            routeScope = args.routeScope,
-            chainAssetIn = args.tokenIn.configuration,
-            chainAssetOut = args.tokenOut.configuration,
+            routeScope = selectedRoute ?: RouteScope.All,
+            chainAssetIn = payAsset,
+            chainAssetOut = receiveAsset,
             amount = args.amount,
             swapDirection = args.swapDirection,
             computationSharingScope = computationSharingScope,
@@ -485,12 +489,13 @@ internal class RealSwapService(
 
         val amountIn = trade.amountIn()
         return SwapQuote(
-            amountIn = args.tokenIn.configuration.withAmount(amountIn),
-            amountOut = args.tokenOut.configuration.withAmount(trade.netAmountOut),
+            amountIn = payAsset.withAmount(amountIn),
+            amountOut = receiveAsset.withAmount(trade.netAmountOut),
             priceImpact = args.calculatePriceImpact(amountIn, trade.grossAmountOut()),
             quotedPath = trade,
             executionEstimate = trade.path.executionEstimate(),
             direction = args.swapDirection,
+            requestedAmount = args.amount,
         )
     }
 
@@ -688,8 +693,10 @@ internal class RealSwapService(
         val quoter = computationalCache.useCache(key, computationSharingScope) {
             val filter = nodeVisitFilter(computationSharingScope, account.id).forRoutes(routeScope)
             val graph = when (routeScope) {
-                RouteScope.ALL -> catalogueForPair(pay, receive, filter, computationSharingScope).map { it.graphForPair(pay, receive, filter) }
-                RouteScope.ON_CHAIN -> directionsGraph(computationSharingScope)
+                RouteScope.All -> catalogueForPair(pay, receive, filter, computationSharingScope).map { it.graphForPair(pay, receive, filter) }
+                RouteScope.OnChain -> directionsGraph(computationSharingScope)
+                is RouteScope.Selected -> exchangeRegistry(computationSharingScope).catalogue(computationSharingScope)
+                    .mapNotNull { it.graphForSelectedRouteOrNull(routeScope.route) }
             }
             quoterFactory.create(graph, this, SwapPathFeeEstimator(includeServiceCommission), filter)
         }
@@ -807,7 +814,7 @@ internal class RealSwapService(
 
         override suspend fun quote(quoteArgs: ParentQuoterArgs): Balance {
             return quoteTrade(
-                routeScope = RouteScope.ON_CHAIN,
+                routeScope = RouteScope.OnChain,
                 chainAssetIn = quoteArgs.chainAssetIn,
                 chainAssetOut = quoteArgs.chainAssetOut,
                 amount = quoteArgs.amount,
