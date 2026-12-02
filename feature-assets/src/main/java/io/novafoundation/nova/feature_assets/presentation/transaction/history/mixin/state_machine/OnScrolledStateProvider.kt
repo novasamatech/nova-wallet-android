@@ -2,7 +2,6 @@ package io.novafoundation.nova.feature_assets.presentation.transaction.history.m
 
 import io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin.state_machine.TransactionStateMachine.Action
 import io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin.state_machine.TransactionStateMachine.PAGE_SIZE
-import io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin.state_machine.TransactionStateMachine.PageRequest
 import io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin.state_machine.TransactionStateMachine.State
 
 object OnScrolledStateProvider : TransactionStateMachine.StateProvider<Action.Scrolled> {
@@ -16,8 +15,7 @@ object OnScrolledStateProvider : TransactionStateMachine.StateProvider<Action.Sc
     ): State = when (state) {
         is State.Data -> {
             if (action.currentItemIndex >= state.data.size - SCROLL_OFFSET) {
-                val nextPageRequest = PageRequest(state.nextPageOffset, state.usedFilters)
-                sideEffectListener(TransactionStateMachine.SideEffect.LoadPage(nextPageRequest))
+                val nextPageRequest = requestPage(state.nextPageOffset, state.usedFilters, sideEffectListener)
 
                 State.NewPageProgress(
                     pendingRequest = nextPageRequest,

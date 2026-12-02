@@ -3,7 +3,6 @@ package io.novafoundation.nova.feature_assets.presentation.transaction.history.m
 import io.novafoundation.nova.common.data.model.DataPage
 import io.novafoundation.nova.common.data.model.PageOffset
 import io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin.state_machine.TransactionStateMachine.Action
-import io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin.state_machine.TransactionStateMachine.PageRequest
 import io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin.state_machine.TransactionStateMachine.State
 import io.novafoundation.nova.feature_wallet_api.domain.model.Operation
 
@@ -49,8 +48,7 @@ object OnNewPageStateProvider : TransactionStateMachine.StateProvider<Action.New
         nextPageOffset is PageOffset.Loadable -> {
             // we didn't load enough items but can load more -> trigger next page automatically
             if (page.items.size < TransactionStateMachine.PAGE_SIZE) {
-                val nextPageRequest = PageRequest(nextPageOffset, state.usedFilters)
-                sideEffectListener(TransactionStateMachine.SideEffect.LoadPage(nextPageRequest))
+                val nextPageRequest = requestPage(nextPageOffset, state.usedFilters, sideEffectListener)
 
                 if (page.items.isEmpty()) {
                     State.EmptyProgress(
@@ -92,8 +90,7 @@ object OnNewPageStateProvider : TransactionStateMachine.StateProvider<Action.New
                 // we want to load at least one complete page without user scrolling
                 // we also don't wont to stop loading if no relevant items were fetched
                 if (newData.size < TransactionStateMachine.PAGE_SIZE || page.isEmpty()) {
-                    val nextPageRequest = PageRequest(nextPageOffset, state.usedFilters)
-                    sideEffectListener(TransactionStateMachine.SideEffect.LoadPage(nextPageRequest))
+                    val nextPageRequest = requestPage(nextPageOffset, state.usedFilters, sideEffectListener)
 
                     State.NewPageProgress(
                         pendingRequest = nextPageRequest,

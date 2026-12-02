@@ -17,6 +17,21 @@ object TransactionStateMachine {
             allAvailableFilters: Set<TransactionFilter>,
             usedFilters: Set<TransactionFilter>
         ) = TransactionStateMachine.canUseCache(allAvailableFilters, usedFilters)
+
+        /**
+         * Sends the request for a page and hands it back for the new state to wait for. Every request goes
+         * through here, so the request that was sent and the request the state waits for are one object.
+         */
+        fun requestPage(
+            offset: PageOffset.Loadable,
+            filters: Set<TransactionFilter>,
+            sideEffectListener: (SideEffect) -> Unit
+        ): PageRequest {
+            val request = PageRequest(offset, filters)
+            sideEffectListener(SideEffect.LoadPage(request))
+
+            return request
+        }
     }
 
     /**
@@ -88,10 +103,15 @@ object TransactionStateMachine {
         data class NewPage(val newPage: DataPage<Operation>, val request: PageRequest) : Action()
 
         /**
-         * @param failedRequest the page request that failed, or null when the sync of the cached first page
-         * failed. A failed page request is applied only while the list waits for it.
+         * @param failedRequest the request that failed. The failure is applied only while the list waits for it.
          */
-        data class PageError(val error: Throwable, val failedRequest: PageRequest?) : Action()
+        data class PageError(val error: Throwable, val failedRequest: PageRequest) : Action()
+
+        /**
+         * The sync of the cached first page failed. It belongs to no page request, so it is applied
+         * whatever the list waits for.
+         */
+        data class FirstPageSyncFailed(val error: Throwable) : Action()
 
         class FiltersChanged(val newUsedFilters: Set<TransactionFilter>) : Action()
     }
@@ -120,6 +140,8 @@ object TransactionStateMachine {
         is Action.NewPage -> OnNewPageStateProvider.getState(action, state, sideEffectListener)
 
         is Action.PageError -> OnPageErrorStateProvider.getState(action, state, sideEffectListener)
+
+        is Action.FirstPageSyncFailed -> OnFirstPageSyncFailedStateProvider.getState(action, state, sideEffectListener)
 
         is Action.FiltersChanged -> OnFiltersChangedStateProvider.getState(action, state, sideEffectListener)
     }

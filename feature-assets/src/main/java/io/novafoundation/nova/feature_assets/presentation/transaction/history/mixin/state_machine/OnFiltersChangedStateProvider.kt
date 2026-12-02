@@ -2,7 +2,6 @@ package io.novafoundation.nova.feature_assets.presentation.transaction.history.m
 
 import io.novafoundation.nova.common.data.model.PageOffset
 import io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin.state_machine.TransactionStateMachine.Action
-import io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin.state_machine.TransactionStateMachine.PageRequest
 
 object OnFiltersChangedStateProvider : TransactionStateMachine.StateProvider<Action.FiltersChanged> {
 
@@ -18,9 +17,7 @@ object OnFiltersChangedStateProvider : TransactionStateMachine.StateProvider<Act
 
             null
         } else {
-            PageRequest(PageOffset.Loadable.FirstPage, newFilters).also { request ->
-                sideEffectListener(TransactionStateMachine.SideEffect.LoadPage(request))
-            }
+            requestPage(PageOffset.Loadable.FirstPage, newFilters, sideEffectListener)
         }
 
         return TransactionStateMachine.State.EmptyProgress(

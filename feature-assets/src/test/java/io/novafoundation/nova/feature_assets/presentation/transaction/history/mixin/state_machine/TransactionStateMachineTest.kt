@@ -120,26 +120,29 @@ class TransactionStateMachineTest {
 
         val stoppedState = state as State.Data
         assertEquals(ids(1..63), shownIds())
-        assertEquals(FIRST_PAGE_OFFSET, stoppedState.nextPageOffset)
+        assertEquals(CURSOR_AFTER_FIRST_PAGE, stoppedState.nextPageOffset)
         assertEquals(listOf<Throwable>(failure), reportedErrors)
     }
 
     @Test
     fun `failed sync of the cached first page is applied whatever the list waits for, as before`() {
-        perform(Action.PageError(IllegalStateException("first sync"), failedRequest = null))
+        val firstSyncFailure = IllegalStateException("first sync")
+        perform(Action.FirstPageSyncFailed(firstSyncFailure))
         assertTrue(state is State.Empty)
 
         cachedPageArrives(rows(1..63))
-        perform(Action.PageError(IllegalStateException("refresh"), failedRequest = null))
+        val refreshFailure = IllegalStateException("refresh")
+        perform(Action.FirstPageSyncFailed(refreshFailure))
 
         assertTrue(state is State.Data)
         assertEquals(ids(1..63), shownIds())
+        assertEquals(listOf<Throwable>(firstSyncFailure, refreshFailure), reportedErrors)
     }
 
     @Test
     fun `answer of a request the list stopped waiting for is not appended when a scroll requests the page again`() {
         val abandonedRequest = cachedPageArrives(rows(1..63))
-        perform(Action.PageError(IllegalStateException("refresh"), failedRequest = null))
+        perform(Action.FirstPageSyncFailed(IllegalStateException("refresh")))
 
         perform(Action.Scrolled(currentItemIndex = 62))
         val requestAfterScroll = requests.last()
@@ -164,7 +167,7 @@ class TransactionStateMachineTest {
 
         perform(Action.Scrolled(currentItemIndex = 50))
         val secondPageRequest = requests.single()
-        assertEquals(FIRST_PAGE_OFFSET, secondPageRequest.offset)
+        assertEquals(CURSOR_AFTER_FIRST_PAGE, secondPageRequest.offset)
 
         answer(secondPageRequest, DataPage(PageOffset.FullData, rows(101..113)))
         assertTrue(state is State.FullData)
@@ -238,6 +241,22 @@ class TransactionStateMachineTest {
     }
 
     @Test
+    fun `request the state waits for is the very request that was sent`() {
+        cachedPageArrives(rows(1..63))
+        assertSame(requests.last(), (state as State.NewPageProgress).pendingRequest)
+
+        perform(Action.FiltersChanged(transfersOnly))
+        assertSame(requests.last(), (state as State.EmptyProgress).pendingRequest)
+
+        perform(Action.CachePageArrived(cachedPage(rows(1..63)), accountChanged = true))
+        assertSame(requests.last(), (state as State.EmptyProgress).pendingRequest)
+
+        answer(requests.last(), DataPage(CURSOR_AFTER_FIRST_PAGE, rows(1..100)))
+        perform(Action.Scrolled(currentItemIndex = 99))
+        assertSame(requests.last(), (state as State.NewPageProgress).pendingRequest)
+    }
+
+    @Test
     fun `account change with all filters shows the cached page of the new account`() {
         val requestOfPreviousAccount = cachedPageArrives(rows(1..63))
 
@@ -272,7 +291,10 @@ class TransactionStateMachineTest {
     }
 
     private fun perform(action: Action) {
-        state = TransactionStateMachine.transition(action, state) { sideEffect ->
+        state = TransactionStateMachine.transition(
+            action,
+            state
+        ) { sideEffect ->
             when (sideEffect) {
                 is SideEffect.LoadPage -> requests += sideEffect.request
                 is SideEffect.ErrorEvent -> reportedErrors += sideEffect.error
@@ -285,9 +307,9 @@ class TransactionStateMachineTest {
 
     private fun ids(numbers: IntRange): List<String> = rows(numbers).map { it.id }
 
-    private fun cachedPage(rows: List<Operation>) = DataPage(FIRST_PAGE_OFFSET, rows)
+    private fun cachedPage(rows: List<Operation>) = DataPage(CURSOR_AFTER_FIRST_PAGE, rows)
 
-    private fun secondPage() = DataPage(SECOND_PAGE_OFFSET, rows(64..76))
+    private fun secondPage() = DataPage(CURSOR_AFTER_SECOND_PAGE, rows(64..76))
 
     private fun noMoreData() = DataPage<Operation>(PageOffset.FullData, emptyList())
 
@@ -312,7 +334,7 @@ class TransactionStateMachineTest {
 
     private companion object {
 
-        val FIRST_PAGE_OFFSET = PageOffset.Loadable.Cursor("after the first page")
-        val SECOND_PAGE_OFFSET = PageOffset.Loadable.Cursor("after the second page")
+        val CURSOR_AFTER_FIRST_PAGE = PageOffset.Loadable.Cursor("after the first page")
+        val CURSOR_AFTER_SECOND_PAGE = PageOffset.Loadable.Cursor("after the second page")
     }
 }
