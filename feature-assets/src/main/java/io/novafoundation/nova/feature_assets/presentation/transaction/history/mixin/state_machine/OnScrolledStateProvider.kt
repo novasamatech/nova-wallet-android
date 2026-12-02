@@ -15,10 +15,10 @@ object OnScrolledStateProvider : TransactionStateMachine.StateProvider<Action.Sc
     ): State = when (state) {
         is State.Data -> {
             if (action.currentItemIndex >= state.data.size - SCROLL_OFFSET) {
-                sideEffectListener(TransactionStateMachine.SideEffect.LoadPage(state.nextPageOffset, state.usedFilters))
+                val nextPageRequest = requestPage(state.nextPageOffset, state.usedFilters, sideEffectListener)
 
                 State.NewPageProgress(
-                    nextPageOffset = state.nextPageOffset,
+                    pendingRequest = nextPageRequest,
                     data = state.data,
                     allAvailableFilters = state.allAvailableFilters,
                     usedFilters = state.usedFilters

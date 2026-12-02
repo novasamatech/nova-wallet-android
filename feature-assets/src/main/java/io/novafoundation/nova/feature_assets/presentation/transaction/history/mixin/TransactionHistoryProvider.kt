@@ -1,11 +1,11 @@
 package io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin
 
 import android.util.Log
+import io.novafoundation.nova.common.data.model.DataPage
 import io.novafoundation.nova.common.presentation.AssetIconProvider
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.LOG_TAG
 import io.novafoundation.nova.common.utils.daysFromMillis
-import io.novafoundation.nova.common.utils.inBackground
 import io.novafoundation.nova.common.utils.invoke
 import io.novafoundation.nova.common.utils.lazyAsync
 import io.novafoundation.nova.common.utils.singleReplaySharedFlow
@@ -27,6 +27,7 @@ import io.novafoundation.nova.feature_wallet_api.domain.model.Token
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.asset
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
@@ -35,10 +36,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class TransactionHistoryProvider(
@@ -52,10 +57,17 @@ class TransactionHistoryProvider(
     private val chainId: ChainId,
     private val assetId: Int,
     private val currencyRepository: CurrencyRepository,
-    private val assetIconProvider: AssetIconProvider
-) : TransactionHistoryMixin, CoroutineScope by CoroutineScope(Dispatchers.Default) {
+    private val assetIconProvider: AssetIconProvider,
+    private val backgroundDispatcher: CoroutineDispatcher,
+) : TransactionHistoryMixin, CoroutineScope by CoroutineScope(backgroundDispatcher) {
 
     private val domainState = singleReplaySharedFlow<State>()
+
+    private val transitionMutex = Mutex()
+
+    // Written and read only inside a transition, so a change of filters always finds the cached page
+    // the list was last rebuilt from
+    private var lastCachedPage: DataPage<Operation>? = null
 
     private val chainAsync by lazyAsync {
         chainRegistry.getChain(chainId)
@@ -79,18 +91,13 @@ class TransactionHistoryProvider(
     override val state = combine(domainState, tokenFlow) { state, token ->
         mapOperationHistoryStateToUi(state, token)
     }
-        .inBackground()
+        .flowOn(backgroundDispatcher)
         .shareIn(this, started = SharingStarted.Eagerly, replay = 1)
-
-    private val cachedPage = walletInteractor.operationsFirstPageFlow(chainId, assetId)
-        .distinctUntilChangedBy { it.cursorPage }
-        .onEach { performTransition(Action.CachePageArrived(it.cursorPage, it.accountChanged)) }
-        .map { it.cursorPage }
-        .inBackground()
-        .shareIn(this, SharingStarted.Eagerly, replay = 1)
 
     init {
         emitInitialState()
+
+        observeCachedPage()
 
         observeFilters()
     }
@@ -106,7 +113,7 @@ class TransactionHistoryProvider(
             pageSize = TransactionStateMachine.PAGE_SIZE,
             filters = allAvailableFilters()
         ).onFailure {
-            performTransition(Action.PageError(error = it))
+            performTransition(Action.FirstPageSyncFailed(error = it))
 
             Log.w(LOG_TAG, "Failed to sync operations page", it)
         }
@@ -146,6 +153,13 @@ class TransactionHistoryProvider(
         }
     }
 
+    private fun observeCachedPage() {
+        walletInteractor.operationsFirstPageFlow(chainId, assetId)
+            .distinctUntilChangedBy { it.cursorPage }
+            .onEach { performTransition(Action.CachePageArrived(it.cursorPage, it.accountChanged)) }
+            .launchIn(this)
+    }
+
     private fun observeFilters() = launch {
         historyFiltersProviderAsync().filtersFlow()
             .map(::ensureOnlyAvailableFiltersUsed)
@@ -165,43 +179,59 @@ class TransactionHistoryProvider(
         launch {
             val initialState = State.EmptyProgress(
                 allAvailableFilters = allAvailableFilters(),
-                usedFilters = allAvailableFilters()
+                usedFilters = allAvailableFilters(),
+                pendingRequest = null
             )
 
             domainState.emit(initialState)
         }
     }
 
-    private suspend fun performTransition(action: Action) = withContext(Dispatchers.Default) {
-        val newState = TransactionStateMachine.transition(action, domainState.first()) { sideEffect ->
+    // Actions arrive from several coroutines at once. A transition reads the state and writes the next one,
+    // so two of them running together would overwrite each other and lose the request the list waits for.
+    private suspend fun performTransition(action: Action) = withContext(backgroundDispatcher) {
+        transitionMutex.withLock { applyTransition(action) }
+    }
+
+    private suspend fun applyTransition(action: Action) {
+        if (action is Action.CachePageArrived) lastCachedPage = action.newPage
+
+        domainState.emit(transition(action, domainState.first()))
+    }
+
+    private fun transition(action: Action, state: State): State {
+        var cachedPageRequested = false
+
+        val newState = TransactionStateMachine.transition(
+            action,
+            state
+        ) { sideEffect ->
             when (sideEffect) {
                 is TransactionStateMachine.SideEffect.ErrorEvent -> {
                     // ignore errors here, they are bypassed to client of mixin
                 }
 
                 is TransactionStateMachine.SideEffect.LoadPage -> loadNewPage(sideEffect)
-                TransactionStateMachine.SideEffect.TriggerCache -> triggerCache()
+                TransactionStateMachine.SideEffect.TriggerCache -> cachedPageRequested = true
             }
         }
 
-        domainState.emit(newState)
-    }
+        // The cached page is applied in the same step that asked for it, so no other action can come in between.
+        // Without a cached page yet, the list keeps waiting for the first one.
+        val cachedPage = lastCachedPage.takeIf { cachedPageRequested } ?: return newState
 
-    private fun triggerCache() {
-        val cached = cachedPage.replayCache.firstOrNull()
-
-        cached?.let {
-            launch { performTransition(Action.CachePageArrived(it, accountChanged = false)) }
-        }
+        return transition(Action.CachePageArrived(cachedPage, accountChanged = false), newState)
     }
 
     private fun loadNewPage(sideEffect: TransactionStateMachine.SideEffect.LoadPage) {
+        val request = sideEffect.request
+
         launch {
-            walletInteractor.getOperations(chainId, assetId, sideEffect.pageSize, sideEffect.nextPageOffset, sideEffect.filters)
+            walletInteractor.getOperations(chainId, assetId, sideEffect.pageSize, request.offset, request.filters)
                 .onFailure {
-                    performTransition(Action.PageError(error = it))
+                    performTransition(Action.PageError(error = it, failedRequest = request))
                 }.onSuccess {
-                    performTransition(Action.NewPage(newPage = it, loadedWith = sideEffect.filters))
+                    performTransition(Action.NewPage(newPage = it, request = request))
                 }
         }
     }

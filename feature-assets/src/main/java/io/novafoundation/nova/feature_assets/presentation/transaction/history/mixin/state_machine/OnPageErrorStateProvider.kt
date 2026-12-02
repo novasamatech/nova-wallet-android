@@ -10,20 +10,42 @@ object OnPageErrorStateProvider : TransactionStateMachine.StateProvider<Action.P
         state: State,
         sideEffectListener: (TransactionStateMachine.SideEffect) -> Unit
     ): State {
-        sideEffectListener(TransactionStateMachine.SideEffect.ErrorEvent(action.error))
+        // The failure of a request the list no longer waits for must not remove the loader of the current one
+        if (!state.isWaitingFor(action.failedRequest)) return state
 
-        return when (state) {
-            is State.EmptyProgress -> State.Empty(
-                allAvailableFilters = state.allAvailableFilters,
-                usedFilters = state.usedFilters
-            )
-            is State.NewPageProgress -> State.Data(
-                nextPageOffset = state.nextPageOffset,
-                data = state.data,
-                allAvailableFilters = state.allAvailableFilters,
-                usedFilters = state.usedFilters
-            )
-            else -> state
-        }
+        return stopLoadingAfter(action.error, state, sideEffectListener)
+    }
+}
+
+object OnFirstPageSyncFailedStateProvider : TransactionStateMachine.StateProvider<Action.FirstPageSyncFailed> {
+
+    override fun getState(
+        action: Action.FirstPageSyncFailed,
+        state: State,
+        sideEffectListener: (TransactionStateMachine.SideEffect) -> Unit
+    ): State {
+        return stopLoadingAfter(action.error, state, sideEffectListener)
+    }
+}
+
+private fun stopLoadingAfter(
+    error: Throwable,
+    state: State,
+    sideEffectListener: (TransactionStateMachine.SideEffect) -> Unit
+): State {
+    sideEffectListener(TransactionStateMachine.SideEffect.ErrorEvent(error))
+
+    return when (state) {
+        is State.EmptyProgress -> State.Empty(
+            allAvailableFilters = state.allAvailableFilters,
+            usedFilters = state.usedFilters
+        )
+        is State.NewPageProgress -> State.Data(
+            nextPageOffset = state.pendingRequest.offset,
+            data = state.data,
+            allAvailableFilters = state.allAvailableFilters,
+            usedFilters = state.usedFilters
+        )
+        else -> state
     }
 }

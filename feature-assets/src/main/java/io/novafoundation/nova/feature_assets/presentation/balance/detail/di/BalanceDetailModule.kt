@@ -41,6 +41,7 @@ import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.FiatFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
+import kotlinx.coroutines.Dispatchers
 
 @Module(includes = [ViewModelModule::class])
 class BalanceDetailModule {
@@ -86,7 +87,8 @@ class BalanceDetailModule {
             chainId = assetPayload.chainId,
             assetId = assetPayload.chainAssetId,
             currencyRepository = currencyRepository,
-            assetIconProvider
+            assetIconProvider = assetIconProvider,
+            backgroundDispatcher = Dispatchers.Default
         )
     }
 

@@ -3,6 +3,13 @@ package io.novafoundation.nova.feature_assets.presentation.transaction.history.m
 import io.novafoundation.nova.common.data.model.PageOffset
 import io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin.state_machine.TransactionStateMachine.Action
 
+/**
+ * The cached first page is the start of the list: when it arrives the list is rebuilt from it, and the pages
+ * after it are requested anew. Answers to the requests sent before are outdated from that moment on.
+ *
+ * Not so under filters the cache cannot serve: for the same account the cached page is ignored, the state stays
+ * as it is and the request it waits for stays current.
+ */
 object OnCacheArrivedStateProvider : TransactionStateMachine.StateProvider<Action.CachePageArrived> {
 
     override fun getState(
@@ -36,11 +43,12 @@ object OnCacheArrivedStateProvider : TransactionStateMachine.StateProvider<Actio
         state: TransactionStateMachine.State
     ) = if (action.accountChanged) {
         // trigger cold load for new account when not able to use cache
-        sideEffectListener(TransactionStateMachine.SideEffect.LoadPage(nextPageOffset = PageOffset.Loadable.FirstPage, filters = state.usedFilters))
+        val firstPageRequest = requestPage(PageOffset.Loadable.FirstPage, state.usedFilters, sideEffectListener)
 
         TransactionStateMachine.State.EmptyProgress(
             allAvailableFilters = state.allAvailableFilters,
-            usedFilters = state.usedFilters
+            usedFilters = state.usedFilters,
+            pendingRequest = firstPageRequest
         )
     } else {
         // if account is the same - ignore new page, since cache is not used
@@ -54,12 +62,12 @@ object OnCacheArrivedStateProvider : TransactionStateMachine.StateProvider<Actio
         state: TransactionStateMachine.State
     ) = if (action.newPage.size < TransactionStateMachine.PAGE_SIZE) {
         // cache page doesn't have enough items but we can load them
-        sideEffectListener(TransactionStateMachine.SideEffect.LoadPage(nextPageOffset = nextOffset, state.usedFilters))
+        val nextPageRequest = requestPage(nextOffset, state.usedFilters, sideEffectListener)
 
         if (action.newPage.isEmpty()) {
-            TransactionStateMachine.State.EmptyProgress(state.allAvailableFilters, state.usedFilters)
+            TransactionStateMachine.State.EmptyProgress(state.allAvailableFilters, state.usedFilters, nextPageRequest)
         } else {
-            TransactionStateMachine.State.NewPageProgress(nextOffset, action.newPage, state.allAvailableFilters, state.usedFilters)
+            TransactionStateMachine.State.NewPageProgress(nextPageRequest, action.newPage, state.allAvailableFilters, state.usedFilters)
         }
     } else {
         // cache page has enough items so we wont load next page automatically

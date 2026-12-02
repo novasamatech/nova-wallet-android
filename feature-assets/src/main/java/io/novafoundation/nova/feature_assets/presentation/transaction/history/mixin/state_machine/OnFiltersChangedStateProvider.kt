@@ -12,15 +12,18 @@ object OnFiltersChangedStateProvider : TransactionStateMachine.StateProvider<Act
     ): TransactionStateMachine.State {
         val newFilters = action.newUsedFilters
 
-        if (canUseCache(state.allAvailableFilters, newFilters)) {
+        val firstPageRequest = if (canUseCache(state.allAvailableFilters, newFilters)) {
             sideEffectListener(TransactionStateMachine.SideEffect.TriggerCache)
+
+            null
         } else {
-            sideEffectListener(TransactionStateMachine.SideEffect.LoadPage(nextPageOffset = PageOffset.Loadable.FirstPage, filters = newFilters))
+            requestPage(PageOffset.Loadable.FirstPage, newFilters, sideEffectListener)
         }
 
         return TransactionStateMachine.State.EmptyProgress(
             allAvailableFilters = state.allAvailableFilters,
-            usedFilters = newFilters
+            usedFilters = newFilters,
+            pendingRequest = firstPageRequest
         )
     }
 }
