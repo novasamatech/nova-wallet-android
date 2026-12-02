@@ -9,6 +9,12 @@ it fits. Keep each case and its associated data together so callers can handle t
 This includes input constraints: represent unlimited and bounded modes explicitly, rather than using
 nullable numeric limits to switch validation on or off. Keep the limit values inside the bounded case.
 
+Before extending a sealed case with an optional field or flag, trace where the model is created and
+how each consumer would handle the new value. If a consumer needs the field to identify which operation
+took place, model that operation as a separate case with its required fields. Handle it in exhaustive
+`when` expressions. For example, an external exchange has a provider and its network fee pays for a
+deposit to that provider. Giving `Exchange` its own case makes this visible to both the route and fee screens.
+
 Keep nullable API fields and database columns where their contracts allow absence. Map them to explicit
 states at the boundary when their meaning affects business logic or presentation.
 

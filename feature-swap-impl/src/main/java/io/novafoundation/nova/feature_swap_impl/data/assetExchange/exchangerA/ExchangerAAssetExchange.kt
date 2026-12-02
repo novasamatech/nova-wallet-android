@@ -50,6 +50,7 @@ class ExchangerAAssetExchange @Inject internal constructor(
 
     companion object {
         internal const val EXCHANGE_ID = "exchanger-a"
+        internal const val DISPLAY_NAME = "ChangeNOW"
     }
 
     override val exchangeId = EXCHANGE_ID
@@ -123,9 +124,10 @@ class ExchangerAAssetExchange @Inject internal constructor(
             override suspend fun execute(args: AtomicSwapOperationSubmissionArgs): Result<SwapExecutionCorrection> =
                 Result.failure(UnsupportedOperationException("External deposit execution is not implemented"))
 
-            override suspend fun constructDisplayData(netFlow: SegmentNetFlow) = AtomicOperationDisplayData.Swap(
+            override suspend fun constructDisplayData(netFlow: SegmentNetFlow) = AtomicOperationDisplayData.Exchange(
                 from = assetIn.withAmount(netFlow.amountIn),
                 to = assetOut.withAmount(netFlow.amountOut),
+                providerName = DISPLAY_NAME,
             )
         }
 
