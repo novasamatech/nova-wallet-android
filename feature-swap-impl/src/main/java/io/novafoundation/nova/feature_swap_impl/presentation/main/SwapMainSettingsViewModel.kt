@@ -402,7 +402,7 @@ class SwapMainSettingsViewModel(
     val buttonState = combine(inputButtonState, quotingState, feeSnapshot, feeMixin.fee) { inputState, quote, snapshot, fee ->
         when (inputState) {
             is DescriptiveButtonState.Enabled -> {
-                val review = quote.readyForReviewOrNull()
+                val review = quote.loadedOrNull()
                 if (review != null && snapshot?.matchesQuote(review) == true && fee.isLoaded()) {
                     inputState
                 } else {
@@ -559,7 +559,7 @@ class SwapMainSettingsViewModel(
         if (_validationProgress.value) return@launchUnit
         _validationProgress.value = true
         val snapshot = currentFeeSnapshot()
-        if (snapshot == null || snapshot.quote.readyForReviewOrNull() == null) {
+        if (snapshot == null) {
             _validationProgress.value = false
             return@launchUnit
         }

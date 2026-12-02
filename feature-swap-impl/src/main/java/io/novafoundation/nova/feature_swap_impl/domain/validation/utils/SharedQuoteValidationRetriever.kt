@@ -3,7 +3,6 @@ package io.novafoundation.nova.feature_swap_impl.domain.validation.utils
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapService
-import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
 import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
 import kotlinx.coroutines.CoroutineScope
@@ -22,22 +21,13 @@ class SharedQuoteValidationRetriever(
             val assetIn = assetsValidationContext.getAsset(value.amountIn.chainAsset)
             val assetOut = assetsValidationContext.getAsset(value.amountOut.chainAsset)
 
-            val direction = value.swapQuote.direction
-            // Re-quote by the amount the user actually entered — NOT quotedPath.quotedAmount.
-            val amount = when (direction) {
-                SwapDirection.SPECIFIED_IN -> value.amountIn.amount
-                SwapDirection.SPECIFIED_OUT -> value.amountOut.amount
-            }
-
             val quoteArgs = SwapQuoteArgs(
                 tokenIn = assetIn.token,
                 tokenOut = assetOut.token,
-                amount = amount,
-                swapDirection = direction,
+                amount = value.swapQuote.requestedAmount,
+                swapDirection = value.swapQuote.direction,
                 metaAccountId = metaAccountId,
-                // TODO(NW-2502): Remove this routeScope argument together with the one in SwapConfirmationViewModel
-                // so validation and Review re-quote the same set of routes.
-                routeScope = SwapQuoteArgs.RouteScope.ON_CHAIN
+                route = value.fee.route,
             )
 
             result = swapService.quote(quoteArgs, CoroutineScope(coroutineContext))

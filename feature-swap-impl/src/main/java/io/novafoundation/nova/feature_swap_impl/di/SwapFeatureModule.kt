@@ -49,6 +49,7 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.PriceImpactF
 import io.novafoundation.nova.feature_swap_impl.presentation.common.RealPriceImpactFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.RealSwapRateFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SlippageAlertMixinFactory
+import io.novafoundation.nova.feature_swap_impl.presentation.common.SwapExecutionTimeFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.RealSwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.navigation.RealSwapFlowScopeAggregator
@@ -233,7 +234,7 @@ class SwapFeatureModule {
         swapRouteFormatter: SwapRouteFormatter,
         swapRateFormatter: SwapRateFormatter,
         priceImpactFormatter: PriceImpactFormatter,
-        resourceManager: ResourceManager,
+        executionTimeFormatter: SwapExecutionTimeFormatter,
         amountFormatter: AmountFormatter
     ): SwapConfirmationDetailsFormatter {
         return RealSwapConfirmationDetailsFormatter(
@@ -243,7 +244,7 @@ class SwapFeatureModule {
             swapRouteFormatter = swapRouteFormatter,
             swapRateFormatter = swapRateFormatter,
             priceImpactFormatter = priceImpactFormatter,
-            resourceManager = resourceManager,
+            executionTimeFormatter = executionTimeFormatter,
             amountFormatter = amountFormatter
         )
     }

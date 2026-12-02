@@ -31,12 +31,13 @@ data class SwapQuotePayload(
     val assetOut: AssetPayload,
     val amountIn: BigInteger,
     val amountOut: BigInteger,
+    val requestedAmount: BigInteger,
     val priceImpact: Double,
     val direction: SwapDirectionParcel,
     val route: List<SwapRouteEdgePayload>,
     val roughFeeIn: BigInteger,
     val roughFeeOut: BigInteger,
-    val executionMillis: List<Long>,
+    val executionMillis: List<Long>?,
     val executionBufferMillis: Long,
 ) : Parcelable
 
@@ -48,6 +49,13 @@ data class SwapRouteEdgePayload(
     val pool: String?,
     val quotedAmount: BigInteger,
     val quote: BigInteger,
+    val executionTime: SwapExecutionTimeRangePayload? = null,
+) : Parcelable
+
+@Parcelize
+data class SwapExecutionTimeRangePayload(
+    val minMillis: Long,
+    val maxMillis: Long,
 ) : Parcelable
 
 @Parcelize

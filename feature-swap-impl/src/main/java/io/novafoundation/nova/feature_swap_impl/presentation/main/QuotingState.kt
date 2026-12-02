@@ -32,9 +32,6 @@ internal fun QuotingState.loadedOrNull(): QuotingState.Loaded? = when (this) {
     is QuotingState.PayLimit, is QuotingState.Error, QuotingState.Default, QuotingState.Loading -> null
 }
 
-// TODO(NW-2502): Use loadedOrNull() directly once Review supports external terms and recipients.
-internal fun QuotingState.readyForReviewOrNull(): QuotingState.Loaded? = loadedOrNull()?.takeUnless { it.quote.hasExternalStep }
-
 enum class SwapFormDetails { HIDDEN, ON_CHAIN, EXTERNAL }
 
 internal fun QuotingState.formDetails(): SwapFormDetails? = when (this) {

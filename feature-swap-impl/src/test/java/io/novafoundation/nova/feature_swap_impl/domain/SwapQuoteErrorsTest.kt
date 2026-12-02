@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.domain
 
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs.RouteScope
+import io.novafoundation.nova.feature_swap_api.domain.model.routeId
+import io.novafoundation.nova.feature_swap_impl.domain.swap.RouteScope
 import io.novafoundation.nova.feature_swap_impl.domain.swap.forRoutes
 import io.novafoundation.nova.feature_swap_impl.domain.swap.forQuotedRoute
 
@@ -115,7 +116,8 @@ class SwapQuoteErrorsTest {
                 priceImpact = Fraction.ZERO,
                 quotedPath = path,
                 executionEstimate = null,
-                direction = path.direction
+                direction = path.direction,
+                requestedAmount = BigInteger.TEN,
             )
         }
 
@@ -146,7 +148,7 @@ class SwapQuoteErrorsTest {
     }
 
     @Test
-    fun `review quotes the on-chain alternative even when the external rate is better`() = runBlocking<Unit> {
+    fun `review requotes the selected pool even when a different provider offers a better rate`() = runBlocking<Unit> {
         val prototype = mock(AtomicSwapOperationPrototype::class.java)
         val onChain = onChainEdge(input, output, prototype, rate = 2)
         val delegate = mock(SwapGraphEdge::class.java)
@@ -154,6 +156,7 @@ class SwapQuoteErrorsTest {
         val external = object : SwapGraphEdge by delegate {
             override val from = input.fullId
             override val to = output.fullId
+            override val exchangeId = "external"
 
             override suspend fun quoteAmounts(amount: BigInteger, direction: SwapDirection, isIntermediate: Boolean): QuotedAmounts {
                 externalRequests++
@@ -167,8 +170,8 @@ class SwapQuoteErrorsTest {
         }
         val graph = flowOf(Graph.create(listOf(onChain, external)))
         val visit = EdgeVisitFilter<SwapGraphEdge> { _, _ -> true }
-        val form = factory.create(graph, this, null, visit.forRoutes(RouteScope.ALL))
-        val review = factory.create(graph, this, null, visit.forRoutes(RouteScope.ON_CHAIN))
+        val form = factory.create(graph, this, null, visit.forRoutes(RouteScope.All))
+        val review = factory.create(graph, this, null, visit.forRoutes(RouteScope.Selected(listOf(onChain.routeId()))))
 
         mockStatic(Log::class.java).use {
             for (direction in SwapDirection.values()) {
@@ -405,6 +408,7 @@ class SwapQuoteErrorsTest {
         return object : OnChainSwapEdge by delegate {
             override val from = from.fullId
             override val to = to.fullId
+            override val exchangeId = "on-chain"
             override suspend fun beginOperationPrototype() = operation
             override suspend fun appendToOperationPrototype(currentTransaction: AtomicSwapOperationPrototype) = operation.takeIf { currentTransaction === appendTo }
             override suspend fun quoteAmounts(amount: BigInteger, direction: SwapDirection, isIntermediate: Boolean): QuotedAmounts {

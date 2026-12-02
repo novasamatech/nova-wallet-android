@@ -1,6 +1,5 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs.RouteScope
 import io.novafoundation.nova.common.utils.graph.EdgeVisitFilter
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -152,11 +151,19 @@ class SwapDirectionsGraphTest {
         val catalogues = combineSwapDirections(listOf(flowOf(listOf(alternative, viaHub))), loadExternalDirections { response.await() })
 
         val restored = async { catalogues.mapNotNull { it.resolveRouteOrNull(route) }.first() }
+        val selected = async { catalogues.mapNotNull { it.graphForSelectedRouteOrNull(route) }.first() }
         runCurrent()
         assertFalse(restored.isCompleted)
+        assertFalse(selected.isCompleted)
 
         response.complete(listOf(provider))
         assertEquals(listOf(viaHub, provider), restored.await())
+        val graph = selected.await()
+        val selectedRoute = RouteScope.Selected(route)
+        val allowed = EdgeVisitFilter<SwapGraphEdge> { _, _ -> true }.forRoutes(selectedRoute)
+        assertEquals(listOf(listOf(viaHub, provider)), graph.findDijkstraPathsBetween(hydraDot, tao, 2, allowed))
+        val blockedAccount = EdgeVisitFilter<SwapGraphEdge> { _, previous -> previous == null }.forRoutes(selectedRoute)
+        assertTrue(graph.findDijkstraPathsBetween(hydraDot, tao, 2, blockedAccount).isEmpty())
     }
 
     @Test
@@ -186,6 +193,7 @@ class SwapDirectionsGraphTest {
         assertEquals(listOf(second), catalogue.resolveRouteOrNull(route))
         val missing = listOf(route.single().copy(pool = "gone"))
         assertTrue(runCatching { catalogue.resolveRouteOrNull(missing) }.exceptionOrNull() is IllegalStateException)
+        assertTrue(runCatching { catalogue.graphForSelectedRouteOrNull(missing) }.isFailure)
 
         val duplicate = combineSwapDirections(listOf(flowOf(listOf(second, second)))).first()
         assertTrue(runCatching { duplicate.resolveRouteOrNull(route) }.isFailure)
@@ -228,6 +236,7 @@ class SwapDirectionsGraphTest {
         val blocked = observed.last()
         assertEquals(setOf(dot), blocked.graph.findAllPossibleDestinations(hydraDot))
         assertEquals(listOf(onChain, provider), blocked.resolveRouteOrNull(listOf(onChain.routeId(), provider.routeId())))
+        assertTrue(runCatching { blocked.graphForSelectedRouteOrNull(listOf(onChain.routeId(), provider.routeId())) }.exceptionOrNull() is SwapRegionUnavailableException)
         assertEquals(setOf(tao), blocked.selectionAvailability(null, false) { filter }.regionRestricted)
         assertTrue(runCatching { blocked.graphForPair(hydraDot, tao, filter) }.exceptionOrNull() is SwapRegionUnavailableException)
         assertTrue(runCatching { blocked.graphForPair(usdt, tao, filter) }.exceptionOrNull() is SwapRegionUnavailableException)
@@ -244,10 +253,10 @@ class SwapDirectionsGraphTest {
         val catalogue = combineSwapDirections(listOf(flowOf(listOf(onChain))), loadExternalDirections { listOf(external) })
         val filter = EdgeVisitFilter<SwapGraphEdge> { _, _ -> true }
         val graph = catalogue.readyForPair(dot, usdt, filter).first().graph
-        val allRoutes = graph.findDijkstraPathsBetween(dot, usdt, 2, filter.forRoutes(RouteScope.ALL))
+        val allRoutes = graph.findDijkstraPathsBetween(dot, usdt, 2, filter.forRoutes(RouteScope.All))
         assertEquals(setOf(listOf(onChain), listOf(external)), allRoutes.toSet())
-        val reviewRoutes = graph.findDijkstraPathsBetween(dot, usdt, 2, filter.forRoutes(RouteScope.ON_CHAIN))
-        assertEquals(listOf(listOf(onChain)), reviewRoutes)
+        val onChainHostRoutes = graph.findDijkstraPathsBetween(dot, usdt, 2, filter.forRoutes(RouteScope.OnChain))
+        assertEquals(listOf(listOf(onChain)), onChainHostRoutes)
     }
 
     @Test

@@ -68,6 +68,10 @@ fun mapSwapValidationFailureToUI(
 
         NotEnoughLiquidity -> TitleAndMessage(resourceManager.getString(R.string.swap_not_enought_liquidity_failure), second = null).asDefault()
 
+        SwapValidationFailure.RegionUnavailable -> TitleAndMessage(resourceManager.getString(R.string.swap_region_unavailable), second = null).asDefault()
+
+        SwapValidationFailure.QuoteUnavailable -> TitleAndMessage(resourceManager.getString(R.string.swap_quote_failed), second = null).asDefault()
+
         is SwapValidationFailure.AmountBelowPoolTradeMinimum -> handlePoolTradeMinimum(reason, resourceManager)
 
         is SwapValidationFailure.PoolTradeLimitsUnavailable -> TitleAndMessage(

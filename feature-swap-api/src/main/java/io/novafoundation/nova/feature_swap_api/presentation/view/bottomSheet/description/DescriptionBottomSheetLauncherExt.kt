@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description
 
+import androidx.annotation.StringRes
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
 import io.novafoundation.nova.feature_swap_api.R
@@ -46,9 +47,12 @@ fun DescriptionBottomSheetLauncher.launchPriceDifferenceDescription(resourceMana
     )
 }
 
-fun DescriptionBottomSheetLauncher.launchSlippageDescription(resourceManager: ResourceManager) {
+fun DescriptionBottomSheetLauncher.launchSlippageDescription(
+    resourceManager: ResourceManager,
+    @StringRes descriptionRes: Int = R.string.swap_slippage_description,
+) {
     launchDescriptionBottomSheet(
         title = resourceManager.getString(R.string.swap_slippage_title),
-        description = resourceManager.getString(R.string.swap_slippage_description)
+        description = resourceManager.getString(descriptionRes)
     )
 }

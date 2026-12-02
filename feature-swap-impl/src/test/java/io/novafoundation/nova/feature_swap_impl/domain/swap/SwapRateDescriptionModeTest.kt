@@ -43,6 +43,6 @@ class SwapRateDescriptionModeTest {
             roughFeeEstimation = PathRoughFeeEstimation.zero(),
             netAmountOut = BigInteger.ONE
         )
-        return SwapQuote(amount, amount, Fraction.ZERO, path, null, path.direction).swapRateDescriptionMode()
+        return SwapQuote(amount, amount, Fraction.ZERO, path, null, path.direction, BigInteger.ONE).swapRateDescriptionMode()
     }
 }

@@ -26,6 +26,10 @@ sealed class SwapValidationFailure {
 
     object NotEnoughLiquidity : SwapValidationFailure()
 
+    object RegionUnavailable : SwapValidationFailure()
+
+    object QuoteUnavailable : SwapValidationFailure()
+
     class AmountBelowPoolTradeMinimum(
         val limitedAsset: Chain.Asset,
         val minAmount: Balance

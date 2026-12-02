@@ -15,11 +15,9 @@ data class SwapQuoteArgs(
     val amount: Balance,
     val swapDirection: SwapDirection,
     val metaAccountId: Long? = null,
-    val routeScope: RouteScope = RouteScope.ALL,
-) {
-
-    enum class RouteScope { ALL, ON_CHAIN }
-}
+    /** When supplied, quote this exact route in its original order. */
+    val route: List<SwapRouteEdgeId>? = null,
+)
 
 open class SwapFeeArgs(
     val assetIn: Chain.Asset,

@@ -2,6 +2,8 @@ package io.novafoundation.nova.feature_swap_impl.presentation.main
 
 import io.novafoundation.nova.common.utils.Fraction
 import io.novafoundation.nova.common.utils.Fraction.Companion.percents
+import io.novafoundation.nova.common.view.ButtonState
+import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.confirmButtonState
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionEstimate
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.OnChainSwapEdge
@@ -70,18 +72,46 @@ class SwapFeeRefreshTest {
         advanceTimeBy(100)
         val deposit = mock(SwapGraphEdge::class.java)
         val mixed = loadedQuote(route = listOf(edge, deposit))
-        assertSame(quoteState.value, quoteState.value.readyForReviewOrNull())
         assertEquals(SwapFormDetails.ON_CHAIN, quoteState.value.formDetails())
         assertEquals(SwapFormDetails.EXTERNAL, mixed.formDetails())
         assertEquals(SwapFormDetails.HIDDEN, QuotingState.Default.formDetails())
         assertNull(QuotingState.Loading.formDetails())
-        assertNull(mixed.readyForReviewOrNull())
-        assertNull(loadedQuote(route = listOf(deposit)).readyForReviewOrNull())
         quoteState.value = mixed
         advanceTimeBy(4_000)
         runCurrent()
         assertEquals(listOf(400L), startedAt)
         assertSame(mixed, completedFees.single().quote)
+    }
+
+    @Test
+    fun `direct and mixed external quotes reach review with their matching fee and keep confirm disabled`() {
+        val source = FullChainAssetId("hydra", 0)
+        val deposit = FullChainAssetId("hub", 0)
+        val receive = FullChainAssetId("bittensor", 0)
+        val external = mock(SwapGraphEdge::class.java)
+        `when`(edge.from).thenReturn(source)
+        `when`(edge.to).thenReturn(deposit)
+        `when`(edge.exchangeId).thenReturn("cross-chain")
+        `when`(external.from).thenReturn(deposit)
+        `when`(external.to).thenReturn(receive)
+        `when`(external.exchangeId).thenReturn("external")
+        for (route in listOf(listOf(external), listOf(edge, external))) {
+            val quote = loadedQuote(route = route)
+            val ids = route.map { it.routeId() }
+            `when`(swapFee.route).thenReturn(ids)
+            val snapshot = SwapFeeSnapshot(quote, swapFee)
+
+            assertTrue(snapshot.matchesQuote(quote))
+            val reviewed = snapshot.toValidationPayload()
+            assertSame(quote.quote, reviewed.swapQuote)
+            assertSame(swapFee, reviewed.fee)
+            assertEquals(ButtonState.DISABLED, reviewed.swapQuote.confirmButtonState(loading = false, busy = false))
+        }
+
+        val onChain = loadedQuote().quote
+        assertEquals(ButtonState.DISABLED, onChain.confirmButtonState(loading = true, busy = false))
+        assertEquals(ButtonState.PROGRESS, onChain.confirmButtonState(loading = false, busy = true))
+        assertEquals(ButtonState.NORMAL, onChain.confirmButtonState(loading = false, busy = false))
     }
 
     @Test
@@ -299,6 +329,7 @@ class SwapFeeRefreshTest {
             quotedPath = path,
             executionEstimate = SwapExecutionEstimate(emptyList(), Duration.ZERO),
             direction = direction,
+            requestedAmount = amountIn,
         )
         val args = SwapQuoteArgs(token, token, amountIn, direction, metaAccountId = 1)
         return QuotingState.Loaded(quote, args, origin, quoteSettings)

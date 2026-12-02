@@ -39,6 +39,25 @@
             android:paddingHorizontal="16dp" />
 
         <io.novafoundation.nova.common.view.TableView
+            android:id="@+id/swapConfirmationRecipientCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="16dp"
+            android:layout_marginTop="8dp"
+            android:visibility="gone"
+            app:childrenPaddingBottom="16dp">
+
+            <TextView
+                android:id="@+id/swapConfirmationRecipientAddress"
+                style="@style/TextAppearance.NovaFoundation.Regular.SubHeadline.Secondary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textIsSelectable="true"
+                android:visibility="gone" />
+
+        </io.novafoundation.nova.common.view.TableView>
+
+        <io.novafoundation.nova.common.view.TableView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginHorizontal="16dp"

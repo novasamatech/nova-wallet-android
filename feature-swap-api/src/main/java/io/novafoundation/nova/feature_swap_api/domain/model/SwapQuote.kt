@@ -16,6 +16,8 @@ data class SwapQuote(
     val quotedPath: QuotedPath<SwapGraphEdge>,
     val executionEstimate: SwapExecutionEstimate?,
     val direction: SwapDirection,
+    /** The amount entered on Pay or Receive. A floating-rate quote can estimate a different Receive amount. */
+    val requestedAmount: Balance,
 ) {
 
     val hasExternalStep: Boolean
