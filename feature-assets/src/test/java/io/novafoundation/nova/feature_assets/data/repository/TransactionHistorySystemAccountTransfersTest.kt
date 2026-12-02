@@ -30,13 +30,18 @@ import io.novafoundation.nova.test_shared.whenever
 import io.novasama.substrate_sdk_android.runtime.AccountId
 import io.novasama.substrate_sdk_android.ss58.SS58Encoder.toAddress
 import io.novasama.substrate_sdk_android.wsrpc.logging.Logger
+import java.io.IOException
 import java.math.BigInteger
+import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -97,10 +102,23 @@ class TransactionHistorySystemAccountTransfersTest {
 
     private val commissionAddress = ByteArray(32) { 3 }.toAddress(ADDRESS_PREFIX)
 
+    private val mythosMainPotAccountId = ByteArray(32) { 4 }
+
+    private val mythosMainPotAddress = mythosMainPotAccountId.toAddress(ADDRESS_PREFIX)
+
     private val poolRewardAccountMatcher = object : SystemAccountMatcher {
 
         override fun isSystemAccount(accountId: AccountId) = accountId.contentEquals(poolRewardAccountId)
     }
+
+    private val mythosMainPotMatcher = object : SystemAccountMatcher {
+
+        override fun isSystemAccount(accountId: AccountId) = accountId.contentEquals(mythosMainPotAccountId)
+    }
+
+    private val requestShorterThanAllowedWait = HISTORY_RUNTIME_WAIT_TIMEOUT / 2
+
+    private val requestLongerThanAllowedWait = HISTORY_RUNTIME_WAIT_TIMEOUT * 2
 
     private val hidesEveryOperation = object : Filter<Operation> {
 
@@ -119,6 +137,8 @@ class TransactionHistorySystemAccountTransfersTest {
     )
 
     private val poolPayoutTransfer = operation(id = "pool-payout", type = transfer(sender = poolRewardAddress, receiver = userAddress))
+
+    private val mythosPotTransfer = operation(id = "mythos-pot", type = transfer(sender = mythosMainPotAddress, receiver = userAddress))
 
     private val incomingTransfer = operation(id = "incoming", type = transfer(sender = commissionAddress, receiver = userAddress))
 
@@ -215,11 +235,13 @@ class TransactionHistorySystemAccountTransfersTest {
     @Test
     fun `page without transfers is stored without waiting for system accounts that never answer`() = runTest(testDispatcher) {
         whenever(mythosMainPotMatcherFactory.create(chainAsset)).thenSuspendUntilCancelled()
-        pageIs(requestedWithPoolRewards = true, poolReward, swapBatch)
+        pageArrivesAfter(requestShorterThanAllowedWait, requestedWithPoolRewards = true, poolReward, swapBatch)
 
         syncFirstPage()
 
-        assertEquals(NO_WAIT, currentTime)
+        // The lookup was already running when the page arrived, and the page did not stay for the rest of its wait
+        verify(mythosMainPotMatcherFactory).create(chainAsset)
+        assertEquals(requestShorterThanAllowedWait.inWholeMilliseconds, currentTime)
         verifyStored("pool-reward", "swap-batch")
         verifyPoolAccountsNeverLookedUp()
     }
@@ -227,11 +249,12 @@ class TransactionHistorySystemAccountTransfersTest {
     @Test
     fun `empty page is stored without waiting for system accounts that never answer`() = runTest(testDispatcher) {
         whenever(mythosMainPotMatcherFactory.create(chainAsset)).thenSuspendUntilCancelled()
-        pageIs(requestedWithPoolRewards = true)
+        pageArrivesAfter(requestShorterThanAllowedWait, requestedWithPoolRewards = true)
 
         syncFirstPage()
 
-        assertEquals(NO_WAIT, currentTime)
+        verify(mythosMainPotMatcherFactory).create(chainAsset)
+        assertEquals(requestShorterThanAllowedWait.inWholeMilliseconds, currentTime)
         verifyStored()
         verifyPoolAccountsNeverLookedUp()
     }
@@ -263,12 +286,7 @@ class TransactionHistorySystemAccountTransfersTest {
 
     @Test
     fun `Mythos pot is looked up alongside the request, so its wait does not follow the request`() = runTest(testDispatcher) {
-        val requestDuration = HISTORY_RUNTIME_WAIT_TIMEOUT / 2
-        val page = page(requestedWithPoolRewards = false, incomingTransfer)
-        whenever(firstPageRequest()).thenSuspend {
-            delay(requestDuration)
-            page
-        }
+        pageArrivesAfter(requestShorterThanAllowedWait, requestedWithPoolRewards = false, incomingTransfer)
         whenever(mythosMainPotMatcherFactory.create(chainAsset)).thenSuspendUntilCancelled()
 
         syncFirstPage()
@@ -276,6 +294,33 @@ class TransactionHistorySystemAccountTransfersTest {
         // In series the page would take the request and then the whole allowed wait
         assertEquals(HISTORY_RUNTIME_WAIT_TIMEOUT.inWholeMilliseconds, currentTime)
         verifyStored("incoming")
+    }
+
+    @Test
+    fun `Mythos pot found after the allowed wait but before the page arrived still hides its transfers`() = runTest(testDispatcher) {
+        // On a cold start the request waits for the runtime as well, so the page comes after the allowed wait
+        val lookupDuration = HISTORY_RUNTIME_WAIT_TIMEOUT + requestShorterThanAllowedWait
+        pageArrivesAfter(requestLongerThanAllowedWait, requestedWithPoolRewards = false, mythosPotTransfer, incomingTransfer)
+        whenever(mythosMainPotMatcherFactory.create(chainAsset)).thenSuspend {
+            delay(lookupDuration)
+            mythosMainPotMatcher
+        }
+
+        syncFirstPage()
+
+        assertEquals(requestLongerThanAllowedWait.inWholeMilliseconds, currentTime)
+        verifyStored("incoming")
+    }
+
+    @Test
+    fun `Mythos pot not found during a request longer than the allowed wait is not waited for any longer`() = runTest(testDispatcher) {
+        pageArrivesAfter(requestLongerThanAllowedWait, requestedWithPoolRewards = false, mythosPotTransfer, incomingTransfer)
+        whenever(mythosMainPotMatcherFactory.create(chainAsset)).thenSuspendUntilCancelled()
+
+        syncFirstPage()
+
+        assertEquals(requestLongerThanAllowedWait.inWholeMilliseconds, currentTime)
+        verifyStored("mythos-pot", "incoming")
     }
 
     @Test
@@ -293,12 +338,16 @@ class TransactionHistorySystemAccountTransfersTest {
         assertEquals(HISTORY_RUNTIME_WAIT_TIMEOUT.inWholeMilliseconds, cursorWrittenAt)
         assertEquals(cursorWrittenAt, pageStoredAt)
 
-        val order = inOrder(poolAccountDerivation, mythosMainPotMatcherFactory, historySource, operationDao)
-        order.verify(poolAccountDerivation).poolAccountMatcher(PoolAccountType.REWARD, CHAIN_ID)
-        order.verify(mythosMainPotMatcherFactory).create(chainAsset)
-        order.verify(historySource).additionalFirstPageSync(any(), any(), any(), anyPageResult())
-        order.verify(operationDao).insertFromRemote(any(), any(), eq(ASSET_ID), any())
-        order.verifyNoMoreInteractions()
+        val poolLookupOrder = inOrder(poolAccountDerivation, historySource, operationDao)
+        poolLookupOrder.verify(poolAccountDerivation).poolAccountMatcher(PoolAccountType.REWARD, CHAIN_ID)
+        poolLookupOrder.verify(historySource).additionalFirstPageSync(any(), any(), any(), anyPageResult())
+        poolLookupOrder.verify(operationDao).insertFromRemote(any(), any(), eq(ASSET_ID), any())
+        poolLookupOrder.verifyNoMoreInteractions()
+
+        // The two lookups run side by side, so each is only required to come before the cursor write
+        val mythosLookupOrder = inOrder(mythosMainPotMatcherFactory, historySource)
+        mythosLookupOrder.verify(mythosMainPotMatcherFactory).create(chainAsset)
+        mythosLookupOrder.verify(historySource).additionalFirstPageSync(any(), any(), any(), anyPageResult())
     }
 
     @Test
@@ -336,6 +385,35 @@ class TransactionHistorySystemAccountTransfersTest {
     }
 
     @Test
+    fun `failed lookup of the Mythos pot neither fails a later page nor stops the pool payout from being hidden`() = runTest(testDispatcher) {
+        val failure = IllegalStateException("no runtime calls for the chain")
+        whenever(mythosMainPotMatcherFactory.create(chainAsset)).thenThrowUnsafe(failure)
+        pageIs(requestedWithPoolRewards = true, poolReward, poolPayoutTransfer)
+
+        assertEquals(listOf("pool-reward"), loadLaterPage())
+        verifyLogged(failure)
+    }
+
+    @Test
+    fun `failed first page request fails the sync without waiting for the Mythos pot and stores nothing`() = runTest(testDispatcher) {
+        val failure = IOException("history source is unreachable")
+        whenever(firstPageRequest()).thenSuspend {
+            delay(requestShorterThanAllowedWait)
+            throw failure
+        }
+        whenever(mythosMainPotMatcherFactory.create(chainAsset)).thenSuspendUntilCancelled()
+
+        val result = runCatching { syncFirstPage() }
+
+        // The lookup that never answers ends with the request instead of keeping the failure back
+        assertEquals(requestShorterThanAllowedWait.inWholeMilliseconds, currentTime)
+        assertTrue(result.exceptionOrNull() is IOException)
+        assertEquals(failure.message, result.exceptionOrNull()?.message)
+        verify(historySource).additionalFirstPageSync(any(), any(), any(), failedPageResult())
+        verify(operationDao, never()).insertFromRemote(any(), any(), eq(ASSET_ID), any())
+    }
+
+    @Test
     fun `cancellation during the lookup of system accounts is not turned into a stored page`() = runTest(testDispatcher) {
         whenever(poolAccountDerivation.poolAccountMatcher(PoolAccountType.REWARD, CHAIN_ID))
             .thenThrowUnsafe(CancellationException("left the screen"))
@@ -344,11 +422,31 @@ class TransactionHistorySystemAccountTransfersTest {
         val result = runCatching { syncFirstPage() }
 
         assertTrue(result.exceptionOrNull() is CancellationException)
-        verify(operationDao, never()).insertFromRemote(any(), any(), eq(ASSET_ID), any())
+        verifyNeitherCursorWrittenNorPageStored()
+    }
+
+    @Test
+    fun `sync cancelled during the first page request writes no cursor and stores no page`() = runTest(testDispatcher) {
+        whenever(firstPageRequest()).thenSuspendUntilCancelled()
+
+        val sync = launch { syncFirstPage() }
+        runCurrent()
+        verify(historySource).getOperations(eq(PAGE_SIZE), any(), any(), any(), any(), any(), any())
+        sync.cancelAndJoin()
+
+        verifyNeitherCursorWrittenNorPageStored()
     }
 
     private suspend fun pageIs(requestedWithPoolRewards: Boolean, vararg operations: Operation) {
         whenever(firstPageRequest()).thenReturn(page(requestedWithPoolRewards, *operations))
+    }
+
+    private suspend fun pageArrivesAfter(requestDuration: Duration, requestedWithPoolRewards: Boolean, vararg operations: Operation) {
+        val page = page(requestedWithPoolRewards, *operations)
+        whenever(firstPageRequest()).thenSuspend {
+            delay(requestDuration)
+            page
+        }
     }
 
     private fun page(requestedWithPoolRewards: Boolean, vararg operations: Operation): AssetHistoryPage {
@@ -416,6 +514,21 @@ class TransactionHistorySystemAccountTransfersTest {
         return Result.success(DataPage.empty())
     }
 
+    /**
+     * Matches a failed result of the first page. The mock receives a `Result` unwrapped: the page itself when
+     * it succeeded, otherwise Kotlin's internal holder of the failure, which is recognized by not being a page.
+     */
+    private fun failedPageResult(): Result<DataPage<Operation>> {
+        argThat<Any?> { passedResult -> passedResult !is DataPage<*> }
+
+        return Result.success(DataPage.empty())
+    }
+
+    private suspend fun verifyNeitherCursorWrittenNorPageStored() {
+        verify(historySource, never()).additionalFirstPageSync(any(), any(), any(), anyPageResult())
+        verify(operationDao, never()).insertFromRemote(any(), any(), eq(ASSET_ID), any())
+    }
+
     private suspend fun verifyPoolAccountsNeverLookedUp() {
         verify(poolAccountDerivation, never()).poolAccountMatcher(any(), any())
     }
@@ -446,6 +559,5 @@ class TransactionHistorySystemAccountTransfersTest {
         const val ASSET_ID = 0
         const val PAGE_SIZE = 10
         const val ADDRESS_PREFIX: Short = 42
-        const val NO_WAIT = 0L
     }
 }
