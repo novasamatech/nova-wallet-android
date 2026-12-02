@@ -19,6 +19,7 @@ import io.novafoundation.nova.feature_account_api.presenatation.actions.External
 import io.novafoundation.nova.feature_account_api.presenatation.navigation.ExtrinsicNavigationWrapper
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SlippageAlertMixinFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
@@ -60,7 +61,8 @@ class SwapConfirmationModule {
         resourceManager: ResourceManager,
         extrinsicNavigationWrapper: ExtrinsicNavigationWrapper,
         analyticsService: AnalyticsService,
-        usdRateRepository: UsdRateRepository
+        usdRateRepository: UsdRateRepository,
+        termsPreferences: SwapTermsPreferences,
     ): ViewModel {
         return SwapConfirmationViewModel(
             swapRouter = swapRouter,
@@ -84,7 +86,8 @@ class SwapConfirmationModule {
             resourceManager = resourceManager,
             extrinsicNavigationWrapper = extrinsicNavigationWrapper,
             analyticsService = analyticsService,
-            usdRateRepository = usdRateRepository
+            usdRateRepository = usdRateRepository,
+            termsPreferences = termsPreferences,
         )
     }
 

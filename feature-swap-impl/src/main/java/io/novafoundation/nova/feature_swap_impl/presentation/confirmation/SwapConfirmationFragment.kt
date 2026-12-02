@@ -91,6 +91,8 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
 
         viewModel.confirmButtonState.observe(binder.swapConfirmationButton::setState)
 
+        viewModel.showTermsEvent.observeEvent { SwapTermsBottomSheet.show(childFragmentManager) }
+
         viewModel.showNovaFeeDisclaimer.observe { binder.swapNovaFeeDisclaimer.setVisible(it) }
     }
 

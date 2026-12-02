@@ -3,7 +3,11 @@ package io.novafoundation.nova.feature_swap_impl.presentation.main
 import io.novafoundation.nova.common.utils.Fraction
 import io.novafoundation.nova.common.utils.Fraction.Companion.percents
 import io.novafoundation.nova.common.view.ButtonState
-import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.confirmButtonState
+import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
+import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
+import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationAction
+import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.buttonState
+import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.confirmationAction
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionEstimate
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.OnChainSwapEdge
@@ -39,7 +43,10 @@ import org.junit.Test
 import org.mockito.Mockito.`when`
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.feature_swap_api.domain.model.routeId
+import org.mockito.Mockito.anyString
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
 import java.math.BigInteger
 import kotlin.time.Duration
 
@@ -84,7 +91,7 @@ class SwapFeeRefreshTest {
     }
 
     @Test
-    fun `direct and mixed external quotes reach review with their matching fee and keep confirm disabled`() {
+    fun `direct and mixed external quotes reach review with their matching fee`() {
         val source = FullChainAssetId("hydra", 0)
         val deposit = FullChainAssetId("hub", 0)
         val receive = FullChainAssetId("bittensor", 0)
@@ -94,7 +101,7 @@ class SwapFeeRefreshTest {
         `when`(edge.exchangeId).thenReturn("cross-chain")
         `when`(external.from).thenReturn(deposit)
         `when`(external.to).thenReturn(receive)
-        `when`(external.exchangeId).thenReturn("external")
+        `when`(external.exchangeId).thenReturn(ExchangerAAssetExchange.EXCHANGE_ID)
         for (route in listOf(listOf(external), listOf(edge, external))) {
             val quote = loadedQuote(route = route)
             val ids = route.map { it.routeId() }
@@ -105,13 +112,56 @@ class SwapFeeRefreshTest {
             val reviewed = snapshot.toValidationPayload()
             assertSame(quote.quote, reviewed.swapQuote)
             assertSame(swapFee, reviewed.fee)
-            assertEquals(ButtonState.DISABLED, reviewed.swapQuote.confirmButtonState(loading = false, busy = false))
+        }
+    }
+
+    @Test
+    fun `confirm shows ChangeNOW terms on direct and mixed routes until consent is recorded`() {
+        val preferences = mock(SwapTermsPreferences::class.java)
+        val external = mock(SwapGraphEdge::class.java)
+        `when`(external.exchangeId).thenReturn(ExchangerAAssetExchange.EXCHANGE_ID)
+        val quotes = listOf(loadedQuote(route = listOf(external)).quote, loadedQuote(route = listOf(edge, external)).quote)
+
+        for (quote in quotes) {
+            val firstVisit = quote.confirmationAction(agreedForReview = false, preferences = preferences)
+            assertEquals(SwapConfirmationAction.SHOW_TERMS, firstVisit)
+            assertEquals(ButtonState.NORMAL, firstVisit.buttonState(loading = false, busy = false))
+
+            val afterAgreement = quote.confirmationAction(agreedForReview = true, preferences = preferences)
+            assertEquals(SwapConfirmationAction.UNAVAILABLE, afterAgreement)
+            assertEquals(ButtonState.DISABLED, afterAgreement.buttonState(loading = false, busy = false))
+
+            val reopened = quote.confirmationAction(agreedForReview = false, preferences = preferences)
+            assertEquals(SwapConfirmationAction.SHOW_TERMS, reopened)
         }
 
-        val onChain = loadedQuote().quote
-        assertEquals(ButtonState.DISABLED, onChain.confirmButtonState(loading = true, busy = false))
-        assertEquals(ButtonState.PROGRESS, onChain.confirmButtonState(loading = false, busy = true))
-        assertEquals(ButtonState.NORMAL, onChain.confirmButtonState(loading = false, busy = false))
+        `when`(preferences.isAccepted(ExchangerAAssetExchange.EXCHANGE_ID)).thenReturn(true)
+        for (quote in quotes) {
+            assertEquals(SwapConfirmationAction.UNAVAILABLE, quote.confirmationAction(agreedForReview = false, preferences = preferences))
+        }
+        verify(preferences, never()).markAccepted(anyString())
+    }
+
+    @Test
+    fun `on-chain confirms directly and other external providers cannot execute`() {
+        val preferences = mock(SwapTermsPreferences::class.java)
+        val otherProvider = mock(SwapGraphEdge::class.java)
+        `when`(otherProvider.exchangeId).thenReturn("other-provider")
+
+        val onChain = loadedQuote().quote.confirmationAction(agreedForReview = false, preferences = preferences)
+        assertEquals(SwapConfirmationAction.EXECUTE, onChain)
+        assertEquals(ButtonState.NORMAL, onChain.buttonState(loading = false, busy = false))
+        val other = loadedQuote(route = listOf(otherProvider)).quote.confirmationAction(agreedForReview = false, preferences = preferences)
+        assertEquals(SwapConfirmationAction.UNAVAILABLE, other)
+        verify(preferences, never()).markAccepted(anyString())
+    }
+
+    @Test
+    fun `loading or validation in progress prevents showing terms or starting execution`() {
+        for (action in listOf(SwapConfirmationAction.SHOW_TERMS, SwapConfirmationAction.EXECUTE)) {
+            assertEquals(ButtonState.DISABLED, action.buttonState(loading = true, busy = false))
+            assertEquals(ButtonState.PROGRESS, action.buttonState(loading = false, busy = true))
+        }
     }
 
     @Test

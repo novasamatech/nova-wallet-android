@@ -1253,6 +1253,9 @@ claimed</string>
     <string name="swap_price_difference_title">Price difference</string>
     <string name="swap_slippage_title">Slippage</string>
     <string name="swap_receive_on_network">Receive on %1$s</string>
+    <string name="swap_changenow_terms_agreement">I agree to the ChangeNOW %1$s</string>
+    <string name="swap_changenow_terms_title">Swap with ChangeNOW</string>
+    <string name="swap_changenow_terms_description">ChangeNOW exchanges your tokens at a floating rate. The amount you receive may change.</string>
     <string name="common_wallet">Wallet</string>
 
     <string name="fragment_swap_main_settings_max_button">Max:</string>

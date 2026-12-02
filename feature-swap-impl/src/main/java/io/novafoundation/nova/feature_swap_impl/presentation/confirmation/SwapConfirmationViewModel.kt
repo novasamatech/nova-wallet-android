@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.confirmation
 
+import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.analytics.SwapStage
 import io.novafoundation.nova.analytics.AmountBucket
@@ -14,6 +15,8 @@ import io.novafoundation.nova.common.mixin.api.Validatable
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.combineToPair
 import io.novafoundation.nova.common.utils.launchUnit
+import io.novafoundation.nova.common.utils.Event
+import io.novafoundation.nova.common.utils.sendEvent
 import io.novafoundation.nova.common.utils.singleReplaySharedFlow
 import io.novafoundation.nova.common.validation.TransformedFailure
 import io.novafoundation.nova.common.validation.ValidationExecutor
@@ -42,6 +45,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.includesNovaFee
 import io.novafoundation.nova.feature_swap_impl.domain.swap.swapRateDescriptionMode
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.R
+import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapDustCheckFee
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
@@ -88,13 +92,6 @@ private data class SwapConfirmationState(
     val reviewedDustCheckFee: SwapDustCheckFee = SwapDustCheckFee.QuoteFee,
 )
 
-internal fun SwapQuote.confirmButtonState(loading: Boolean, busy: Boolean): ButtonState = when {
-    // TODO(NW-2503): Enable external confirmation once consent is accepted and Confirm can create an order.
-    loading || hasExternalStep -> ButtonState.DISABLED
-    busy -> ButtonState.PROGRESS
-    else -> ButtonState.NORMAL
-}
-
 enum class MaxAction {
     ACTIVE,
     DISABLED
@@ -122,7 +119,8 @@ class SwapConfirmationViewModel(
     private val resourceManager: ResourceManager,
     private val extrinsicNavigationWrapper: ExtrinsicNavigationWrapper,
     private val analyticsService: AnalyticsService,
-    private val usdRateRepository: UsdRateRepository
+    private val usdRateRepository: UsdRateRepository,
+    private val termsPreferences: SwapTermsPreferences,
 ) : BaseViewModel(),
     Retriable by operationLoader,
     ExternalActions by externalActions,
@@ -188,8 +186,12 @@ class SwapConfirmationViewModel(
 
     private val validationInProgress = combine(_validationInProgress, updatingQuote) { validating, updating -> validating || updating }
 
-    val confirmButtonState = combine(operationLoader.loading, confirmationStateFlow, validationInProgress) { loading, state, busy ->
-        state.swapQuote.confirmButtonState(loading, busy)
+    private val agreedForReview = MutableStateFlow(false)
+
+    internal val showTermsEvent = MutableLiveData<Event<Unit>>()
+
+    val confirmButtonState = combine(operationLoader.loading, confirmationStateFlow, validationInProgress, agreedForReview) { loading, state, busy, agreed ->
+        state.swapQuote.confirmationAction(agreed, termsPreferences).buttonState(loading, busy)
     }
 
     val swapDetails = confirmationStateFlow.map {
@@ -261,8 +263,23 @@ class SwapConfirmationViewModel(
 
     fun confirmButtonClicked() {
         val quote = confirmationStateFlow.replayCache.lastOrNull()?.swapQuote ?: return
-        val state = quote.confirmButtonState(operationLoader.loading.value, _validationInProgress.value || updatingQuote.value)
-        if (state != ButtonState.NORMAL) return
+        val action = quote.confirmationAction(agreedForReview.value, termsPreferences)
+        if (action.buttonState(operationLoader.loading.value, _validationInProgress.value || updatingQuote.value) != ButtonState.NORMAL) return
+
+        when (action) {
+            SwapConfirmationAction.SHOW_TERMS -> showTermsEvent.sendEvent()
+            SwapConfirmationAction.EXECUTE -> validateAndExecuteSwap()
+            SwapConfirmationAction.UNAVAILABLE -> Unit
+        }
+    }
+
+    internal fun termsAccepted() {
+        agreedForReview.value = true
+        val quote = confirmationStateFlow.replayCache.lastOrNull()?.swapQuote ?: return
+        if (quote.hasExternalStep) confirmButtonClicked()
+    }
+
+    private fun validateAndExecuteSwap() {
         _validationInProgress.value = true
         confirmedAt = System.currentTimeMillis()
 
