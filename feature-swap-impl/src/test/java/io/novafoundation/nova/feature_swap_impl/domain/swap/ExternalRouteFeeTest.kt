@@ -1,6 +1,9 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
-import io.novafoundation.nova.common.data.memory.ComputationalCache
+import io.novafoundation.nova.feature_swap_impl.domain.TestComputationalCache
+import io.novafoundation.nova.feature_swap_impl.data.assetExchange.AssetExchange
+import android.util.Log
+import org.mockito.Mockito.mockStatic
 import io.novafoundation.nova.common.utils.Fraction
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
@@ -68,7 +71,7 @@ class ExternalRouteFeeTest {
 
     private val crossChainTransferFactory = mock(CrossChainTransferAssetExchangeFactory::class.java)
 
-    private val computationalCache = mock(ComputationalCache::class.java)
+    private val computationalCache = TestComputationalCache()
 
     private val chainRegistry = mock(ChainRegistry::class.java)
 
@@ -137,7 +140,11 @@ class ExternalRouteFeeTest {
     @Test
     fun `direct route details restore the quoted provider and token amounts`() = runBlocking {
         val route = listOf(depositEdge(dot).routeId())
-        val restored = service.resolveRoute(route, this).single()
+        val crossChainExchange = mock(AssetExchange::class.java)
+        `when`(crossChainExchange.availableDirectSwapConnections()).thenReturn(emptyList())
+        `when`(chainRegistry.currentChains).thenReturn(MutableStateFlow(emptyList()))
+        `when`(crossChainTransferFactory.create(any())).thenReturn(crossChainExchange)
+        val restored = mockStatic(Log::class.java).use { service.resolveRoute(route, this).single() }
         assertEquals(route.single(), restored.routeId())
 
         val limit = SwapLimit.SpecifiedIn(Balance.TEN, Balance.ONE, Balance.ONE)

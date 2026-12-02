@@ -129,6 +129,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
@@ -292,15 +293,9 @@ internal class RealSwapService(
         computationScope: CoroutineScope
     ): List<SwapGraphEdge> {
         require(route.isNotEmpty())
-        // TODO(NW-2502): Include external exchanges when Review can restore their order details.
-        val results = exchangeRegistry(computationScope).allExchanges().filterNot { it is AssetExchange.External }.mapAsync { exchange ->
-            runCatching { exchange.availableDirectSwapConnections() }.onFailure { currentCoroutineContext().ensureActive() }
-        }
-        val edges = results.mapNotNull { it.getOrNull() }.flatten()
-        return route.map { id ->
-            edges.singleOrNull { it.routeId() == id }
-                ?: throw (results.firstNotNullOfOrNull { it.exceptionOrNull() } ?: IllegalStateException("Reviewed swap route is unavailable"))
-        }
+        return exchangeRegistry(computationScope).catalogue(computationScope)
+            .mapNotNull { it.resolveRouteOrNull(route) }
+            .first()
     }
 
     override suspend fun constructOperations(args: SwapFeeArgs): List<AtomicSwapOperation> {

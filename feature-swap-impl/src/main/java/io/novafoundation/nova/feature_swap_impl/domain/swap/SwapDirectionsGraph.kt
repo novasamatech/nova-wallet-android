@@ -19,9 +19,12 @@ import io.novafoundation.nova.feature_swap_api.domain.swap.SwapSelectionAvailabi
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.common.utils.combine
 import io.novafoundation.nova.common.utils.graph.Graph
+import io.novafoundation.nova.common.utils.graph.allEdges
 import io.novafoundation.nova.common.utils.graph.create
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraph
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapRouteEdgeId
+import io.novafoundation.nova.feature_swap_api.domain.model.routeId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.combine
@@ -39,6 +42,18 @@ internal class SwapRouteCatalogue(
     private val restricted: List<SwapGraphEdge>,
     val external: ExtendedLoadingState<List<SwapGraphEdge>>
 ) {
+    fun resolveRouteOrNull(route: List<SwapRouteEdgeId>): List<SwapGraphEdge>? {
+        // A saved route can still be displayed after a regional restriction takes effect.
+        val edgesById = (graph.allEdges() + restricted).groupBy { it.routeId() }
+        return route.map { id ->
+            edgesById[id]?.single() ?: when (val state = external) {
+                ExtendedLoadingState.Loading -> return null
+                is ExtendedLoadingState.Error -> throw state.exception
+                is ExtendedLoadingState.Loaded -> error("Saved swap step is unavailable: $id")
+            }
+        }
+    }
+
     suspend fun graphForPair(pay: FullChainAssetId, receive: FullChainAssetId, filter: EdgeVisitFilter<SwapGraphEdge>): SwapGraph {
         if (restricted.any { it.to == receive }) {
             val reachable = graph.findAllPossibleDestinations(pay, filter)

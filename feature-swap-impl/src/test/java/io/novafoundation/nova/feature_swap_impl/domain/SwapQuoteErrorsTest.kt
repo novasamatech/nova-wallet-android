@@ -41,7 +41,6 @@ import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetWithAmou
 import io.novafoundation.nova.test_shared.any
 import io.novafoundation.nova.feature_swap_impl.domain.swap.QuoteProviderException.DepositLimit
 import android.util.Log
-import io.novafoundation.nova.common.data.memory.ComputationalCache
 import io.novafoundation.nova.common.utils.graph.Graph
 import io.novafoundation.nova.common.utils.graph.create
 import io.novafoundation.nova.common.utils.graph.Path
@@ -56,9 +55,7 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import java.io.IOException
 import java.math.BigInteger
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -78,7 +75,7 @@ class SwapQuoteErrorsTest {
     private val input = asset(0)
     private val output = asset(2)
     private val depositFees = mock(SwapDepositFeeEstimator::class.java)
-    private val cache = TestCache()
+    private val cache = TestComputationalCache()
     private val factory = RealPathQuoterFactory(cache)
 
     @Test
@@ -427,16 +424,5 @@ class SwapQuoteErrorsTest {
     private fun asset(id: Int) = mock(Chain.Asset::class.java).also {
         `when`(it.chainId).thenReturn("chain")
         `when`(it.id).thenReturn(id)
-    }
-
-    private class TestCache : ComputationalCache {
-        private val values = mutableMapOf<String, Any?>()
-
-        @Suppress("UNCHECKED_CAST")
-        override suspend fun <T> useCache(key: String, scope: CoroutineScope, computation: suspend CoroutineScope.() -> T): T {
-            if (!values.containsKey(key)) values[key] = computation(scope)
-            return values[key] as T
-        }
-        override fun <T> useSharedFlow(key: String, scope: CoroutineScope, flowLazy: suspend CoroutineScope.() -> Flow<T>): Flow<T> = error("Not used")
     }
 }

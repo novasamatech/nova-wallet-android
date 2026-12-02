@@ -13,6 +13,8 @@ import io.novafoundation.nova.common.utils.graph.findDijkstraPathsBetween
 import io.novafoundation.nova.common.utils.graph.numberOfEdges
 import io.novafoundation.nova.feature_swap_api.domain.model.OnChainSwapEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapPoolId
+import io.novafoundation.nova.feature_swap_api.domain.model.routeId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -22,10 +24,12 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
@@ -138,6 +142,56 @@ class SwapDirectionsGraphTest {
     }
 
     @Test
+    fun `saved route waits for its exact exchange and restores steps in order`() = runTest {
+        val tao = FullChainAssetId("bittensor", 0)
+        val viaHub = edge(hydraDot, dot)
+        val alternative = edge(dot, tao)
+        val provider = edge(dot, tao, exchange = "external")
+        val route = listOf(viaHub.routeId(), provider.routeId())
+        val response = CompletableDeferred<List<SwapGraphEdge>>()
+        val catalogues = combineSwapDirections(listOf(flowOf(listOf(alternative, viaHub))), loadExternalDirections { response.await() })
+
+        val restored = async { catalogues.mapNotNull { it.resolveRouteOrNull(route) }.first() }
+        runCurrent()
+        assertFalse(restored.isCompleted)
+
+        response.complete(listOf(provider))
+        assertEquals(listOf(viaHub, provider), restored.await())
+    }
+
+    @Test
+    fun `saved on-chain route resolves even while the external catalogue is pending or offline`() = runTest {
+        val onChain = edge(hydraDot, dot)
+        val directions = listOf(flowOf(listOf(onChain)))
+        val route = listOf(onChain.routeId())
+        val loading = combineSwapDirections(directions, loadExternalDirections { CompletableDeferred<List<SwapGraphEdge>>().await() }).first()
+        val offline = IOException("offline")
+        val failed = combineSwapDirections(directions, loadExternalDirections { throw offline }).first()
+
+        assertEquals(listOf(onChain), loading.resolveRouteOrNull(route))
+        assertEquals(listOf(onChain), failed.resolveRouteOrNull(route))
+        val missing = listOf(route.single().copy(exchange = "external"))
+        assertSame(offline, runCatching { failed.resolveRouteOrNull(missing) }.exceptionOrNull())
+    }
+
+    @Test
+    fun `saved pool is never substituted by a parallel pool or an ambiguous edge`() = runTest {
+        val first = edge(dot, usdt)
+        val second = edge(dot, usdt)
+        `when`(first.poolId).thenReturn(SwapPoolId(dot.chainId, "first"))
+        `when`(second.poolId).thenReturn(SwapPoolId(dot.chainId, "second"))
+        val catalogue = combineSwapDirections(listOf(flowOf(listOf(first, second)))).first()
+        val route = listOf(second.routeId())
+
+        assertEquals(listOf(second), catalogue.resolveRouteOrNull(route))
+        val missing = listOf(route.single().copy(pool = "gone"))
+        assertTrue(runCatching { catalogue.resolveRouteOrNull(missing) }.exceptionOrNull() is IllegalStateException)
+
+        val duplicate = combineSwapDirections(listOf(flowOf(listOf(second, second)))).first()
+        assertTrue(runCatching { duplicate.resolveRouteOrNull(route) }.isFailure)
+    }
+
+    @Test
     fun `catalogue failure preserves on-chain tokens and is retryable for TAO`() = runTest {
         val xcm = edge(hydraDot, dot)
         val provider = edge(dot, usdt)
@@ -173,6 +227,7 @@ class SwapDirectionsGraphTest {
         runCurrent()
         val blocked = observed.last()
         assertEquals(setOf(dot), blocked.graph.findAllPossibleDestinations(hydraDot))
+        assertEquals(listOf(onChain, provider), blocked.resolveRouteOrNull(listOf(onChain.routeId(), provider.routeId())))
         assertEquals(setOf(tao), blocked.selectionAvailability(null, false) { filter }.regionRestricted)
         assertTrue(runCatching { blocked.graphForPair(hydraDot, tao, filter) }.exceptionOrNull() is SwapRegionUnavailableException)
         assertTrue(runCatching { blocked.graphForPair(usdt, tao, filter) }.exceptionOrNull() is SwapRegionUnavailableException)
@@ -215,11 +270,13 @@ class SwapDirectionsGraphTest {
     private fun edge(
         from: FullChainAssetId,
         to: FullChainAssetId,
-        access: MutableStateFlow<SwapRestrictionKind> = MutableStateFlow(SwapRestrictionKind.NONE)
+        access: MutableStateFlow<SwapRestrictionKind> = MutableStateFlow(SwapRestrictionKind.NONE),
+        exchange: String = "on-chain"
     ): SwapGraphEdge {
         return mock(SwapGraphEdge::class.java).also {
             `when`(it.from).thenReturn(from)
             `when`(it.to).thenReturn(to)
+            `when`(it.exchangeId).thenReturn(exchange)
             `when`(it.restrictionKind).thenReturn(access)
         }
     }
