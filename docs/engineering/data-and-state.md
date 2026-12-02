@@ -5,7 +5,8 @@
 Use `null` only for genuinely absent values, such as an unset selection or an omitted optional field.
 Represent meaningful alternatives such as loading, failure, stale data, an unavailable calculation, or a
 different validation mode with an explicit sealed class or interface. Reuse an existing sealed type when
-it fits. Keep each case and its associated data together so callers can handle the cases exhaustively.
+it fits. When a UI uses a nullable model or field to choose what to render, give each distinct state
+its own sealed case with the required data and render it with an exhaustive `when`.
 This includes input constraints: represent unlimited and bounded modes explicitly, rather than using
 nullable numeric limits to switch validation on or off. Keep the limit values inside the bounded case.
 

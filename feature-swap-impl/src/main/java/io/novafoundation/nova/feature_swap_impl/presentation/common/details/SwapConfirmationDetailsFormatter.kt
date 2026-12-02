@@ -1,18 +1,17 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.common.details
 
 import io.novafoundation.nova.common.presentation.AssetIconProvider
-import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.Fraction
 import io.novafoundation.nova.common.utils.formatting.formatPercents
 import io.novafoundation.nova.feature_account_api.data.mappers.mapChainToUi
 import io.novafoundation.nova.feature_account_api.presenatation.chain.getAssetIconOrFallback
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
-import io.novafoundation.nova.feature_swap_api.domain.model.totalTime
 import io.novafoundation.nova.feature_swap_api.domain.model.swapRate
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetView
 import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetsView
 import io.novafoundation.nova.feature_swap_impl.presentation.common.PriceImpactFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.SwapExecutionTimeFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.model.SwapConfirmationDetailsModel
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteFormatter
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
@@ -37,7 +36,7 @@ class RealSwapConfirmationDetailsFormatter(
     private val swapRouteFormatter: SwapRouteFormatter,
     private val swapRateFormatter: SwapRateFormatter,
     private val priceImpactFormatter: PriceImpactFormatter,
-    private val resourceManager: ResourceManager,
+    private val executionTimeFormatter: SwapExecutionTimeFormatter,
     private val amountFormatter: AmountFormatter
 ) : SwapConfirmationDetailsFormatter {
 
@@ -56,7 +55,7 @@ class RealSwapConfirmationDetailsFormatter(
             priceDifference = formatPriceDifference(quote.priceImpact),
             slippage = slippage.formatPercents(),
             swapRouteModel = swapRouteFormatter.formatSwapRoute(quote),
-            estimatedExecutionTime = quote.executionEstimate?.let { resourceManager.formatDuration(it.totalTime(), estimated = true) }
+            estimatedExecutionTime = executionTimeFormatter.format(quote.executionEstimate)
         )
     }
 

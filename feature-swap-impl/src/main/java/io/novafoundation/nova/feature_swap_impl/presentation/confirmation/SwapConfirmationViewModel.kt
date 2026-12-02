@@ -20,6 +20,7 @@ import io.novafoundation.nova.common.validation.ValidationExecutor
 import io.novafoundation.nova.common.validation.ValidationFlowActions
 import io.novafoundation.nova.common.validation.ValidationStatus
 import io.novafoundation.nova.common.validation.progressConsumer
+import io.novafoundation.nova.common.view.ButtonState
 import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_account_api.presenatation.account.icon.createAccountAddressModel
@@ -86,6 +87,13 @@ private data class SwapConfirmationState(
     val fee: SwapFee,
     val reviewedDustCheckFee: SwapDustCheckFee = SwapDustCheckFee.QuoteFee,
 )
+
+internal fun SwapQuote.confirmButtonState(loading: Boolean, busy: Boolean): ButtonState = when {
+    // TODO(NW-2503): Enable external confirmation once consent is accepted and Confirm can create an order.
+    loading || hasExternalStep -> ButtonState.DISABLED
+    busy -> ButtonState.PROGRESS
+    else -> ButtonState.NORMAL
+}
 
 enum class MaxAction {
     ACTIVE,
@@ -178,10 +186,10 @@ class SwapConfirmationViewModel(
 
     private var quoteUpdateJob: Job? = null
 
-    val validationInProgress = combine(_validationInProgress, updatingQuote) { validating, updating -> validating || updating }
+    private val validationInProgress = combine(_validationInProgress, updatingQuote) { validating, updating -> validating || updating }
 
-    val readyToConfirm = combine(operationLoader.loading, confirmationStateFlow, validationInProgress) { loading, _, busy ->
-        !loading && !busy
+    val confirmButtonState = combine(operationLoader.loading, confirmationStateFlow, validationInProgress) { loading, state, busy ->
+        state.swapQuote.confirmButtonState(loading, busy)
     }
 
     val swapDetails = confirmationStateFlow.map {
@@ -189,7 +197,7 @@ class SwapConfirmationViewModel(
     }
 
     val showNovaFeeDisclaimer: Flow<Boolean> = confirmationStateFlow.map {
-        it.swapQuote.includesNovaFee()
+        !it.swapQuote.hasExternalStep && it.swapQuote.includesNovaFee()
     }
         .distinctUntilChanged()
         .shareInBackground()
@@ -200,6 +208,10 @@ class SwapConfirmationViewModel(
     )
 
     val wallet: Flow<WalletModel> = walletUiUseCase.walletUiFlow(operationPayload.metaAccountId)
+
+    internal val recipient: Flow<SwapReviewRecipientModel> = combine(confirmationStateFlow, metaAccountFlow) { state, wallet ->
+        state.swapQuote.reviewRecipient(wallet, chainRegistry)
+    }.distinctUntilChanged()
 
     val addressFlow: Flow<AddressModel> = combine(chainIn, metaAccountFlow) { chainId, metaAccount ->
         addressIconGenerator.createAccountAddressModel(chainId, metaAccount)
@@ -224,8 +236,10 @@ class SwapConfirmationViewModel(
         launchPriceDifferenceDescription(resourceManager)
     }
 
-    fun slippageClicked() {
-        launchSlippageDescription(resourceManager)
+    fun slippageClicked() = launchUnit {
+        val quote = confirmationStateFlow.first().swapQuote
+        val description = if (quote.hasExternalStep) R.string.swap_external_slippage_description else R.string.swap_slippage_description
+        launchSlippageDescription(resourceManager, description)
     }
 
     fun networkFeeClicked() = launchUnit {
@@ -246,7 +260,9 @@ class SwapConfirmationViewModel(
     }
 
     fun confirmButtonClicked() {
-        if (_validationInProgress.value || updatingQuote.value || operationLoader.loading.value) return
+        val quote = confirmationStateFlow.replayCache.lastOrNull()?.swapQuote ?: return
+        val state = quote.confirmButtonState(operationLoader.loading.value, _validationInProgress.value || updatingQuote.value)
+        if (state != ButtonState.NORMAL) return
         _validationInProgress.value = true
         confirmedAt = System.currentTimeMillis()
 
@@ -463,12 +479,10 @@ class SwapConfirmationViewModel(
             val quoteArgs = SwapQuoteArgs(
                 tokenIn = tokenRepository.getToken(assetIn),
                 tokenOut = tokenRepository.getToken(assetOut),
-                amount = if (swapQuote.direction == SwapDirection.SPECIFIED_IN) swapQuote.planksIn else swapQuote.planksOut,
-                swapDirection = swapQuote.quotedPath.direction,
+                amount = swapQuote.requestedAmount,
+                swapDirection = swapQuote.direction,
                 metaAccountId = operationPayload.metaAccountId,
-                // TODO(NW-2502): Remove this routeScope argument when Review handles external terms and recipients.
-                // Re-quotes will then use the same default (ALL) as the form.
-                routeScope = SwapQuoteArgs.RouteScope.ON_CHAIN,
+                route = swapState.fee.route,
             )
 
             feeMixin.setFee(swapState.fee)

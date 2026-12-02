@@ -86,6 +86,9 @@ by this release split.
    existing SendUseCase, associate its transaction hash and track status.
 5. NW-2504 UI / NW-2505 checks — List, details, recovery after restart,
    wallet/account eligibility and country-refusal behavior.
+   - [ ] **Рефакторинг.** Оставить в `SwapOperationPayloadMapper` преобразование данных снимка.
+     Восстановление маршрута и построение операций из `fromPayload()` сделать явной частью
+     загрузки в `SwapOperationLoader`. Проверить восстановление исходной котировки и повторную попытку при ошибке.
 6. Verify native and non-native Asset Hub inputs, including DOT/USDT/USDC,
    DOT fee balances, Max, input precision and all final/non-final outcomes.
 

@@ -1231,6 +1231,8 @@ claimed</string>
     <string name="swap_slippage_error_not_in_available_range">Enter a value between %s and %s</string>
     <string name="swap_slippage_warning_too_small">Transaction might be reverted because of low slippage tolerance.</string>
     <string name="swap_slippage_warning_too_big">Transaction might be frontrun because of high slippage.</string>
+    <string name="swap_low_tolerance_warning">With a low slippage tolerance, even a small price change can prevent you from continuing with this quote.</string>
+    <string name="swap_high_tolerance_warning">With a high slippage tolerance, your wallet may accept a less favorable quote.</string>
     <string name="swap_slippage">Slippage</string>
     <string name="swap_settings_title">Swap settings</string>
 

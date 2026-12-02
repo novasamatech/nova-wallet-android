@@ -10,7 +10,6 @@ import io.novafoundation.nova.common.view.bottomSheet.description.observeDescrip
 import io.novafoundation.nova.common.utils.setVisible
 import io.novafoundation.nova.common.view.showValueOrHide
 import io.novafoundation.nova.common.view.setMessageOrHide
-import io.novafoundation.nova.common.view.setProgressState
 import io.novafoundation.nova.feature_account_api.view.showWallet
 import io.novafoundation.nova.feature_account_api.presenatation.actions.setupExternalActions
 import io.novafoundation.nova.feature_account_api.view.showAddress
@@ -76,12 +75,28 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
         viewModel.wallet.observe { binder.swapConfirmationWallet.showWallet(it) }
         viewModel.addressFlow.observe { binder.swapConfirmationAccount.showAddress(it) }
 
+        viewModel.recipient.observe { recipient ->
+            when (recipient) {
+                SwapReviewRecipientModel.Hidden -> binder.swapConfirmationRecipientAddress.setVisible(false)
+                is SwapReviewRecipientModel.Available -> showRecipient(recipient.networkName, recipient.address)
+                is SwapReviewRecipientModel.MissingAccount -> {
+                    val message = getString(R.string.account_chain_not_found, recipient.networkName)
+                    showRecipient(recipient.networkName, message)
+                }
+            }
+            binder.swapConfirmationRecipientCard.invalidateChildrenVisibility()
+        }
+
         viewModel.slippageAlertMixin.slippageAlertMessage.observe { binder.swapConfirmationAlert.setMessageOrHide(it) }
 
-        viewModel.readyToConfirm.observe { binder.swapConfirmationButton.isEnabled = it }
-
-        viewModel.validationInProgress.observe(binder.swapConfirmationButton::setProgressState)
+        viewModel.confirmButtonState.observe(binder.swapConfirmationButton::setState)
 
         viewModel.showNovaFeeDisclaimer.observe { binder.swapNovaFeeDisclaimer.setVisible(it) }
+    }
+
+    private fun showRecipient(networkName: String, text: String) {
+        binder.swapConfirmationRecipientCard.setTitle(getString(R.string.swap_receive_on_network, networkName))
+        binder.swapConfirmationRecipientAddress.text = text
+        binder.swapConfirmationRecipientAddress.setVisible(true)
     }
 }

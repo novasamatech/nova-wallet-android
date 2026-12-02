@@ -10,6 +10,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
 import io.novafoundation.nova.feature_swap_impl.domain.validation.estimatedSwapLimit
 import io.novafoundation.nova.feature_swap_impl.domain.validation.utils.SharedQuoteValidationRetriever
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 
 class SwapRateChangesValidation(
     private val quoteValidationRetriever: SharedQuoteValidationRetriever,
@@ -21,7 +22,7 @@ class SwapRateChangesValidation(
 
         val withinSlippage = when (swapLimit) {
             is SwapLimit.SpecifiedIn -> newQuote.planksOut >= value.fee.segments.last().netFlow.amountOutMin
-            is SwapLimit.SpecifiedOut -> newQuote.planksIn <= swapLimit.amountInMax
+            is SwapLimit.SpecifiedOut -> swapLimit.acceptsReceiveQuote(value.swapQuote.planksOut, newQuote.planksIn, newQuote.planksOut)
         }
 
         return validOrError(withinSlippage) {
@@ -33,4 +34,11 @@ class SwapRateChangesValidation(
             )
         }
     }
+}
+
+internal fun SwapLimit.SpecifiedOut.acceptsReceiveQuote(reviewedOut: Balance, newIn: Balance, newOut: Balance): Boolean {
+    if (newIn > amountInMax) return false
+
+    // Floating-rate providers can revise both sides. Compare the price per output unit without rounding.
+    return newIn * reviewedOut <= amountInMax * newOut
 }

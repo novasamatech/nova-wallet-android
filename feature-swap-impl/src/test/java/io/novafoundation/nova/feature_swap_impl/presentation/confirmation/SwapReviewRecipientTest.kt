@@ -7,7 +7,6 @@ import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verifyNoMoreInteractions
@@ -27,21 +26,21 @@ class SwapReviewRecipientTest {
         val accountId = ByteArray(32) { it.toByte() }
         `when`(wallet.accountIdIn(receiveChain)).thenReturn(accountId)
 
-        assertEquals(SwapReviewRecipient("Bittensor", receiveChain.addressOf(accountId)), quote.reviewRecipient(wallet, registry))
+        assertEquals(SwapReviewRecipientModel.Available("Bittensor", receiveChain.addressOf(accountId)), quote.reviewRecipient(wallet, registry))
     }
 
     @Test
     fun `missing receiving account keeps the external card without a substitute address`() = runBlocking {
         prepareExternalQuote()
 
-        assertEquals(SwapReviewRecipient("Bittensor", address = null), quote.reviewRecipient(wallet, registry))
+        assertEquals(SwapReviewRecipientModel.MissingAccount("Bittensor"), quote.reviewRecipient(wallet, registry))
     }
 
     @Test
     fun `on-chain review has no recipient card`() = runBlocking {
         `when`(quote.hasExternalStep).thenReturn(false)
 
-        assertNull(quote.reviewRecipient(wallet, registry))
+        assertEquals(SwapReviewRecipientModel.Hidden, quote.reviewRecipient(wallet, registry))
         verifyNoMoreInteractions(registry, wallet)
     }
 
