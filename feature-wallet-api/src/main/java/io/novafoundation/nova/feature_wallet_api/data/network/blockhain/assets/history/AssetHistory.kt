@@ -8,6 +8,14 @@ import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TransactionFi
 import io.novafoundation.nova.feature_wallet_api.domain.model.Operation
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novasama.substrate_sdk_android.runtime.AccountId
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * How long a token's history waits for the chain runtime before going on without what only the runtime tells.
+ * Long enough for a runtime being built from the device cache at app start, short enough not to hold back
+ * a history source that does not need the chain node.
+ */
+val HISTORY_RUNTIME_WAIT_TIMEOUT = 3.seconds
 
 interface AssetHistory {
 
@@ -35,7 +43,7 @@ interface AssetHistory {
         chain: Chain,
         chainAsset: Chain.Asset,
         currency: Currency,
-    ): DataPage<Operation>
+    ): AssetHistoryPage
 
     suspend fun getSyncedPageOffset(
         accountId: AccountId,

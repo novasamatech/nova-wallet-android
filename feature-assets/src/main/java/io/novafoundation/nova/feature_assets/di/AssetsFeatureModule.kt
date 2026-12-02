@@ -76,6 +76,8 @@ import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.FiatFormatter
 import io.novafoundation.nova.runtime.ethereum.StorageSharedRequestsBuilderFactory
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
+import io.novasama.substrate_sdk_android.wsrpc.logging.Logger
+import kotlinx.coroutines.Dispatchers
 
 @Module(
     includes = [
@@ -216,6 +218,7 @@ class AssetsFeatureModule {
         poolAccountDerivation: PoolAccountDerivation,
         mythosMainPotMatcherFactory: MythosMainPotMatcherFactory,
         swapTransferFilterFactory: SwapTransferFilterFactory,
+        logger: Logger,
     ): TransactionHistoryRepository = RealTransactionHistoryRepository(
         assetSourceRegistry = assetSourceRegistry,
         operationDao = operationsDao,
@@ -223,6 +226,8 @@ class AssetsFeatureModule {
         poolAccountDerivation = poolAccountDerivation,
         mythosMainPotMatcherFactory = mythosMainPotMatcherFactory,
         swapTransferFilterFactory = swapTransferFilterFactory,
+        logger = logger,
+        backgroundDispatcher = Dispatchers.Default,
     )
 
     @Provides

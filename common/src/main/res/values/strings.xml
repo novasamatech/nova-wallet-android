@@ -1144,7 +1144,7 @@ claimed</string>
 
     <string name="deep_linking_chain_id_is_not_found">Chain is not found</string>
     <string name="deep_linking_staking_asset_not_found">The asset in this staking link was not found.</string>
-    <string name="deep_linking_staking_not_supported">Staking is not supported for this asset.</string>
+    <string name="deep_linking_staking_not_supported">Staking is not supported for this asset. Try staking through a DApp.</string>
     <string name="deep_linking_governance_type_is_not_specified">Governance type is not specified</string>
     <string name="deep_linking_governance_type_is_not_supported">Governance type is not supported</string>
     <string name="deep_linking_url_is_invalid">Invalid url</string>

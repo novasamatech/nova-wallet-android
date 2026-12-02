@@ -2,6 +2,7 @@ package io.novafoundation.nova.feature_staking_impl.data.nominationPools.network
 
 import io.novafoundation.nova.common.data.network.runtime.binding.bindNumber
 import io.novafoundation.nova.common.utils.nominationPools
+import io.novafoundation.nova.common.utils.nominationPoolsOrNull
 import io.novafoundation.nova.feature_staking_api.domain.nominationPool.model.PoolId
 import io.novafoundation.nova.feature_staking_api.domain.nominationPool.model.PoolIdRaw
 import io.novafoundation.nova.feature_staking_impl.data.nominationPools.network.blockhain.models.BondedPool
@@ -29,6 +30,10 @@ value class NominationPoolsApi(override val module: Module) : QueryableModule
 context(StorageQueryContext)
 val RuntimeMetadata.nominationPools: NominationPoolsApi
     get() = NominationPoolsApi(nominationPools())
+
+context(StorageQueryContext)
+val RuntimeMetadata.nominationPoolsOrNull: NominationPoolsApi?
+    get() = nominationPoolsOrNull()?.let(::NominationPoolsApi)
 
 context(StorageQueryContext)
 val NominationPoolsApi.bondedPools: QueryableStorageEntry1<PoolIdRaw, BondedPool>
