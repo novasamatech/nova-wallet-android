@@ -176,19 +176,21 @@ abstract class SubstrateAssetHistory(
         poolRewardsListed: Boolean,
         createRequest: (includePoolRewards: Boolean) -> SubqueryHistoryRequest
     ): RequestedHistory {
-        return try {
-            val response = subqueryApi.getOperationsHistory(apiUrl, createRequest(poolRewardsListed)).data.query
+        // The only place that sends a request, so the answer is always labelled by the request that produced it
+        suspend fun request(includePoolRewards: Boolean): RequestedHistory {
+            val response = subqueryApi.getOperationsHistory(apiUrl, createRequest(includePoolRewards)).data.query
 
-            RequestedHistory(response, requestedWithPoolRewards = poolRewardsListed)
+            return RequestedHistory(response, requestedWithPoolRewards = includePoolRewards)
+        }
+
+        return try {
+            request(includePoolRewards = poolRewardsListed)
         } catch (error: HttpException) {
             val poolRewardsRefused = poolRewardsListed && poolRewardsHistoryAvailability.arePoolRewardsRefused(chain, error)
             if (!poolRewardsRefused) throw error
 
             // The history of such a source simply has no pool rows, so it is requested once more without them
-            val includePoolRewards = false
-            val response = subqueryApi.getOperationsHistory(apiUrl, createRequest(includePoolRewards)).data.query
-
-            RequestedHistory(response, requestedWithPoolRewards = includePoolRewards)
+            request(includePoolRewards = false)
         }
     }
 
