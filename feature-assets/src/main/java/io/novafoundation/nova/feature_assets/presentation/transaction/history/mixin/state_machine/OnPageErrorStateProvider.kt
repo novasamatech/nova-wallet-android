@@ -10,6 +10,11 @@ object OnPageErrorStateProvider : TransactionStateMachine.StateProvider<Action.P
         state: State,
         sideEffectListener: (TransactionStateMachine.SideEffect) -> Unit
     ): State {
+        // The failure of a request the list no longer waits for must not remove the loader of the current one.
+        // A failed sync of the cached first page belongs to no request and is applied as before.
+        val failedRequest = action.failedRequest
+        if (failedRequest != null && !state.isWaitingFor(failedRequest)) return state
+
         sideEffectListener(TransactionStateMachine.SideEffect.ErrorEvent(action.error))
 
         return when (state) {
@@ -18,7 +23,7 @@ object OnPageErrorStateProvider : TransactionStateMachine.StateProvider<Action.P
                 usedFilters = state.usedFilters
             )
             is State.NewPageProgress -> State.Data(
-                nextPageOffset = state.nextPageOffset,
+                nextPageOffset = state.pendingRequest.offset,
                 data = state.data,
                 allAvailableFilters = state.allAvailableFilters,
                 usedFilters = state.usedFilters

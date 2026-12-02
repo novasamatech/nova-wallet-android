@@ -39,6 +39,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class TransactionHistoryProvider(
@@ -56,6 +58,8 @@ class TransactionHistoryProvider(
 ) : TransactionHistoryMixin, CoroutineScope by CoroutineScope(Dispatchers.Default) {
 
     private val domainState = singleReplaySharedFlow<State>()
+
+    private val transitionMutex = Mutex()
 
     private val chainAsync by lazyAsync {
         chainRegistry.getChain(chainId)
@@ -106,7 +110,7 @@ class TransactionHistoryProvider(
             pageSize = TransactionStateMachine.PAGE_SIZE,
             filters = allAvailableFilters()
         ).onFailure {
-            performTransition(Action.PageError(error = it))
+            performTransition(Action.PageError(error = it, failedRequest = null))
 
             Log.w(LOG_TAG, "Failed to sync operations page", it)
         }
@@ -165,14 +169,21 @@ class TransactionHistoryProvider(
         launch {
             val initialState = State.EmptyProgress(
                 allAvailableFilters = allAvailableFilters(),
-                usedFilters = allAvailableFilters()
+                usedFilters = allAvailableFilters(),
+                pendingRequest = null
             )
 
             domainState.emit(initialState)
         }
     }
 
+    // Actions arrive from several coroutines at once. A transition reads the state and writes the next one,
+    // so two of them running together would overwrite each other and lose the request the list waits for.
     private suspend fun performTransition(action: Action) = withContext(Dispatchers.Default) {
+        transitionMutex.withLock { applyTransition(action) }
+    }
+
+    private suspend fun applyTransition(action: Action) {
         val newState = TransactionStateMachine.transition(action, domainState.first()) { sideEffect ->
             when (sideEffect) {
                 is TransactionStateMachine.SideEffect.ErrorEvent -> {
@@ -196,12 +207,14 @@ class TransactionHistoryProvider(
     }
 
     private fun loadNewPage(sideEffect: TransactionStateMachine.SideEffect.LoadPage) {
+        val request = sideEffect.request
+
         launch {
-            walletInteractor.getOperations(chainId, assetId, sideEffect.pageSize, sideEffect.nextPageOffset, sideEffect.filters)
+            walletInteractor.getOperations(chainId, assetId, sideEffect.pageSize, request.offset, request.filters)
                 .onFailure {
-                    performTransition(Action.PageError(error = it))
+                    performTransition(Action.PageError(error = it, failedRequest = request))
                 }.onSuccess {
-                    performTransition(Action.NewPage(newPage = it, loadedWith = sideEffect.filters))
+                    performTransition(Action.NewPage(newPage = it, request = request))
                 }
         }
     }

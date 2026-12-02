@@ -2,6 +2,7 @@ package io.novafoundation.nova.feature_assets.presentation.transaction.history.m
 
 import io.novafoundation.nova.common.data.model.DataPage
 import io.novafoundation.nova.common.data.model.PageOffset
+import io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin.state_machine.TransactionStateMachine.State
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TransactionFilter
 import io.novafoundation.nova.feature_wallet_api.domain.model.Operation
 
@@ -18,6 +19,16 @@ object TransactionStateMachine {
         ) = TransactionStateMachine.canUseCache(allAvailableFilters, usedFilters)
     }
 
+    /**
+     * One request for a page of the list. Requests are told apart by identity, not by content: after the list
+     * is reset the same offset is requested anew, and an answer to the earlier request must not be taken for
+     * the answer to the new one.
+     */
+    class PageRequest(
+        val offset: PageOffset.Loadable,
+        val filters: Set<TransactionFilter>
+    )
+
     sealed class State(
         val allAvailableFilters: Set<TransactionFilter>,
         val usedFilters: Set<TransactionFilter>
@@ -32,9 +43,13 @@ object TransactionStateMachine {
             usedFilters: Set<TransactionFilter>
         ) : State(allAvailableFilters, usedFilters)
 
+        /**
+         * @param pendingRequest the request the list waits for, or null while it waits for the cached first page
+         */
         class EmptyProgress(
             allAvailableFilters: Set<TransactionFilter>,
-            usedFilters: Set<TransactionFilter>
+            usedFilters: Set<TransactionFilter>,
+            val pendingRequest: PageRequest?,
         ) : State(allAvailableFilters, usedFilters)
 
         class Data(
@@ -45,7 +60,7 @@ object TransactionStateMachine {
         ) : State(allAvailableFilters, usedFilters), WithData
 
         class NewPageProgress(
-            val nextPageOffset: PageOffset.Loadable,
+            val pendingRequest: PageRequest,
             override val data: List<Operation>,
             allAvailableFilters: Set<TransactionFilter>,
             usedFilters: Set<TransactionFilter>,
@@ -67,9 +82,16 @@ object TransactionStateMachine {
             val accountChanged: Boolean
         ) : Action()
 
-        data class NewPage(val newPage: DataPage<Operation>, val loadedWith: Set<TransactionFilter>) : Action()
+        /**
+         * @param request the request this page answers. The page is applied only while the list waits for it.
+         */
+        data class NewPage(val newPage: DataPage<Operation>, val request: PageRequest) : Action()
 
-        data class PageError(val error: Throwable) : Action()
+        /**
+         * @param failedRequest the page request that failed, or null when the sync of the cached first page
+         * failed. A failed page request is applied only while the list waits for it.
+         */
+        data class PageError(val error: Throwable, val failedRequest: PageRequest?) : Action()
 
         class FiltersChanged(val newUsedFilters: Set<TransactionFilter>) : Action()
     }
@@ -77,8 +99,7 @@ object TransactionStateMachine {
     sealed class SideEffect {
 
         data class LoadPage(
-            val nextPageOffset: PageOffset.Loadable,
-            val filters: Set<TransactionFilter>,
+            val request: PageRequest,
             val pageSize: Int = PAGE_SIZE,
         ) : SideEffect()
 
@@ -107,4 +128,14 @@ object TransactionStateMachine {
         allAvailableFilters: Set<TransactionFilter>,
         usedFilters: Set<TransactionFilter>
     ) = allAvailableFilters == usedFilters
+}
+
+/**
+ * Whether the list is waiting for the answer to exactly this request. Answers and failures of any other request
+ * are outdated: the list was reset or moved on since they were sent.
+ */
+fun State.isWaitingFor(request: TransactionStateMachine.PageRequest): Boolean = when (this) {
+    is State.EmptyProgress -> pendingRequest === request
+    is State.NewPageProgress -> pendingRequest === request
+    is State.Empty, is State.Data, is State.FullData -> false
 }

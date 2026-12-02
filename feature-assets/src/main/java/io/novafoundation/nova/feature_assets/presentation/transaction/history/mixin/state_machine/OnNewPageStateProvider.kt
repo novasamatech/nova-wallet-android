@@ -3,6 +3,7 @@ package io.novafoundation.nova.feature_assets.presentation.transaction.history.m
 import io.novafoundation.nova.common.data.model.DataPage
 import io.novafoundation.nova.common.data.model.PageOffset
 import io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin.state_machine.TransactionStateMachine.Action
+import io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin.state_machine.TransactionStateMachine.PageRequest
 import io.novafoundation.nova.feature_assets.presentation.transaction.history.mixin.state_machine.TransactionStateMachine.State
 import io.novafoundation.nova.feature_wallet_api.domain.model.Operation
 
@@ -16,8 +17,11 @@ object OnNewPageStateProvider : TransactionStateMachine.StateProvider<Action.New
         val page = action.newPage
         val nextPageOffset = page.nextOffset
 
+        // The answer of a request the list no longer waits for must not append rows or end the list
+        if (!state.isWaitingFor(action.request)) return state
+
         return when (state) {
-            is State.EmptyProgress -> onEmptyProgress(action, state, nextPageOffset, page, sideEffectListener)
+            is State.EmptyProgress -> onEmptyProgress(state, nextPageOffset, page, sideEffectListener)
 
             is State.NewPageProgress -> onNewPageProgress(nextPageOffset, state, page, sideEffectListener)
 
@@ -26,14 +30,11 @@ object OnNewPageStateProvider : TransactionStateMachine.StateProvider<Action.New
     }
 
     private fun onEmptyProgress(
-        action: Action.NewPage,
         state: State,
         nextPageOffset: PageOffset,
         page: DataPage<Operation>,
         sideEffectListener: (TransactionStateMachine.SideEffect) -> Unit
     ) = when {
-        action.loadedWith != state.usedFilters -> state // not relevant anymore page has arrived, still loading
-
         nextPageOffset is PageOffset.FullData && page.isEmpty() -> State.Empty(
             allAvailableFilters = state.allAvailableFilters,
             usedFilters = state.usedFilters
@@ -48,16 +49,18 @@ object OnNewPageStateProvider : TransactionStateMachine.StateProvider<Action.New
         nextPageOffset is PageOffset.Loadable -> {
             // we didn't load enough items but can load more -> trigger next page automatically
             if (page.items.size < TransactionStateMachine.PAGE_SIZE) {
-                sideEffectListener(TransactionStateMachine.SideEffect.LoadPage(nextPageOffset, state.usedFilters))
+                val nextPageRequest = PageRequest(nextPageOffset, state.usedFilters)
+                sideEffectListener(TransactionStateMachine.SideEffect.LoadPage(nextPageRequest))
 
                 if (page.items.isEmpty()) {
                     State.EmptyProgress(
                         allAvailableFilters = state.allAvailableFilters,
-                        usedFilters = state.usedFilters
+                        usedFilters = state.usedFilters,
+                        pendingRequest = nextPageRequest
                     )
                 } else {
                     State.NewPageProgress(
-                        nextPageOffset = nextPageOffset,
+                        pendingRequest = nextPageRequest,
                         data = page,
                         allAvailableFilters = state.allAvailableFilters,
                         usedFilters = state.usedFilters
@@ -89,10 +92,11 @@ object OnNewPageStateProvider : TransactionStateMachine.StateProvider<Action.New
                 // we want to load at least one complete page without user scrolling
                 // we also don't wont to stop loading if no relevant items were fetched
                 if (newData.size < TransactionStateMachine.PAGE_SIZE || page.isEmpty()) {
-                    sideEffectListener(TransactionStateMachine.SideEffect.LoadPage(nextPageOffset, state.usedFilters))
+                    val nextPageRequest = PageRequest(nextPageOffset, state.usedFilters)
+                    sideEffectListener(TransactionStateMachine.SideEffect.LoadPage(nextPageRequest))
 
                     State.NewPageProgress(
-                        nextPageOffset = nextPageOffset,
+                        pendingRequest = nextPageRequest,
                         data = newData,
                         allAvailableFilters = state.allAvailableFilters,
                         usedFilters = state.usedFilters
