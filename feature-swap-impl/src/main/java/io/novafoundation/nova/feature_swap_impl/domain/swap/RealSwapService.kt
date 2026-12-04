@@ -303,7 +303,6 @@ internal class RealSwapService(
 
     override suspend fun swap(calculatedFee: SwapFee): Flow<SwapProgress> {
         val segments = calculatedFee.segments
-        // TODO(NW-2503): Remove this early return once the terminal deposit can use a persisted order.
         if (calculatedFee.requiresExternalOrder()) {
             val segment = segments.last()
             val display = segment.operation.constructDisplayData(segment.netFlow)
@@ -370,7 +369,6 @@ internal class RealSwapService(
     }
 
     override suspend fun submitFirstSwapStep(calculatedFee: SwapFee): Result<SwapSubmissionResult> {
-        // TODO(NW-2503): Remove this early return once the terminal deposit can use a persisted order.
         if (calculatedFee.requiresExternalOrder()) {
             return Result.failure(IllegalStateException("Route requires a confirmed external order"))
         }
@@ -387,7 +385,7 @@ internal class RealSwapService(
         return operation.submit(segmentSubmissionArgs)
     }
 
-    // TODO(NW-2503): Remove this check with the two submission guards when deposits support order execution.
+    // TODO(NW-2529): Pass the confirmed order attempt to the route executor before enabling mixed routes here.
     private fun SwapFee.requiresExternalOrder(): Boolean = route.lastOrNull()?.exchange == externalExchange.exchangeId
 
     private fun SwapLimit.estimatedAmountIn(): Balance {

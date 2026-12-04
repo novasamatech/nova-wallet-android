@@ -21,7 +21,8 @@ Then read every topic touched by the task; do not load unrelated topic files.
 
 | Task | Additional instructions |
 |---|---|
-| Screens, layouts, navigation, widgets, formatting, strings | [UI](docs/engineering/ui.md) |
+| Create or change any screen or its ViewModel | [Historical screen references](docs/engineering/reference-patterns.md#historical-screen-references) and [UI and screen payloads](docs/engineering/ui.md#navigation) |
+| Layouts, navigation, widgets, formatting, strings | [UI](docs/engineering/ui.md) |
 | Flows, repositories, API, cache, runtime decoding | [Data and state](docs/engineering/data-and-state.md) |
 | Amounts, Max, fees, validation, signing, submission | [Transactions](docs/engineering/transactions.md) |
 | Analytics events, consent | [Analytics](docs/engineering/analytics.md) |

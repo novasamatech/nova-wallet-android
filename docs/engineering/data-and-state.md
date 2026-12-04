@@ -10,6 +10,11 @@ its own sealed case with the required data and render it with an exhaustive `whe
 This includes input constraints: represent unlimited and bounded modes explicitly, rather than using
 nullable numeric limits to switch validation on or off. Keep the limit values inside the bounded case.
 
+Trace changed nullable results, fields, parameters and locals from writer to caller. Name the data
+that can be absent. Model operation outcomes, workflow phases and retry decisions as sealed cases.
+For example, a conditional write returns either the updated record or a stale-snapshot outcome.
+An optional callback may be absent. Give any independent error-handling policy its own explicit mode.
+
 Before extending a sealed case with an optional field or flag, trace where the model is created and
 how each consumer would handle the new value. If a consumer needs the field to identify which operation
 took place, model that operation as a separate case with its required fields. Handle it in exhaustive

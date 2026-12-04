@@ -1,7 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
 import com.google.gson.annotations.SerializedName
-import java.io.IOException
 
 class ExchangerAOrderRequest(
     val from: ExchangerAAssetReference,
@@ -21,12 +20,12 @@ class ExchangerACreatedOrderRemote(
     val payoutAddress: String,
     val refundAddress: String
 ) {
-    // Gson defaults a missing Int to zero, which is also a valid delay for a completed order.
+    // Preserve the difference between a missing delay and an explicit zero when decoding with Gson.
     @SerializedName("pollAfterSeconds")
     private val pollingDelay: Int? = pollAfterSeconds
 
     val pollAfterSeconds: Int
-        get() = pollingDelay ?: throw IOException("Missing pollAfterSeconds in order creation response")
+        get() = pollingDelay ?: throw ExchangerAIncompleteOrder(orderId)
 }
 
 class ExchangerAOrderStatusRemote(

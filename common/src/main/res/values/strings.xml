@@ -1255,6 +1255,16 @@ claimed</string>
     <string name="swap_receive_on_network">Receive on %1$s</string>
     <string name="swap_changenow_terms_agreement">I agree to the ChangeNOW %1$s</string>
     <string name="swap_changenow_terms_title">Swap with ChangeNOW</string>
+    <string name="swap_order_creation_unknown">The exchange provider may have created your order. No deposit has been sent.</string>
+    <string name="swap_order_deposit_requires_immediate_signing">This swap requires a wallet that can send the deposit immediately.</string>
+    <string name="swap_order_deposit_pending">Your order is ready. Confirm to send the deposit.</string>
+    <string name="swap_order_deposit_signing">Waiting for the deposit signature.</string>
+    <string name="swap_order_deposit_unknown">Your deposit may have been sent. Wait for confirmation before sending another deposit.</string>
+    <string name="swap_order_deposit_submitted">Deposit submitted. Waiting for confirmation.</string>
+    <string name="swap_order_deposit_rejected">The network rejected the deposit.</string>
+    <string name="swap_order_deposit_blocked">Nova Wallet cannot send a deposit for this order. Check its status before starting another swap.</string>
+    <string name="swap_order_outside_limits">The updated order is outside your limit. You would pay %1$s and receive approximately %2$s. Go back to review a new quote.</string>
+    <string name="swap_order_submission_error">Could not finish confirming this swap. Check the deposit status before trying again.</string>
     <string name="swap_changenow_terms_description">ChangeNOW exchanges your tokens at a floating rate. The amount you receive may change.</string>
     <string name="common_wallet">Wallet</string>
 

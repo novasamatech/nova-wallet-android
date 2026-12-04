@@ -10,6 +10,8 @@ Independently review the assigned completed code block. Do not edit files or sta
 other agents. Read the full affected files and relevant callers/contracts. Apply
 the review criteria in docs/engineering/workflow.md; do not accept the author's
 explanations, a successful build, or passing tests as proof of correctness.
+Apply the nullable-value check in docs/engineering/data-and-state.md#absence-and-state.
+For each nullable-value finding, identify the outcome encoded by null. A genuinely missing optional value is valid.
 
 Report actionable findings with severity, file and line, trigger, impact, and a
 suggested correction or verification. Include concrete architecture, duplication,

@@ -1,176 +1,79 @@
-# NW-2466 — Exchanger A integration
+# NW-2466 — ChangeNOW в Android Swaps
 
-## NW-2500 — текущий план интеграции
+Актуальный план на 4 декабря 2026 для ветки `feature/NW-2503-swap-execution`. Проверка сумм созданного ордера относительно допуска с Review реализована. Confirm прямого обмена подписывает депозит на проверенный адрес. Ближайший шаг — отслеживание депозита и выплаты на Execution. Экран истории можно делать позже. Данные для него начинаем записывать вместе с исполнением. Каждый инкремент оставляем на ревью до коммита.
 
-- [x] Подключить пары из каталога Exchanger A через `AssetExchange` к общему графу. Разрешить шаги до провайдера и завершать маршрут на нём.
-- [x] Вернуть Token select на `SwapService`. Учитывать направление Pay/Receive при выборе первого актива.
-- [x] Убрать отдельный роутер формы. Общий поиск и котировка должны поддерживать Asset Hub → TAO и Hydration → Asset Hub → TAO для обеих сторон ввода.
-- [x] Проверить маршруты, лимиты, недоступность провайдера и обычные свапы тестами и сборкой.
-- [x] Форма и Review получают один `SwapQuote` через `quote()`. Для расчёта суммы и комиссии используется один `QuotingState.Loaded`.
-- [x] NW-2502 — При первом нажатии Confirm на Review открывать шторку согласия с условиями ChangeNOW.
-- [ ] NW-2503 — При подтверждении первого обмена запомнить согласие после создания и локального сохранения ордера. Реализовать отправку депозита на его адрес и снять временный запрет запуска прямого и смешанного маршрутов в обоих методах отправки.
-- [ ] NW-2503 — Для маршрута с on-chain шагами обновить котировку по фактически полученной сумме с учётом точности провайдера. В ордер и перевод передавать согласованный депозит. Проверить остаток, когда на Asset Hub пришло больше знаков после запятой, чем принимает провайдер.
+## Границы релизов и состояние задач
 
-- [x] NW-2500 — Проверять регион перед показом направлений провайдера. Недоступные по региону токены видны в общей группе Unavailable, нажатие объясняет причину. Загруженные направления всех провайдеров участвуют в одном поиске маршрута.
-- [x] NW-2500 — Добавить в Android-клиент создание ордера и чтение статуса по ID. Подключение кнопки Confirm к созданию ордера относится к NW-2503. Чтение статуса работает вне региональной проверки, чтобы история могла сопровождать ранее созданные ордера.
-- [ ] Проверить на устройстве с dev-бэкендом, включая отказ на стороне Cloudflare после выкладки NW-2525.
+Первый Android-релиз — покупка **нативного TAO** из доступного по каталогу актива Polkadot Asset Hub, с редактируемыми Pay и Receive. Платящий кошелёк получает TAO на свой Bittensor-адрес. Список платёжных токенов приходит с бэка. Бэкенд также поддерживает ETH, а сеть Bittensor включена более поздним продуктовым решением. Свопы subnet alpha в этот план не входят. [Android NW-2466](https://novasama-technologies.atlassian.net/browse/NW-2466) · [Решение по набору активов](https://novasama-technologies.atlassian.net/browse/NW-2463?focusedCommentId=31890)
 
-Проверено локально 26 ноября. Debug APK собран, ktlint прошёл. В модулях свапов, выбора активов и тестах фильтра ввода прошёл 261 JVM-тест. Региональный отказ, нажатие недоступного токена и операции клиента проверены с тестовыми ответами.
-Для ревью по порядку: `ExchangerAAssetExchange.kt` → `RealSwapService.kt` → `SwapTokenSelectionInteractor.kt`.
-
-Agreed scope on 2026-11-24. Android implementation starts from `origin/master`
-at `9c3a83db1`, in branch `feature/NW-2466-changenow-tao`.
-Keep implementation changes in small, separately reviewable increments.
-Leave each increment uncommitted until the user reviews and approves it.
-
-## NW-2501 — форма обмена, первая итерация
-
-- [x] Подключить ограничения точности к ручному вводу Pay и Receive до первого запроса котировки. Сохранить точность ответа провайдера при выводе результата.
-- [x] Проверить котировку в обоих направлениях ввода. Сохранить введённую сумму и поставить знак ≈ у оценки Receive без дополнительной подписи под полем.
-- [x] Показать минимум или максимум под Pay по ответу провайдера, в том числе при вводе Receive. Снимать ошибку при следующей подходящей котировке.
-- [x] Депозит Exchanger A — последняя атомарная операция маршрута. Общий `estimateFee()` включает её сетевую комиссию в `SwapFee`, который использует Max. Для пути через Hydration расходы промежуточных операций пересчитываются в Pay. Прямой депозит округляется вниз до точности запроса, при on-chain первом шаге Pay сохраняет точность своего токена.
-- [x] Показать на форме Rate, Route и Network fees. Для прямого депозита Route показывает сеть отправки, текст ChangeNOW и сеть получения. Иконку провайдера сверить с макетом.
-- [x] Подключить диапазон Execution time из котировки провайдера, учитывая предыдущие on-chain шаги.
-- [ ] Проверить на устройстве форму Asset Hub → TAO и обычный on-chain свап.
-
-## NW-2502 — Review и детали обмена
-
-- [x] Подключить к строкам формы существующие экраны курса, маршрута и сетевых комиссий для ChangeNOW, а также пояснение разницы цен, когда она показана.
-- [x] Открывать Review по «Продолжить» для выбранного маршрута. При повторной котировке использовать тот же путь и исходную сумму ввода. Восстанавливать суммы, маршрут, комиссии и диапазон времени при пересоздании экрана.
-- [x] Показать карточку «Receive on Bittensor» с адресом Bittensor платящего кошелька. Адрес доступен для чтения и копирования. На Review показывать Slippage и для прямого, и для смешанного маршрута с ChangeNOW. В подсказке пояснить, как допуск применяется к котировке и on-chain обменам при плавающем курсе провайдера. Примечание о комиссии Nova скрыть для обоих маршрутов.
-- [x] На прямом и смешанном маршруте через ChangeNOW кнопка Confirm на Review открывает шторку с пояснением плавающего курса, ссылкой на условия и чекбоксом. «Продолжить» в шторке доступно после галочки. Закрытие шторки возвращает на Review. При сохранённом согласии пропустить шторку. Реальный запуск обмена после согласия подключается в NW-2503.
-- [ ] Проверить прямой и смешанный маршруты, возврат с Review, повторный вход и обычный on-chain обмен. Макеты Review: E1-04, E1-05, E1-12. Создание ордера и отправка депозита — NW-2503.
-
-## Release 1 — Buy TAO
-
-Buy native TAO on Bittensor with any backend-enabled asset on Polkadot Asset Hub,
-in the existing native Swaps form and shared token picker. Get TAO / Swap for
-TAO can preselect the receive asset. The backend determines eligible pay assets.
-Both Pay and Receive amounts are editable.
-Receive remains an estimate at a floating exchange rate.
-
-| Jira task | Release 1 | Release 2 |
+| Задача | Что есть в рабочей ветке | Что остаётся |
 | --- | --- | --- |
-| [NW-2500](https://novasama-technologies.atlassian.net/browse/NW-2500) | Attested Exchanger A client, backend asset availability, Asset Hub → TAO selection, access check, service errors and country refusal at Confirm | General Swaps catalogue and routing, other supported pairs, full Unavailable group |
-| [NW-2501](https://novasama-technologies.atlassian.net/browse/NW-2501) | Pay/Receive quotes, approximate output, min/max, Max with deposit network fee, rate, route, fee and duration values | — |
-| [NW-2502](https://novasama-technologies.atlassian.net/browse/NW-2502) | Review, paying wallet's TAO recipient, provider-specific rows, one-time terms agreement, existing Rate/Route/Network fees details | Apply the same flow to further networks and directions, final designs for quote-detail sheets |
-| [NW-2503](https://novasama-technologies.atlassian.net/browse/NW-2503) | Create order, save before deposit, transfer, status tracking, process restoration and all result states | Further networks and integration with multi-step routes |
-| [NW-2504](https://novasama-technologies.atlassian.net/browse/NW-2504) | Durable local order storage, simple TAO exchange list and details, unfinished indicator, history accessible during country refusal | Unified history including new on-chain swaps, filters, full operation details and Continue |
-| [NW-2505](https://novasama-technologies.atlassian.net/browse/NW-2505) | Existing account requirements and applicable unsupported-wallet alerts before creating an order | Add/import account from either side of Token select and restore the selected pair |
+| [NW-2500 · Клиент и выбор пары](https://novasama-technologies.atlassian.net/browse/NW-2500) | Attestation, каталог, quote/create/status, общий граф и Token select. Прямой путь в TAO и путь с on-chain шагами до ChangeNOW доступны для котировки. Региональный отказ закрывает направления провайдера. | Проверка dev-бэка и 451 на устройстве. Во втором релизе — другие пары, полный Unavailable и согласование выбора при двух доступных путях. |
+| [NW-2501 · Форма](https://novasama-technologies.atlassian.net/browse/NW-2501) | Pay/Receive, знак ≈, лимиты под Pay, точность ввода, Max с сетевой комиссией, курс, маршрут, длительность и комиссии. Существующие шторки подключены вместе с NW-2502. | Проверить Max, лимиты и обычный on-chain своп на устройстве. Сверить предупреждение провайдера при его наличии и полные макеты шторок. До утверждения иконки оставляем название ChangeNOW текстом. |
+| [NW-2502 · Review](https://novasama-technologies.atlassian.net/browse/NW-2502) | Та же пара, выбранный путь и исходная сумма при повторной котировке. Адрес получателя только для чтения. Шторка условий при первом Confirm. Ручная проверка Review выполнена. | Зафиксировать расхождение по Slippage перед общей приёмкой. Согласие сохраняется после локальной записи пригодного к оплате ордера. |
+| [NW-2503 · Исполнение](https://novasama-technologies.atlassian.net/browse/NW-2503) | Для прямой пары Confirm создаёт один ордер на Pay из Review. Миграция Room 76 → 77 добавляет таблицу ордеров с условиями, реквизитами и состоянием отправки депозита. Если условия вышли за допуск, Review показывает суммы из ордера. Подпись и отправка прямого депозита подключены. Хеш подписанной транзакции сохраняется до передачи в сеть. | Сверка результата по хешу, статусы, Execution и все исходы. |
+| [NW-2504 · История](https://novasama-technologies.atlassian.net/browse/NW-2504) | Сохраняется ордер провайдера. Общей записи всего обмена и экранов History/Operation пока нет. | В первом релизе — одна запись прямого обмена, индикатор и возврат из истории. Полная задача включает **все** свопы, в том числе on-chain, фильтры, детали и связь с Continue. |
+| [NW-2505 · Аккаунты](https://novasama-technologies.atlassian.net/browse/NW-2505) | Для создания ордера используются адреса одного кошелька в обеих сетях. Watch-only и отсутствие адреса останавливают создание. | До депозита проверить возможность немедленной подписи, ограничения кошелька и минимальную сумму для нового аккаунта получателя. Во втором релизе — Add account с обеих сторон, возврат к паре и сообщения Ledger, Polkadot Vault и watch-only по макету. |
+| [NW-2529 · Смешанные маршруты Android](https://novasama-technologies.atlassian.net/browse/NW-2529) | Граф и Review уже поддерживают on-chain шаги **до** ChangeNOW. Создание ордера в исполнителе пока принимает только прямой путь. | Первый инкремент расширения — исполнить путь с ChangeNOW в конце. Затем — провайдер в начале или середине, предупреждение перед стартом и Continue из Execution или History после перезапуска. [Общая задача NW-2523](https://novasama-technologies.atlassian.net/browse/NW-2523) |
 
-Tasks spanning both releases remain partially implemented after release 1.
-In particular, the unified on-chain history required by NW-2504 is deferred
-by this release split.
+Такое разбиение позволяет выпустить прямую покупку TAO раньше. Полная итерация по Jira требует единой локальной истории всех свопов приложения. Следующие направления, включая продажу TAO и Ethereum, расширяют тот же граф. Для Ethereum дополнительно учесть [NW-2485 · монитор отправленных транзакций](https://novasama-technologies.atlassian.net/browse/NW-2485).
 
-## Release 2 — Broader Swaps support
+### Где заканчивается маршрут
 
-- Other supported directions, including selling TAO and Ethereum pairs.
-- General Exchanger A token selection, routing and availability explanations.
-- Execute multi-step funding from Hydration and other supported sources through Asset Hub. The graph already exposes these paths for selection and preview.
-- [NW-2523](https://novasama-technologies.atlassian.net/browse/NW-2523)
-  multi-step routes. Implement Exchanger A as the final step first, then routes
-  with subsequent on-chain steps. Persist progress, re-quote using the actual
-  payout, request another signature and resume through Continue in History.
-- Full quote-detail sheets, unified swap history and filters.
-- Adding missing accounts from Token select.
+Для прямой покупки `DOT (Asset Hub) → ChangeNOW → TAO` пользователь подписывает депозит. Поступление TAO в Bittensor завершает обмен.
 
-## Implementation sequence
+Смешанный маршрут сочетает ChangeNOW с on-chain свапом или межсетевым переводом. В NW-2529 два случая с разным поведением.
 
-1. NW-2500 — Typed client and contract tests, starting with assets and quotes
-   from either input side. Reuse Retrofit and the attested network creator.
-2. NW-2504 foundation — Room storage and migration, explicit wallet identity,
-   immutable order identifiers and observable operation records.
-3. NW-2501 / NW-2502 — Existing form and Review adapted for DOT → TAO,
-   both amount inputs, validation, terms and destination account.
-4. NW-2503 — Create and persist an order, submit the deposit through the
-   existing SendUseCase, associate its transaction hash and track status.
-5. NW-2504 UI / NW-2505 checks — List, details, recovery after restart,
-   wallet/account eligibility and country-refusal behavior.
-   - [ ] **Рефакторинг.** Оставить в `SwapOperationPayloadMapper` преобразование данных снимка.
-     Восстановление маршрута и построение операций из `fromPayload()` сделать явной частью
-     загрузки в `SwapOperationLoader`. Проверить восстановление исходной котировки и повторную попытку при ошибке.
-6. Verify native and non-native Asset Hub inputs, including DOT/USDT/USDC,
-   DOT fee balances, Max, input precision and all final/non-final outcomes.
+- **On-chain шаги до ChangeNOW.** Например, `Hydration → Asset Hub → ChangeNOW → TAO`. После поступления средств на Asset Hub уточняем сумму депозита. После выплаты TAO дополнительных шагов нет.
+- **On-chain шаги после ChangeNOW.** Например, если цель — получить актив на Hydration, провайдер может выплатить его на Asset Hub, а дальше понадобится межсетевой перевод. Когда выплата пришла, в Execution и History появляется **Continue** для подписи оставшегося шага. Это сценарий расширения набора направлений во втором релизе. [NW-2529](https://novasama-technologies.atlassian.net/browse/NW-2529)
 
-Each step may use several small increments. Include related tests with the
-behavior they verify. Commit only after user approval. Keep this plan's progress
-section current.
+## Что хранить для одной строки истории
 
-## Reuse and ownership
+Пример: **Asset Hub → Hydration → Asset Hub → ChangeNOW → TAO**. В History это один обмен с начальным Pay и конечным Receive. Перевод на Asset Hub, депозит и выплата имеют собственные результаты. Если ордер создать не удалось после успешного свопа на Hydration, в истории по-прежнему видны выполненные шаги и актив, до которого дошли средства. [Макеты History и Operation](https://www.figma.com/design/9wwOteUaAfE2Tod0ySMXuB/DeFi?node-id=352-10291&m=dev)
 
-- Exchanger A transport and DTOs belong to feature-swap-impl/data/exchanger.
-- Reuse infrastructure's profile-3 attestation and configured backend origin.
-- Reuse SwapTokenSelectionInteractor, the Swaps amount/form machinery,
-  confirmation widgets and existing navigation payloads.
-- Send deposits through the wallet API's SendUseCase and asset transfer APIs.
-- Store operation records in core-db. A shared operation owner supplies
-  Execution, History and Operation, with lifecycle-driven refresh.
-- Preserve operation and wallet identity across navigation, signing and
-  recovery. Domain mapping validates financial values before they are used.
+| Данные | Когда и где их фиксируем |
+| --- | --- |
+| **Операция целиком** | Локальный идентификатор одного подтверждения, кошелёк, время, исходная пара и сторона ввода, подтверждённые суммы, курс и комиссии, оценка в фиате на момент обмена, если она известна. Сохраняем согласованный порядок шагов через устойчивые идентификаторы, уже представленные `SwapRouteEdgeId`. Это позволяет открыть детали при недоступном провайдере или исчезнувшем пуле. |
+| **Исполненные шаги** | Привязываем к операции по мере исполнения. Для отправленной транзакции сохраняем сеть и хеш, для подтверждённого шага — известный результат и фактическую сумму. Несколько рёбер графа могут исполняться одной транзакцией. Для XCM учитываем поступление в целевой сети отдельно от принятия транзакции в исходной. |
+| **Ордер ChangeNOW** | `ExchangerAOrderLocal` остаётся записью попытки и ордера одного шага. `(metaId, reviewId)` защищает создание от повтора и позволяет восстановить конкретный Review. `orderId` выдаёт провайдер для чтения статуса. После создания привязываем ордер к операции и нужному шагу. Поддерживаем чтение уже сохранённых прямых ордеров и исключаем дубли при появлении общей истории. |
+| **Факты провайдера** | По `orderId` сохраняем последний известный статус, доступные времена стадий, фактическую выплату или возврат и соответствующие хеши. Transaction ID депозита приходит из кошелька; Exchange ID, payout и refund имеют отдельные поля в деталях. Секретный ID доступен владельцу для копирования и поддержки. В логи и аналитику его не передаём. |
 
-## Invariants and verification
+До первого возможного перемещения средств сохраняем идентичность операции и связь с подтверждением. Для прямого обмена известный ордер и видимая запись истории должны появиться к моменту его создания, **до подписи**. Открытие формы или выдача котировки историю не пополняют. Для on-chain пути строка становится видимой при отправке первой транзакции. Для смешанного пути сохраняем контекст до первого шага и обновляем ту же запись, когда позднее появится ордер. Повторное подтверждение того же действия и Continue используют прежнюю операцию; «Повторить обмен» открывает новую форму. [Спецификация истории](https://github.com/novasamatech/nova-team-hub/blob/HEAD/specs/swaps/history.md) · [Спецификация деталей](https://github.com/novasamatech/nova-team-hub/blob/HEAD/specs/swaps/operation.md)
 
-- A quote never creates an order. Pay and Receive requests send exactly one
-  amount, as a decimal string in token units.
-- API precision is at most min(asset precision, 8) fractional digits. The quote
-  boundary rejects excess precision. The form must enforce this precision and
-  explicitly round Max down before requesting a quote.
-- A backend provider fee already included in the estimate is counted once.
-  The deposit's on-chain fee is calculated separately.
-- Create an order only after Confirm. Persist a successful response before
-  sending funds. Never automatically repeat creation after an uncertain result.
-- A repeat tap, restored screen or lost submission response cannot trigger a
-  second deposit. Retain unknown submission outcomes for reconciliation.
-- Refresh unfinished orders on launch and foreground entry. Poll only while
-  a relevant screen is visible, stop in the background and at terminal states.
-- Unknown provider statuses remain trackable. On hold is non-final.
-- History remains reachable under country refusal and service failures.
-- Test DTO/HTTP contracts, financial boundaries, stale quotes, wallet changes,
-  cancelled signatures, lost responses and restart recovery.
-- Run targeted unit tests and compilation per code increment. Run applicable
-  lint and migration checks. Device, live API and real exchange verification
-  are separate milestones and require their own evidence.
+**Ответственность в коде.** Существующие `SwapService`, граф и `AtomicSwapOperation` продолжают строить, оценивать и исполнять маршрут. Запись фактов привязываем к исполнению в обоих путях — `RealSwapService.swap()` и `submitFirstSwapStep()`. Переиспользуем `SwapProgress.TransactionTracked`, результат отправки, `SwapExecutionCorrection.actualReceivedAmount` и `SendUseCase` для перевода депозита. Обычная история токена уже может содержать сам перевод. Её хеш связывает детали с транзакцией, но всей операции нужен собственный ID. Execution, History и Operation читают одни и те же локальные данные. Для просмотра истории не требуется заново собирать маршрут по живому каталогу. [Существующий исполнитель](../../feature-swap-impl/src/main/java/io/novafoundation/nova/feature_swap_impl/domain/swap/RealSwapService.kt) · [Текущая модель ордера](../../core-db/src/main/java/io/novafoundation/nova/core_db/model/ExchangerAOrderLocal.kt)
 
-## Backend dependencies
+## Очерёдность реализации
 
-The existing service and simulator are tracked in
-[NW-2463](https://novasama-technologies.atlassian.net/browse/NW-2463).
-Use the accepted
-[client contract](https://github.com/novasamatech/nova-infrastructure/blob/main/exchanger-a/docs/contracts/client-api.md)
-and OpenAPI when implementing transport.
+1. **NW-2503 · Проверка ордера перед подписью реализована.** Для Pay проверяем минимальный Receive, для Receive — максимальный Pay и курс. Повторная котировка и ответ на создание ордера проходят одну и ту же проверку допуска. POST использует Pay с Review, и реквизиты сохраняются только при точном совпадении этой суммы с ответом. Если условия вышли за допуск, сохраняем ID и обе суммы ордера. Review показывает их и после перезапуска. За новой котировкой пользователь возвращается на форму.
+2. **NW-2503 + основа NW-2504 · Отправка прямого депозита реализована.** Confirm резервирует одну отправку для сохранённого ордера и подписывает точный Pay с Review. Room хранит выбранную сторону и сумму, предел допуска, комиссию, время и связь с ордером. Перед вызовом RPC сохраняется хеш подписанной транзакции. При отмене до передачи в сеть Confirm повторно использует тот же ордер после проверки его статуса. Если нода вернула ожидаемый хеш, депозит помечаем как отправленный. При ошибке после записи хеша исход остаётся неизвестным, повторная отправка заблокирована. На следующем шаге Execution сверяет результат по сохранённой сети, хешу и статусу провайдера. Общие пути `swap()` и `submitFirstSwapStep()` получают только котировку и комиссию, поэтому отправка внешнего депозита доступна через Confirm с ID попытки.
+3. **NW-2503 · Отслеживать депозит и выплату.** После отправки средств показывать ход обмена. Close доступен со стадии Waiting for confirmation. При запуске и возврате на передний план выбрать из Room все незавершённые ордера устройства с известным ID и обновить каждый один раз, без `reviewId`. Если открыт Execution, History или Operation, один общий источник обновляет видимые незавершённые ордера. В фоне опрос остановлен. Если ответ на создание потерян и ID неизвестен, новый ордер можно создать явным нажатием Confirm. При известном ID используем сохранённый ордер. При региональном отказе Confirm блокируется до нового входа в обмен. Сетевой сбой или единичный 404 сохраняют последний известный результат.
+4. **NW-2504 · Открыть и восстановить операцию.** Для первого релиза дать возврат к прямому ордеру с одной кнопки History с точкой у активного свопа. Для полного объёма подключить записи новых on-chain свопов в том же списке, группировку по дням, фильтры статуса и типа маршрута, пустое состояние, экран деталей и действия по результату. Хранение локальное, список доступен при 451. Для завершения показывать фактический Receive и payout tx; для возврата — сумму и refund tx; для Failed/On hold — Exchange ID и поддержку ChangeNOW. Для on-chain записи доступны реквизиты и транзакция своего маршрута. [Макет](https://www.figma.com/design/9wwOteUaAfE2Tod0ySMXuB/DeFi?node-id=352-10291&m=dev)
+5. **NW-2529 · Исполнить on-chain шаги перед ChangeNOW.** Создавать ордер, когда на Asset Hub известен результат именно этого маршрута. Учесть сетевую комиссию в фактическом активе её уплаты, округлить доступный депозит вниз до точности провайдера и запросить свежую котировку. При сумме ниже минимума или отказе на POST показать, где остались средства. Повторную попытку предлагать с последнего подтверждённого актива. Во время обычных on-chain шагов сохраняется существующее поведение при прерывании; автоматическое возобновление подписи после перезапуска в ТЗ для них не предусмотрено.
 
-- Obtain the dev endpoint, working app attestation and simulator scenarios.
-- Verify DOT/USDT/USDC → TAO availability with the partner integration.
-- [NW-2524](https://novasama-technologies.atlassian.net/browse/NW-2524) owns
-  access-check and the country-refusal contract. Keep country refusal distinct
-  from connectivity and authentication failures.
-- [NW-2525](https://novasama-technologies.atlassian.net/browse/NW-2525) owns
-  Cloudflare restrictions.
-- The current client contract supplies pollAfterSeconds, while Jira mentions
-  approximately 10 seconds. Proposed implementation follows server intervals;
-  resolve this discrepancy before finalizing polling behavior.
-- NW-2524 merged in infrastructure PR #92. On each swap form opening Android calls
-  `GET /v1/exchanger-a/region-check`. An explicit `available: false` or HTTP
-  451 with `error.code = region_unavailable` establishes a region refusal.
-  The form and its picker reuse the same external edges. A regional refusal on a quote
-  marks all edges from that provider for this opening. Other failures leave on-chain routes available. Quotes and order creation can
-  also report the refusal. Order status uses its own unrestricted endpoint.
+   **Рефакторинг Confirm при подключении первого смешанного маршрута.** Оставить в обработчике нажатия только `SHOW_TERMS` и `CREATE_SWAP_OPERATION`. Первое действие открывает шторку, второе вызывает `validateSwap(::createSwapOperation)`. Недоступность маршрута выражать состоянием кнопки. После валидации подготовить операцию и открыть для неё Swap Execution. Для прямого ChangeNOW сохранить ордер до перехода. Если перед ChangeNOW есть on-chain шаги, исполнитель создаёт ордер после уточнения депозита на Asset Hub.
 
-## Progress
+6. **NW-2529 · Продолжить после ChangeNOW.** Для маршрута с последующими шагами до старта объяснить необходимость ещё одного подтверждения. При подтверждённой выплате сохранить доступный остаток маршрута и перевести операцию в Continue. Одна карточка на Execution и вход из Operation в History открывают продолжение той же операции, в том числе после перезапуска. Заново оценить оставшиеся шаги, проверить баланс исходного кошелька и запросить подпись. Отмена оставляет Continue доступным, новый ордер ChangeNOW при этом не создаётся. Для терминального ChangeNOW успешная выплата завершает обмен. [Черновик спецификации смешанных маршрутов](https://github.com/novasamatech/nova-team-hub/pull/3)
+7. **NW-2505 и завершение эпика.** Подключить существующие экраны добавления аккаунта к Token select, восстановить сторону и пару после возврата. Проверить ограничения Ledger/Vault для выбранной сети и способа подписи. При пересборке Review сохранить исходный путь и сумму. Запланированный рефакторинг — оставить преобразование снимка в `SwapOperationPayloadMapper`, а загрузку из `fromPayload()` перенести в `SwapOperationLoader`. Проверить повтор загрузки после ошибки и убрать временные `TODO(NW-2503)` в реально подключённых путях.
 
-- [x] Create the task worktree and branch from updated origin/master, without upstream.
-- [x] Record the agreed plan.
-- [x] Assets and Pay/Receive quote transport with contract tests and attested DI.
-- [x] Domain quote mapping and financial validation for Pay and Receive.
-- [x] Map the backend catalogue to wallet assets and select release-1 TAO pairs.
-- [x] Let reusable amount fields accept provider-specific integer/fraction limits.
-- [x] Merge PAH → TAO candidates into the shared Pay and Receive token picker.
-- [x] Quote the selected PAH → TAO pair in the native Swaps form.
-- [ ] Durable order storage and migration.
-- [ ] TAO form and Review.
-- [ ] Order creation, deposit and tracking.
-- [ ] Simple history and wallet checks.
-- [ ] Native/non-native Asset Hub integration and release verification.
+## Контракт и решения для приёмки
+
+- **Прямой депозит и кошелёк.** Бэкенд принимает строго один параметр суммы при котировке, до 15 целых и `min(precision, 8)` дробных знаков. Форма сохраняет введённое значение; для on-chain первого шага сохраняется точность его актива. Max использует обычный расчёт комиссий. Провайдерские комиссии уже внутри оценки, сетевой перевод оплачивается отдельно. До POST проверить возможность подписать сразу, адреса платящего кошелька и достаточную выплату для ещё не созданного аккаунта с учётом правил сети. [Spike, BR-5–13](https://novasama-technologies.atlassian.net/browse/NW-2464)
+- **Статусы.** `awaiting_deposit`, `confirming`, `exchanging`, `on_hold` и `unknown` продолжаем отслеживать. `completed`, `refunded`, `failed`, `expired` завершают отслеживание **ордера**. Для полного маршрута при успешной выплате возможен Continue. Ошибка локального депозита отображается отдельно от ошибки обмена у провайдера. Jira указывает около 10 секунд на открытом экране; API возвращает `pollAfterSeconds` (30/15/300/60 секунд в зависимости от статуса). Предложение для согласования — при открытом экране соблюдать интервал сервера. [Контракт статусов](https://github.com/novasamatech/nova-infrastructure/blob/77e1bed186d0236ac16f9ac4096d8574330449be/exchanger-a/docs/contracts/client-api.md#L203-L223)
+- **Маршрут и стоимость.** NW-2500 и проект спецификации дают приоритет существующему on-chain пути. В Android уже загруженные кандидаты участвуют в общем поиске. Перед расширением пар зафиксировать поведение при рабочем on-chain пути, нехватке ликвидности и ошибке RPC. Достаточно правила выбора в общем поиске. Для смешанного маршрута сохранить существующее однократное списание комиссии Nova на последнем подходящем on-chain свопе. Проверить случай, когда до провайдера есть только переводы. Условия и показ комиссии в смешанном маршруте в проекте спецификации всё ещё требуют согласования.
+- **Review и Continue.** По договорённости Android показывает Slippage и для прямого обмена; NW-2502 просит скрыть строку. Это допуск на изменение оценки, курс выплаты плавающий. На Android прямой POST использует Pay из показанного Review. Согласовать с iOS выбор Pay при повторной оценке Receive. Для Continue предложено использовать фактическую выплату, относящуюся к ордеру, и перепроверять доступный баланс. Порядок действий при отсутствии маршрута, изменившейся цене или неподтверждённой выплате остаётся открытым. [Обсуждение спецификации](https://github.com/novasamatech/nova-team-hub/pull/3)
+- **Регион и окружение.** Проверять доступность на новом входе в поток; явный отказ на котировке или Confirm закрывает все направления провайдера. Токен с альтернативным доступным путём остаётся доступен. Эндпоинт статуса можно читать при региональном отказе. На 4 декабря сервис и симулятор — Ready To Release, проверка региона — Done, правила Cloudflare — To Do. Проверить dev-окружение, attestation и реальный отказ после настройки Cloudflare. [NW-2463](https://novasama-technologies.atlassian.net/browse/NW-2463) · [NW-2524](https://novasama-technologies.atlassian.net/browse/NW-2524) · [NW-2525](https://novasama-technologies.atlassian.net/browse/NW-2525)
+
+## Проверки по мере реализации
+
+- **Проверено на рабочей ветке.** Review ранее проверен вручную. Для прямого депозита прошли debug-сборка, ktlint, 278 модульных тестов `feature-swap-impl`, 2 теста разбора ответа RPC и тест сохранения результата при сбое записи истории переводов. На эмуляторе прошли 28 тестов Room: 21 путь миграции до версии 77 и 7 тестов DAO. На базе с кошельком версии 76 проверили переход на 77, сохранение условий и восстановление хеша депозита после повторного открытия. Для проверки живой подписи, депозита и выплаты потребуется отдельный обмен.
+- **Прямой маршрут.** Проверить Pay, Receive и Max для нативного и ненативного ассета Asset Hub, недостаток DOT на комиссию, повторную котировку, изменение условий в ордере, отсутствие адреса или возможности подписи, запрет региона на Confirm. Через симулятор проверить отмену подписи, перезапуск после записи хеша до отправки и потерю ответа после отправки. В истории при этом одна операция и один депозит.
+- **Отслеживание.** Проверить запуск без открытого Review и нескольких кошельков с незавершёнными ордерами. Экран и история видят согласованный статус; запоздалый ответ не откатывает финальное состояние. После смены региона или ошибки сервиса доступны ранее сохранённые данные. Сверить события согласованной аналитики quote/create/deposit/result с этапами, исключить дубли при восстановлении и утечку идентификаторов. [Spike, BR-14–17 и BR-24–27](https://novasama-technologies.atlassian.net/browse/NW-2464)
+- **Смешанный маршрут.** Проверить меньшую фактическую сумму, округление и остаток на Asset Hub, комиссию в другом активе, неизвестный исход XCM и отказ после успешного префикса. Для продолжения — изменение баланса посторонним переводом, перезапуск, отменённую подпись, повторный тап, недоступный путь и финал всей операции. Исполненные шаги повторно не отправляются.
+- **История.** Один смешанный своп занимает одну строку. Прямой ChangeNOW и обычный on-chain своп одного дня отображаются в одном списке. Проверить Pending → Completed/Refunded, фактические суммы, фильтры и возврат к Continue. Удаление приложения удаляет локальную историю; синхронизация между устройствами — отдельная задача.
+
+## Журнал ранее проверенных инкрементов
+
+Записи ниже относятся к конкретным сборкам ноября и сохраняют контекст прежних решений. Текущий объём и незавершённые шаги приведены выше.
 
 ### First implementation increment
 

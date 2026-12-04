@@ -11,7 +11,7 @@ import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDir
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.TradeAmountLimitedEdge
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
 import kotlinx.coroutines.CancellationException
 
@@ -28,7 +28,7 @@ class SwapPoolTradeLimitsValidation(
     private val assetsValidationContext: AssetsValidationContext
 ) : SwapValidation {
 
-    override suspend fun validate(value: SwapValidationPayload): ValidationStatus<SwapValidationFailure> {
+    override suspend fun validate(value: SwapPayload): ValidationStatus<SwapValidationFailure> {
         return runCatching { validateTradeLimits(value) }.getOrElse { cause ->
             if (cause is CancellationException) throw cause
 
@@ -36,7 +36,7 @@ class SwapPoolTradeLimitsValidation(
         }
     }
 
-    private suspend fun validateTradeLimits(value: SwapValidationPayload): ValidationStatus<SwapValidationFailure> {
+    private suspend fun validateTradeLimits(value: SwapPayload): ValidationStatus<SwapValidationFailure> {
         val quotedPath = value.swapQuote.quotedPath
         val path = quotedPath.path
         val directions = operationDirections(path, value.fee.segments)

@@ -21,6 +21,8 @@ sealed class TransformedFailure {
     class Default(val titleAndMessage: TitleAndMessage) : TransformedFailure()
 
     class Custom(val dialogPayload: CustomDialogDisplayer.Payload) : TransformedFailure()
+
+    data object Handled : TransformedFailure()
 }
 
 interface ValidationFlowActions<P> {
@@ -91,7 +93,7 @@ class ValidationExecutor : Validatable {
                             )
                         }
 
-                        null -> null
+                        TransformedFailure.Handled, null -> null
                     }
 
                     eventPayload?.let {

@@ -159,7 +159,7 @@ class SwapInteractor internal constructor(
         return swapService.isDeepSwapAllowed(metaAccountId)
     }
 
-    fun validationSystem(metaAccountId: Long? = null): SwapValidationSystem {
+    fun validationSystem(metaAccountId: Long): SwapValidationSystem {
         val assetsValidationContext = assetsValidationContextFactory.create(metaAccountId)
         val sharedQuoteValidationRetriever = SharedQuoteValidationRetriever(swapService, assetsValidationContext, metaAccountId)
 

@@ -9,6 +9,7 @@ import kotlinx.coroutines.plus
 import kotlinx.coroutines.cancel
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import io.novafoundation.nova.feature_swap_impl.domain.swap.QuoteProviderException
+import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.common.utils.formatting.toStripTrailingZerosString
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetWithAmount
 import io.novafoundation.nova.feature_swap_api.domain.model.SlippageConfig
@@ -95,8 +96,8 @@ import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapDustCheckFee
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
-import io.novafoundation.nova.feature_swap_impl.domain.validation.toSwapState
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toSwapState
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.createForSwap
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.DepositLimitFieldValidator
@@ -107,6 +108,7 @@ import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapMaxA
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationPayloadMapper
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapAmountInputMixin
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapAmountInputMixinFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapInputMixinPriceImpactFiatFormatterFactory
@@ -379,8 +381,7 @@ class SwapMainSettingsViewModel(
     }
         .shareInBackground()
 
-    val formDetails = quotingState.mapNotNull { it.formDetails() }
-        .distinctUntilChanged()
+    val formDetails = quotingState.formDetails()
         .shareInBackground()
 
     private val _validationProgress = MutableStateFlow(false)
@@ -548,22 +549,29 @@ class SwapMainSettingsViewModel(
     }
 
     fun routeClicked() = launchUnit {
-        currentOperationPayload()?.let(swapRouter::openSwapRoute)
+        when (val state = currentFeeSnapshot()) {
+            is SwapFeeSnapshotState.Ready -> swapRouter.openSwapRoute(state.toOperationPayload())
+            SwapFeeSnapshotState.NotReady, SwapFeeSnapshotState.Stale -> Unit
+        }
     }
 
     fun networkFeeClicked() = launchUnit {
-        currentOperationPayload()?.let(swapRouter::openSwapFee)
+        when (val state = currentFeeSnapshot()) {
+            is SwapFeeSnapshotState.Ready -> swapRouter.openSwapFee(state.toOperationPayload())
+            SwapFeeSnapshotState.NotReady, SwapFeeSnapshotState.Stale -> Unit
+        }
     }
 
     fun continueButtonClicked() = launchUnit {
         if (_validationProgress.value) return@launchUnit
         _validationProgress.value = true
-        val snapshot = currentFeeSnapshot()
-        if (snapshot == null) {
-            _validationProgress.value = false
-            return@launchUnit
+        val payload = when (val state = currentFeeSnapshot()) {
+            is SwapFeeSnapshotState.Ready -> state.payload
+            SwapFeeSnapshotState.NotReady, SwapFeeSnapshotState.Stale -> {
+                _validationProgress.value = false
+                return@launchUnit
+            }
         }
-        val payload = snapshot.toValidationPayload()
         val dustCheckFee = if (amountInInputState.value.inputKind.isMaxAction()) {
             maxAssetInProvider.dustCheckFeeFor(payload.swapQuote)
         } else {
@@ -591,8 +599,10 @@ class SwapMainSettingsViewModel(
     }
 
     fun rateDetailsClicked() {
-        val mode = quotingState.value.loadedOrNull()?.quote?.swapRateDescriptionMode()
-            ?: SwapRateDescriptionMode.Default
+        val mode = when (val state = quotingState.value) {
+            is QuotingState.Loaded -> state.quote.swapRateDescriptionMode()
+            QuotingState.Default, QuotingState.Loading, is QuotingState.Error, is QuotingState.PayLimit -> SwapRateDescriptionMode.Default
+        }
         launchSwapRateDescription(resourceManager, mode)
     }
 
@@ -651,19 +661,17 @@ class SwapMainSettingsViewModel(
         )
     }
 
-    private fun openSwapConfirmation(validPayload: SwapValidationPayload) = launchUnit {
-        swapRouter.openSwapConfirmation(
-            operationMapper.toPayload(
-                state = validPayload.toSwapState(),
-                metaAccountId = requireNotNull(validPayload.metaAccountId),
-                returnToTab = isTab
-            )
+    private fun openSwapConfirmation(validPayload: SwapPayload) = launchUnit {
+        val operation = operationMapper.toPayload(
+            state = validPayload.toSwapState(),
+            metaAccountId = validPayload.metaAccountId,
+            returnToTab = isTab
         )
+        swapRouter.openSwapConfirmation(SwapConfirmationPayload(operation, orderAttemptId = OrderAttemptId.create().value))
     }
 
-    private suspend fun currentOperationPayload(): SwapOperationPayload? {
-        val payload = currentFeeSnapshot()?.toValidationPayload() ?: return null
-        return operationMapper.toPayload(payload.toSwapState(), requireNotNull(payload.metaAccountId), returnToTab = isTab)
+    private fun SwapFeeSnapshotState.Ready.toOperationPayload(): SwapOperationPayload {
+        return operationMapper.toPayload(payload.toSwapState(), payload.metaAccountId, returnToTab = isTab)
     }
 
     private fun constraintsForPair(pay: Chain.Asset?, receive: Chain.Asset?, scope: CoroutineScope): Flow<SwapAmountInputConstraints> {
@@ -1061,20 +1069,15 @@ class SwapMainSettingsViewModel(
         return swapReceiveAmountAboveEDFieldValidatorFactory.create(assetOutFlow)
     }
 
-    private suspend fun currentFeeSnapshot(): SwapFeeSnapshot? {
+    private suspend fun currentFeeSnapshot(): SwapFeeSnapshotState {
         val settings = swapSettings.first()
         val account = selectedAccountUseCase.getSelectedMetaAccount()
-        val quote = quotingState.value.loadedOrNull() ?: return null
-        val snapshot = feeSnapshot.value ?: return null
-        if (!snapshot.matchesInputs(settings, account.id) || !snapshot.matchesQuote(quote)) return null
-        if (!feeMixin.fee.value.isLoaded()) return null
-
-        return snapshot
+        return currentSwapFeeSnapshot(quotingState.value, feeSnapshot.value, settings, account.id, feeMixin.fee.value.isLoaded())
     }
 
     private fun formatValidationFailure(
         status: ValidationStatus.NotValid<SwapValidationFailure>,
-        actions: ValidationFlowActions<SwapValidationPayload>
+        actions: ValidationFlowActions<SwapPayload>
     ) = mapSwapValidationFailureToUI(
         resourceManager = resourceManager,
         status = status,

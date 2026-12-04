@@ -7,7 +7,10 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.routeId
 import io.novafoundation.nova.feature_swap_api.presentation.state.SwapSettings
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.transform
 
 sealed class QuotingState {
 
@@ -34,11 +37,13 @@ internal fun QuotingState.loadedOrNull(): QuotingState.Loaded? = when (this) {
 
 enum class SwapFormDetails { HIDDEN, ON_CHAIN, EXTERNAL }
 
-internal fun QuotingState.formDetails(): SwapFormDetails? = when (this) {
-    is QuotingState.Loaded -> if (quote.hasExternalStep) SwapFormDetails.EXTERNAL else SwapFormDetails.ON_CHAIN
-    is QuotingState.Error, is QuotingState.PayLimit, QuotingState.Default -> SwapFormDetails.HIDDEN
-    QuotingState.Loading -> null // Keep the current layout while amounts and fees refresh.
-}
+internal fun Flow<QuotingState>.formDetails(): Flow<SwapFormDetails> = transform { state ->
+    when (state) {
+        is QuotingState.Loaded -> emit(if (state.quote.hasExternalStep) SwapFormDetails.EXTERNAL else SwapFormDetails.ON_CHAIN)
+        is QuotingState.Error, is QuotingState.PayLimit, QuotingState.Default -> emit(SwapFormDetails.HIDDEN)
+        QuotingState.Loading -> Unit // Keep the current layout while amounts and fees refresh.
+    }
+}.distinctUntilChanged()
 
 enum class QuoteRefreshOrigin {
     USER_INPUT,
@@ -56,8 +61,8 @@ internal class SwapFeeSnapshot(val quote: QuotingState.Loaded, val fee: SwapFee)
             fee.route == other.quote.quotedPath.path.map { it.edge.routeId() }
     }
 
-    fun toValidationPayload(): SwapValidationPayload {
-        return SwapValidationPayload(fee, quote.quote, quote.settings.slippage, quote.quoteArgs.metaAccountId)
+    fun toSwapPayload(metaAccountId: Long): SwapPayload {
+        return SwapPayload(fee, quote.quote, quote.settings.slippage, metaAccountId)
     }
 }
 

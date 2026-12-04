@@ -226,6 +226,23 @@ class ExchangerASourceTest {
     }
 
     @Test
+    fun `order creation propagates non-regional HTTP errors without retrying`() = runBlocking {
+        val request = ExchangerAOrderRequest(payAsset, receiveAsset, "12.34", "recipient", "refund")
+        for ((status, code) in listOf(
+            409 to "amount_out_of_range",
+            502 to "upstream_invalid_response",
+            503 to "request_timeout",
+            451 to "other_reason",
+            403 to "region_unavailable",
+        )) {
+            val fixture = Fixture("""{"error":{"code":"$code"}}""", status)
+            val failure = runCatching { fixture.source.createOrder(request) }.exceptionOrNull()
+            assertEquals(status, (failure as HttpException).code())
+            assertEquals(1, fixture.backend.requests.size)
+        }
+    }
+
+    @Test
     fun `quote and create map a late regional refusal without repeating the request`() = runBlocking {
         val fixture = Fixture(REGION_REFUSAL, status = 451)
         val quote = ExchangerAQuoteRequest.pay(payAsset, receiveAsset, "12.34")
@@ -257,7 +274,8 @@ class ExchangerASourceTest {
 
         for (json in listOf(CREATED_ORDER.replace("\"pollAfterSeconds\":30,", ""), CREATED_ORDER.replace(":30,", ":null,"))) {
             val fixture = Fixture(json)
-            assertTrue(runCatching { fixture.source.createOrder(request) }.exceptionOrNull() is IOException)
+            val error = runCatching { fixture.source.createOrder(request) }.exceptionOrNull()
+            assertEquals("0123456789abcd", (error as ExchangerAIncompleteOrder).orderId)
             assertEquals(1, fixture.backend.requests.size)
         }
     }
@@ -293,10 +311,25 @@ class ExchangerASourceTest {
     fun `incomplete create response is never retried and status must identify the requested order`() = runBlocking {
         val fixture = Fixture("""{"orderId":"abcdef01234567","state":"awaiting_deposit"}""")
         val order = ExchangerAOrderRequest(payAsset, receiveAsset, "1", "recipient", "refund")
-        assertTrue(runCatching { fixture.source.createOrder(order) }.exceptionOrNull() is IOException)
+        val error = runCatching { fixture.source.createOrder(order) }.exceptionOrNull()
+        assertEquals("abcdef01234567", (error as ExchangerAIncompleteOrder).orderId)
         assertEquals(1, fixture.backend.requests.size)
         assertTrue(runCatching { fixture.source.orderStatus("0123456789abcd") }.exceptionOrNull() is IOException)
         assertEquals(2, fixture.backend.requests.size)
+    }
+
+    @Test
+    fun `create preserves the returned order ID and requires it to be present`() = runBlocking {
+        val request = ExchangerAOrderRequest(payAsset, receiveAsset, "1", "recipient", "refund")
+        val order = Fixture(CREATED_ORDER.replace("0123456789abcd", "Order-123")).source.createOrder(request)
+        assertEquals("Order-123", order.orderId)
+
+        for (body in listOf("""{}""", """{"orderId":null}""", """{"orderId":" "}""")) {
+            val fixture = Fixture(body)
+            val error = runCatching { fixture.source.createOrder(request) }.exceptionOrNull()
+            assertTrue(error is IOException && error !is ExchangerAIncompleteOrder)
+            assertEquals(1, fixture.backend.requests.size)
+        }
     }
 
     private class Fixture(

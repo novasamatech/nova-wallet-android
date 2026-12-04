@@ -42,11 +42,13 @@ class ExchangerASource(
     suspend fun createOrder(request: ExchangerAOrderRequest): ExchangerACreatedOrderRemote {
         val url = infrastructureUrls.resolve("/v1/exchanger-a/orders")
         val order = regionProtected { api.createOrder(url, request) }
-        if (!ORDER_ID.matches(order.orderId.orEmpty()) || order.state.isNullOrBlank() || order.pollAfterSeconds < 0 ||
+        if (order.orderId.isNullOrBlank()) throw IOException("Missing order ID in creation response")
+
+        if (order.state.isNullOrBlank() || order.pollAfterSeconds < 0 ||
             order.depositAddress.isNullOrBlank() || order.payAmount.isNullOrBlank() || order.receiveAmount.isNullOrBlank() ||
             order.payoutAddress.isNullOrBlank() || order.refundAddress.isNullOrBlank()
         ) {
-            throw IOException("Incomplete order creation response")
+            throw ExchangerAIncompleteOrder(order.orderId)
         }
         return order
     }
@@ -66,18 +68,23 @@ class ExchangerASource(
         try {
             return request()
         } catch (error: HttpException) {
-            if (error.code() != 451) throw error
-            val code = try {
-                error.response()?.errorBody()?.charStream()?.use { gson.fromJson(it, ExchangerAErrorEnvelope::class.java)?.error?.code }
-            } catch (_: JsonParseException) {
-                null
+            if (error.code() == HTTP_UNAVAILABLE_FOR_LEGAL_REASONS && errorCode(error) == "region_unavailable") {
+                throw SwapRegionUnavailableException()
             }
-            if (code == "region_unavailable") throw SwapRegionUnavailableException()
             throw error
         }
     }
 
+    private fun errorCode(error: HttpException): String? = try {
+        error.response()?.errorBody()?.charStream()?.use { gson.fromJson(it, ExchangerAErrorEnvelope::class.java)?.error?.code }
+    } catch (_: JsonParseException) {
+        null
+    }
+
     private companion object {
+        const val HTTP_UNAVAILABLE_FOR_LEGAL_REASONS = 451
         val ORDER_ID = Regex("[a-z0-9]{14,24}")
     }
 }
+
+internal class ExchangerAIncompleteOrder(val orderId: String) : IOException("Incomplete order creation response")

@@ -19,9 +19,19 @@ Read this before implementation or review. Examples are scoped in [reference pat
 A feature must not depend on another feature's `-impl`; use the API contract. `app` composes implementations.
 Use `ChainRegistry` for chain configuration, assets, connections and runtime providers.
 Room schema edits require a migration and an appropriate database version update; inspect the current version.
+
+DAOs own reads, writes and atomic checks that protect stored data from stale or concurrent updates. Keep decisions about which operations may start, retry or change state with the feature code that executes them.
 Shared Gradle setup is in `allmodules.gradle`; do not duplicate its plugin/SDK configuration in each module.
 Package names follow `io.novafoundation.nova.<module_name_with_underscores>`; screen DI lives next to its screen.
 Check `settings.gradle` for actual module names rather than relying on old module counts.
+
+## Repository models
+
+Map Room entities and remote DTOs to domain values in the repository implementation or its data-layer mapper.
+Reuse a domain model that fits the operation, or define one with the fields and states its callers need.
+Keep storage and wire types in the data layer, including types nested inside repository parameters and results.
+For a write, accept the domain identity and values the caller is saving. For example,
+`GiftsRepository` reads a `GiftLocal` as a `Gift` and updates its status with the gift ID and `Gift.Status`.
 
 ## Dependency injection
 
@@ -35,7 +45,14 @@ Create named dependencies separately, then constructor-inject them. Do not const
 use cases or collaborators inline inside consumers, even in tests. Creating plain values/models is not DI.
 Tests create named fakes/mocks first and pass them into the subject explicitly.
 
+Keep mutable state out of Kotlin companion objects, including `val` properties holding a
+`MutableStateFlow` or a mutable collection. If an existing DI-scoped owner already has the
+required lifetime, store the state in a private instance property. If the state must be shared
+across owners, constructor-inject a dependency scoped to that shared lifetime.
+
 ## Ownership review
+
+When domain code defines a limit, keep the numeric check with that rule. Convert the value to the API representation when mapping the request. For example, amount constraints check the permitted precision, and the request mapper writes the decimal string the endpoint expects.
 
 Keep responsibilities separated when a class spans several workflows: data sources own transport, pagination and their cache lifecycle; repositories compose data access; interactors own wallet-context orchestration and financial calculations; presentation owns UI loading states and formatting. Do not move an overloaded repository wholesale into a mixin. Preserve cache keys, invalidation, incomplete-data semantics, and cancellation when extracting responsibilities. Existing shared contracts should be assessed in context rather than replaced solely because of their type names.
 

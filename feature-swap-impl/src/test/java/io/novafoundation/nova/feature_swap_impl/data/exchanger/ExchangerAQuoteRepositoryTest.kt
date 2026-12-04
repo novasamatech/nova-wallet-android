@@ -184,8 +184,24 @@ class ExchangerAQuoteRepositoryTest {
     }
 
     @Test
-    fun `malformed zero negative and over precise output amounts are rejected`() {
-        for (invalid in listOf("0", "-1", "NaN", "1e3", "01", " 1", "0.0000000001")) {
+    fun `equivalent decimal responses produce the same balance`() {
+        for (value in listOf("1000", "1e3", "01000.0000000000")) {
+            val response = remote(QUOTE.replace("0.0421139", value))
+            val result = mapExchangerAQuote(response, args()) as ExchangerAQuoteResult.Quote
+            assertEquals(BigInteger("1000000000000"), result.amountOut.amount)
+        }
+    }
+
+    @Test
+    fun `response amounts have no provider digit cap and use the asset precision`() {
+        val highPrecisionAsset = asset("test", 0, precision = 37)
+        assertEquals(BigInteger.TEN.pow(24), parseExchangerAAmount("1e15", assetOut, "receiveAmount", allowZero = false))
+        assertEquals(BigInteger.ONE, parseExchangerAAmount("1e-37", highPrecisionAsset, "receiveAmount", allowZero = false))
+    }
+
+    @Test
+    fun `malformed nonpositive and over precise output amounts are rejected`() {
+        for (invalid in listOf("0", "-1", "NaN", " 1", "0.0000000001")) {
             assertInvalid(QUOTE.replace("0.0421139", invalid))
         }
     }

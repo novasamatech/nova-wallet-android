@@ -136,6 +136,17 @@ class AgentInstructionChecksTest(unittest.TestCase):
         self.write("docs/engineering/reference-patterns.md", "# References")
         self.assertTrue(any("pinned revision" in error for error in CHECKS.check(self.root)))
 
+    def test_screen_source_link_is_checked_at_its_own_revision(self):
+        commit = "b" * 40
+        references = self.root / "docs/engineering/reference-patterns.md"
+        with references.open("a", encoding="utf-8") as stream:
+            stream.write(f"[Screen](https://github.com/novasamatech/nova-wallet-android/blob/{commit}/Screen.kt#L12)\n")
+        present = SimpleNamespace(returncode=0, stdout="blob")
+        missing = SimpleNamespace(returncode=128, stdout="")
+        with patch.object(CHECKS.subprocess, "run", side_effect=[present, missing]) as command:
+            self.assertEqual([f"Pinned reference unavailable: Screen.kt at {commit}"], CHECKS.check(self.root, True))
+            self.assertEqual(f"{commit}:Screen.kt", command.call_args.args[0][-1])
+
     def test_missing_pinned_object_is_reported_only_when_requested(self):
         missing = SimpleNamespace(returncode=128, stdout="")
         with patch.object(CHECKS.subprocess, "run", return_value=missing) as command:

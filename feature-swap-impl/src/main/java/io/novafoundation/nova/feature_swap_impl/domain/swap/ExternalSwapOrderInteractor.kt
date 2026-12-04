@@ -1,0 +1,251 @@
+package io.novafoundation.nova.feature_swap_impl.domain.swap
+
+import io.novafoundation.nova.common.base.errors.SigningCancelledException
+import io.novafoundation.nova.common.di.scope.FeatureScope
+import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
+import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
+import io.novafoundation.nova.feature_account_api.domain.model.LightMetaAccount
+import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
+import io.novafoundation.nova.feature_account_api.domain.model.requireAddressIn
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
+import io.novafoundation.nova.feature_swap_api.domain.model.acceptsAmounts
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
+import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
+import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
+import io.novafoundation.nova.feature_wallet_api.domain.model.decimalAmount
+import io.novafoundation.nova.feature_wallet_api.domain.model.planksFromAmount
+import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
+import io.novafoundation.nova.runtime.ext.fullId
+import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novasama.substrate_sdk_android.wsrpc.exception.RpcException
+import java.io.IOException
+import java.util.UUID
+import javax.inject.Inject
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+
+@FeatureScope
+class ExternalSwapOrderInteractor @Inject constructor(
+    private val accountRepository: AccountRepository,
+    private val chainRegistry: ChainRegistry,
+    private val orderRepository: ExchangerAOrderRepository,
+    private val depositSender: ExternalSwapDepositSender,
+    private val assetsValidationContextFactory: AssetsValidationContext.Factory,
+    private val termsPreferences: SwapTermsPreferences,
+) {
+
+    private val activeReviews = MutableStateFlow<Map<OrderAttemptKey, String>>(emptyMap())
+
+    fun observeState(metaAccountId: Long, attemptId: OrderAttemptId): Flow<ExternalSwapOrderState> {
+        val attemptKey = OrderAttemptKey(metaAccountId, attemptId)
+        val signingOwner = activeReviews.map { it[attemptKey] }.distinctUntilChanged()
+        return orderRepository.observe(attemptKey)
+            .combine(signingOwner) { order, owner -> order?.recoverAbandonedSigning(owner).toOrderState() }
+            .distinctUntilChanged()
+    }
+
+    @Throws(
+        WatchOnlySwapOrderException::class,
+        DelayedSwapDepositException::class,
+        SwapRegionUnavailableException::class,
+        SigningCancelledException::class,
+        RpcException::class,
+        IOException::class,
+        IllegalStateException::class,
+    )
+    suspend fun submitDeposit(
+        metaAccountId: Long,
+        attemptId: OrderAttemptId,
+        quote: SwapQuote,
+        reviewedLimit: SwapLimit,
+        fee: SubmissionFee,
+    ) {
+        val edge = quote.quotedPath.path.singleOrNull()?.edge
+        require(edge?.exchangeId == ExchangerAAssetExchange.EXCHANGE_ID && edge.from == quote.assetIn.fullId && edge.to == quote.assetOut.fullId) {
+            "Expected a direct external exchange for the reviewed pair"
+        }
+
+        val payChain = chainRegistry.getChain(quote.assetIn.chainId)
+        val receiveChain = chainRegistry.getChain(quote.assetOut.chainId)
+        val wallet = accountRepository.getMetaAccount(metaAccountId)
+        if (wallet.type == LightMetaAccount.Type.WATCH_ONLY) throw WatchOnlySwapOrderException()
+
+        depositSender.requireImmediate(wallet)
+        require(fee.asset.chainId == payChain.id && fee.submissionOrigin.executingAccount.contentEquals(wallet.accountIdIn(payChain)))
+        val assets = assetsValidationContextFactory.create(metaAccountId)
+        val minimumReceive = assets.getExistentialDeposit(quote.assetOut.fullId) - assets.getAsset(quote.assetOut).balanceCountedTowardsEDInPlanks
+
+        val refundAddress = wallet.requireAddressIn(payChain)
+        val payoutAddress = wallet.requireAddressIn(receiveChain)
+        val attemptKey = OrderAttemptKey(metaAccountId, attemptId)
+        val signingOwner = UUID.randomUUID().toString()
+        val previous = activeReviews.getAndUpdate { if (attemptKey in it) it else it + (attemptKey to signingOwner) }
+        if (attemptKey in previous) return
+        try {
+            val attempt = orderRepository.reserveAttempt(attemptKey, quote, refundAddress, payoutAddress)
+            val order = when (val saved = attempt.recoverAbandonedSigning(signingOwner)) {
+                ExternalSwapOrder.CreationPending -> createOrder(attemptKey, quote, reviewedLimit, minimumReceive, payChain)
+                is ExternalSwapOrder.AwaitingDeposit -> refreshOrder(attemptKey, saved, quote, reviewedLimit, minimumReceive)
+                is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits, is ExternalSwapOrder.Signing,
+                ExternalSwapOrder.SubmissionUnknown, ExternalSwapOrder.Submitted, ExternalSwapOrder.Rejected -> return
+            }
+            currentCoroutineContext().ensureActive()
+            when (order) {
+                is ExternalSwapOrder.AwaitingDeposit -> {
+                    orderRepository.markSigning(attemptKey, signingOwner, quote, reviewedLimit, fee)
+                    signAndSubmitDeposit(attemptKey, order.depositAddress, wallet, payChain, quote, fee)
+                }
+                is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> return
+            }
+        } finally {
+            activeReviews.update { it - attemptKey }
+        }
+    }
+
+    @Throws(IllegalStateException::class)
+    private suspend fun createOrder(
+        key: OrderAttemptKey,
+        quote: SwapQuote,
+        limit: SwapLimit,
+        minimumReceive: Balance,
+        payChain: Chain,
+    ): ExternalSwapOrder.Created {
+        val order = try {
+            orderRepository.createOrder(key, payChain).checkAmounts(quote, limit, minimumReceive)
+        } catch (refused: SwapRegionUnavailableException) {
+            withContext(NonCancellable) { orderRepository.deletePendingAttempt(key) }
+            throw refused
+        }
+        withContext(NonCancellable) {
+            orderRepository.saveCreatedOrder(key, order)
+            when (order) {
+                is ExternalSwapOrder.AwaitingDeposit -> termsPreferences.markAccepted(ExchangerAAssetExchange.EXCHANGE_ID)
+                is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> Unit
+            }
+        }
+        return order
+    }
+
+    @Throws(IllegalStateException::class, IOException::class)
+    private suspend fun refreshOrder(
+        key: OrderAttemptKey,
+        saved: ExternalSwapOrder.AwaitingDeposit,
+        quote: SwapQuote,
+        limit: SwapLimit,
+        minimumReceive: Balance,
+    ): ExternalSwapOrder.Created {
+        val checked = when (val order = saved.checkAmounts(quote, limit, minimumReceive)) {
+            is ExternalSwapOrder.AwaitingDeposit -> orderRepository.orderStatus(key, quote.assetIn).checkAmounts(quote, limit, minimumReceive)
+            is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> order
+        }
+        when (checked) {
+            is ExternalSwapOrder.AwaitingDeposit -> Unit
+            is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> orderRepository.saveCreatedOrder(key, checked)
+        }
+        return checked
+    }
+
+    private fun ExternalSwapOrder.Created.checkAmounts(quote: SwapQuote, limit: SwapLimit, minimumReceive: Balance): ExternalSwapOrder.Created {
+        return when (this) {
+            is ExternalSwapOrder.AwaitingDeposit -> {
+                if (payAmount.compareTo(quote.amountIn.decimalAmount) != 0 || receiveAmount.stripTrailingZeros().scale() > quote.assetOut.precision.value) {
+                    return ExternalSwapOrder.Blocked(orderId, ExternalSwapOrder.BlockReason.INVALID_AMOUNT)
+                }
+                val receive = quote.assetOut.planksFromAmount(receiveAmount)
+                when {
+                    receive < minimumReceive -> ExternalSwapOrder.Blocked(orderId, ExternalSwapOrder.BlockReason.INVALID_AMOUNT)
+                    !limit.acceptsAmounts(quote.planksIn, receive) -> ExternalSwapOrder.OutsideSwapLimits(orderId, payAmount, receiveAmount)
+                    else -> this
+                }
+            }
+            is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> this
+        }
+    }
+
+    @Throws(IllegalStateException::class)
+    private suspend fun signAndSubmitDeposit(
+        key: OrderAttemptKey,
+        depositAddress: String,
+        wallet: MetaAccount,
+        payChain: Chain,
+        quote: SwapQuote,
+        fee: SubmissionFee,
+    ) {
+        var stage: DepositSubmissionStage = DepositSubmissionStage.Signing
+        try {
+            currentCoroutineContext().ensureActive()
+            val acceptedHash = depositSender.submit(
+                wallet = wallet,
+                chain = payChain,
+                asset = quote.assetIn,
+                depositAddress = depositAddress,
+                amount = quote.planksIn,
+                fee = fee,
+            ) { signedHash ->
+                currentCoroutineContext().ensureActive()
+                require(signedHash.isNotBlank())
+                withContext(NonCancellable) {
+                    orderRepository.recordSignedHash(key, signedHash)
+                    stage = DepositSubmissionStage.HashRecorded(signedHash)
+                }
+            }
+            val signedHash = when (val currentStage = stage) {
+                DepositSubmissionStage.Signing -> error("Submission returned before recording the signed hash")
+                is DepositSubmissionStage.HashRecorded -> currentStage.hash
+            }
+            check(acceptedHash.equals(signedHash, ignoreCase = true)) { "Node returned a different deposit hash" }
+            withContext(NonCancellable) {
+                orderRepository.markSubmitted(key)
+            }
+        } catch (failure: Exception) {
+            when (stage) {
+                DepositSubmissionStage.Signing -> {
+                    try {
+                        withContext(NonCancellable) { orderRepository.cancelSigning(key) }
+                    } catch (saveFailure: Exception) {
+                        failure.addSuppressed(saveFailure)
+                    }
+                }
+                is DepositSubmissionStage.HashRecorded -> Unit
+            }
+            throw failure
+        }
+    }
+
+    private fun ExternalSwapOrder.recoverAbandonedSigning(activeOwner: String?): ExternalSwapOrder = when (this) {
+        is ExternalSwapOrder.Signing -> if (owner == activeOwner) this else order
+        else -> this
+    }
+
+    private fun ExternalSwapOrder?.toOrderState(): ExternalSwapOrderState = when (this) {
+        null -> ExternalSwapOrderState.NotStarted
+        ExternalSwapOrder.CreationPending -> ExternalSwapOrderState.CreationPending
+        is ExternalSwapOrder.AwaitingDeposit -> ExternalSwapOrderState.Created
+        is ExternalSwapOrder.Blocked -> ExternalSwapOrderState.DepositBlocked
+        is ExternalSwapOrder.OutsideSwapLimits -> ExternalSwapOrderState.OutsideSwapLimits(payAmount, receiveAmount)
+        is ExternalSwapOrder.Signing -> ExternalSwapOrderState.DepositSigning
+        ExternalSwapOrder.SubmissionUnknown -> ExternalSwapOrderState.DepositSubmissionUnknown
+        ExternalSwapOrder.Submitted -> ExternalSwapOrderState.DepositSubmitted
+        ExternalSwapOrder.Rejected -> ExternalSwapOrderState.DepositRejected
+    }
+
+    private sealed interface DepositSubmissionStage {
+
+        data object Signing : DepositSubmissionStage
+
+        data class HashRecorded(val hash: String) : DepositSubmissionStage
+    }
+}

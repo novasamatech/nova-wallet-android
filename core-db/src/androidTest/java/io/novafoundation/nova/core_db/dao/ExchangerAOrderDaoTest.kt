@@ -1,0 +1,199 @@
+package io.novafoundation.nova.core_db.dao
+
+import android.content.Context
+import androidx.room.Room
+import androidx.room.testing.MigrationTestHelper
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.novafoundation.nova.core_db.AppDatabase
+import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.BlockReason
+import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.ReviewedDeposit
+import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.SpecifiedSide
+import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Submission
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.UUID
+
+@RunWith(AndroidJUnit4::class)
+class ExchangerAOrderDaoTest {
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val name = "test-orders-${UUID.randomUUID()}"
+    private lateinit var db: AppDatabase
+    private val dao get() = db.exchangerAOrderDao()
+
+    @get:Rule
+    val migrationHelper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), AppDatabase::class.java)
+
+    @Before
+    fun open() {
+        db = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
+    }
+
+    @After
+    fun close() {
+        db.close()
+        context.deleteDatabase(name)
+    }
+
+    @Test
+    fun insertKeepsTheFirstRowForAReview() = runBlocking {
+        val owner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
+        val pending = attempt(owner)
+        val inserts = List(2) { async { dao.insertIfAbsent(pending) } }.awaitAll()
+        assertEquals(1, inserts.count { it })
+
+        db.close()
+        open()
+        assertEquals(pending, dao.find(owner, pending.reviewId))
+        assertFalse(dao.insertIfAbsent(pending.copy(payAmount = "5")))
+        assertEquals(pending, dao.find(owner, pending.reviewId))
+    }
+
+    @Test
+    fun blockedOrdersRoundTripWithAndWithoutUpdatedAmounts() = runBlocking {
+        val owner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
+        val invalidDeposit = ExchangerAOrderLocal.Created("blocked-id", deposit = null, blockReason = BlockReason.INVALID_DEPOSIT_ADDRESS)
+        val outsideLimits = ExchangerAOrderLocal.Created(
+            orderId = "outside-limits",
+            deposit = null,
+            blockReason = BlockReason.OUTSIDE_SWAP_LIMITS,
+            amounts = ExchangerAOrderLocal.Amounts("1.5", "0.009"),
+        )
+        val orders = listOf(
+            attempt(owner).copy(created = invalidDeposit),
+            attempt(owner).copy(reviewId = "other-review", created = outsideLimits),
+        )
+        for (order in orders) assertTrue(dao.insertIfAbsent(order))
+
+        db.close()
+        open()
+        for (order in orders) assertEquals(order, dao.observe(owner, order.reviewId).first())
+    }
+
+    @Test
+    fun version76WalletCanStoreReviewedDepositAndSubmissionAfterUpgrade() = runBlocking {
+        val owner = openWithVersion76Wallet()
+        val pending = attempt(owner)
+        assertTrue(dao.insertIfAbsent(pending))
+        val signedOrder = pending.copy(
+            created = readyOrder(),
+            reviewedDeposit = reviewedDeposit(),
+            submission = Submission(Submission.State.BROADCASTING, "signer", 2, "signed-hash"),
+        )
+        dao.update(signedOrder)
+
+        db.close()
+        open()
+        assertEquals(signedOrder, dao.find(owner, pending.reviewId))
+    }
+
+    @Test
+    fun deletingAPendingAttemptPreservesACreatedOrder() = runBlocking {
+        val owner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
+        val order = attempt(owner)
+        assertTrue(dao.insertIfAbsent(order))
+        val updatedOrder = order.copy(created = readyOrder())
+        dao.update(updatedOrder)
+
+        dao.deletePendingAttempt(owner, order.reviewId)
+        assertEquals(updatedOrder, dao.find(owner, order.reviewId))
+
+        val pending = order.copy(reviewId = "pending-review")
+        assertTrue(dao.insertIfAbsent(pending))
+        dao.deletePendingAttempt(owner, pending.reviewId)
+        assertNull(dao.find(owner, pending.reviewId))
+        assertEquals(updatedOrder, dao.find(owner, order.reviewId))
+    }
+
+    @Test
+    fun writesAreScopedToTheWalletAndReview() = runBlocking {
+        val owner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
+        val otherOwner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
+        val signing = Submission(Submission.State.SIGNING, "signer", 2)
+        val order = attempt(owner).copy(created = readyOrder(), reviewedDeposit = reviewedDeposit(), submission = signing)
+        val otherWalletOrder = order.copy(metaId = otherOwner, created = readyOrder().copy(orderId = "other-wallet"))
+        val otherReviewOrder = order.copy(reviewId = "other-review", created = readyOrder().copy(orderId = "other-review"))
+
+        for (storedOrder in listOf(order, otherWalletOrder, otherReviewOrder)) {
+            assertTrue(dao.insertIfAbsent(storedOrder))
+        }
+        val updatedOrder = order.copy(payAmount = "5")
+        dao.update(updatedOrder)
+        assertEquals(updatedOrder, dao.find(owner, order.reviewId))
+
+        dao.recordSignedHash(owner, order.reviewId, "signed-hash")
+        val broadcasting = signing.copy(state = Submission.State.BROADCASTING, transactionHash = "signed-hash")
+        assertEquals(updatedOrder.copy(submission = broadcasting), dao.find(owner, order.reviewId))
+        dao.updateSubmissionState(owner, order.reviewId, Submission.State.SUBMITTED)
+        assertEquals(updatedOrder.copy(submission = broadcasting.copy(state = Submission.State.SUBMITTED)), dao.find(owner, order.reviewId))
+        assertEquals(otherReviewOrder, dao.find(owner, otherReviewOrder.reviewId))
+        assertEquals(otherWalletOrder, dao.find(otherOwner, order.reviewId))
+
+        db.metaAccountDao().deleteByIds(listOf(owner))
+        val failure = runCatching { dao.update(updatedOrder) }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        val hashFailure = runCatching { dao.recordSignedHash(owner, order.reviewId, "another-hash") }.exceptionOrNull()
+        assertTrue(hashFailure is IllegalStateException)
+        assertNull(dao.find(owner, order.reviewId))
+        assertNull(dao.find(owner, otherReviewOrder.reviewId))
+        assertEquals(otherWalletOrder, dao.find(otherOwner, order.reviewId))
+    }
+
+    private suspend fun openWithVersion76Wallet(): Long {
+        db.close()
+        val owner = 1L
+        migrationHelper.createDatabase(name, 76).use { oldDb ->
+            oldDb.execSQL(
+                """INSERT INTO meta_accounts(id, name, isSelected, position, type, globallyUniqueId)
+                   VALUES (?, 'Wallet', 1, 0, 'SECRETS', 'wallet-id')""",
+                arrayOf(owner)
+            )
+        }
+
+        open()
+        assertEquals("Wallet", db.metaAccountDao().getMetaAccount(owner)?.name)
+        return owner
+    }
+
+    private fun readyOrder() = ExchangerAOrderLocal.Created(
+        orderId = "provider-id",
+        deposit = ExchangerAOrderLocal.Deposit("awaiting_deposit", 10, "deposit-address"),
+        amounts = ExchangerAOrderLocal.Amounts("1.5", "0.012"),
+    )
+
+    private fun reviewedDeposit() = ReviewedDeposit(
+        specifiedSide = SpecifiedSide.PAY,
+        requestedAmount = "1500000".toBigInteger(),
+        amountLimit = "10000000".toBigInteger(),
+        feeAssetId = 0,
+        feeAmount = "500".toBigInteger(),
+        confirmedAt = 123456789L,
+    )
+
+    private fun attempt(metaId: Long) = ExchangerAOrderLocal(
+        metaId = metaId,
+        reviewId = "review",
+        payChainId = "asset-hub",
+        payAssetId = 1,
+        receiveChainId = "bittensor",
+        receiveAssetId = 0,
+        payAmount = "1.5",
+        estimatedReceiveAmount = "0.012",
+        payoutAddress = "recipient",
+        refundAddress = "refund",
+    )
+}

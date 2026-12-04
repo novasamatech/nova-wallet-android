@@ -8,6 +8,7 @@ import sys
 LINK = re.compile(r"(?<!!)\[[^\]\n]+\]\(([^)\n]+)\)")
 REFERENCE_FILE = re.compile(r"<!-- reference-file: ([^\n]+) -->")
 REFERENCE_REVISION = re.compile(r"<!-- reference-revision: ([0-9a-f]{40}) -->")
+PINNED_SOURCE = re.compile(r"https://github\.com/novasamatech/nova-wallet-android/blob/([0-9a-f]{40})/([^#]+)(?:#.*)?")
 PROJECT = re.compile(r"""project\(\s*(?:path\s*[:=]\s*)?["'](:[^"']+)["']""")
 REQUIRED_TOPICS = {
     "architecture", "code-style", "workflow", "ui", "data-and-state",
@@ -99,13 +100,18 @@ def check(root, verify_reference_revision=False):
         if not revision or not paths:
             errors.append("Reference catalog needs a pinned revision and reference-file markers")
         elif verify_reference_revision:
-            for path in paths:
+            sources = [(revision[1], path) for path in paths]
+            for link in document_links(content):
+                match = PINNED_SOURCE.fullmatch(link)
+                if match:
+                    sources.append(match.groups())
+            for commit, path in sources:
                 result = subprocess.run(
-                    ["git", "-C", str(root), "cat-file", "-t", f"{revision[1]}:{path}"],
+                    ["git", "-C", str(root), "cat-file", "-t", f"{commit}:{path}"],
                     capture_output=True, text=True, check=False,
                 )
                 if result.returncode or result.stdout.strip() != "blob":
-                    errors.append(f"Pinned reference unavailable: {path} at {revision[1]}")
+                    errors.append(f"Pinned reference unavailable: {path} at {commit}")
 
     # Deliberately limited to literal project(...) dependencies. Dynamic Gradle
     # expressions and source-level ownership still require compilation and review.

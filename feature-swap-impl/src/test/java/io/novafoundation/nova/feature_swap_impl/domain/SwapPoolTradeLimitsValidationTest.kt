@@ -15,7 +15,7 @@ import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedPath
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.TradeAmountLimitedEdge
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.validation.poolTradeLimits
 import io.novafoundation.nova.feature_swap_impl.domain.validation.validations.SwapPoolTradeLimitsValidation
 import io.novafoundation.nova.feature_wallet_api.domain.model.Asset
@@ -354,8 +354,8 @@ class SwapPoolTradeLimitsValidationTest {
         assertSame(hopAsset, reason.limitedAsset)
     }
 
-    private suspend fun systemStatus(payload: SwapValidationPayload): ValidationStatus<SwapValidationFailure> {
-        val system = ValidationSystem<SwapValidationPayload, SwapValidationFailure> {
+    private suspend fun systemStatus(payload: SwapPayload): ValidationStatus<SwapValidationFailure> {
+        val system = ValidationSystem<SwapPayload, SwapValidationFailure> {
             poolTradeLimits(assetsContext)
         }
         return system.validate(payload).getOrThrow()
@@ -386,7 +386,7 @@ class SwapPoolTradeLimitsValidationTest {
         return QuotedEdge(amount.toBigInteger(), counterpart.toBigInteger(), edge)
     }
 
-    private fun payload(direction: SwapDirection, vararg hops: QuotedEdge<SwapGraphEdge>): SwapValidationPayload {
+    private fun payload(direction: SwapDirection, vararg hops: QuotedEdge<SwapGraphEdge>): SwapPayload {
         return groupedPayload(direction, listOf(hops.toList()))
     }
 
@@ -394,7 +394,7 @@ class SwapPoolTradeLimitsValidationTest {
         direction: SwapDirection,
         groups: List<List<QuotedEdge<SwapGraphEdge>>>,
         netOutputs: List<Int>? = null
-    ): SwapValidationPayload {
+    ): SwapPayload {
         val segments = groups.mapIndexed { index, hops ->
             val grossInput = if (direction == SwapDirection.SPECIFIED_IN) hops.first().quotedAmount else hops.first().quote
             val grossOutput = if (direction == SwapDirection.SPECIFIED_IN) hops.last().quote else hops.last().quotedAmount
@@ -419,7 +419,7 @@ class SwapPoolTradeLimitsValidationTest {
         val path = QuotedPath(direction, groups.flatten(), PathRoughFeeEstimation.zero(), netAmountOut = segments.last().netFlow.amountOut)
         val fee = mock(SwapFee::class.java)
         val quote = mock(SwapQuote::class.java)
-        val payload = mock(SwapValidationPayload::class.java)
+        val payload = mock(SwapPayload::class.java)
         `when`(fee.segments).thenReturn(segments)
         `when`(quote.quotedPath).thenReturn(path)
         `when`(payload.swapQuote).thenReturn(quote)

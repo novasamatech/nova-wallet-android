@@ -116,13 +116,13 @@ class ExchangerAAssetExchange @Inject internal constructor(
 
             override suspend fun requiredAmountInToGetAmountOut(extraOutAmount: Balance) = quote(extraOutAmount, SwapDirection.SPECIFIED_OUT)
 
-            // TODO(NW-2503): Submit the deposit to the persisted order address and track its outcome.
+            // TODO(NW-2529): Submit a mixed route deposit once this operation receives its confirmed order attempt.
             override suspend fun submit(args: AtomicSwapOperationSubmissionArgs): Result<SwapSubmissionResult> =
-                Result.failure(UnsupportedOperationException("External deposit submission is not implemented"))
+                Result.failure(UnsupportedOperationException("Deposit submission requires a confirmed order"))
 
-            // TODO(NW-2503): Execute the deposit against the saved order and report its outcome.
+            // TODO(NW-2529): Track the confirmed deposit when mixed routes use the shared executor.
             override suspend fun execute(args: AtomicSwapOperationSubmissionArgs): Result<SwapExecutionCorrection> =
-                Result.failure(UnsupportedOperationException("External deposit execution is not implemented"))
+                Result.failure(UnsupportedOperationException("Deposit execution requires a confirmed order"))
 
             override suspend fun constructDisplayData(netFlow: SegmentNetFlow) = AtomicOperationDisplayData.Exchange(
                 from = assetIn.withAmount(netFlow.amountIn),

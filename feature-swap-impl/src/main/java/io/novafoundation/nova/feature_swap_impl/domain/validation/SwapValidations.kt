@@ -8,6 +8,7 @@ import io.novafoundation.nova.feature_account_api.data.model.amountByExecutingAc
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapService
 import io.novafoundation.nova.feature_swap_impl.domain.SwapInputReserve
 import io.novafoundation.nova.feature_swap_impl.domain.swap.PriceImpactThresholds
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.swapMaxFeeMargin
 import io.novafoundation.nova.feature_swap_impl.domain.swapMaximum
 import io.novafoundation.nova.feature_swap_impl.domain.validation.utils.SharedQuoteValidationRetriever
@@ -27,9 +28,9 @@ import io.novafoundation.nova.feature_wallet_api.domain.validation.positiveAmoun
 import io.novafoundation.nova.feature_wallet_api.domain.validation.sufficientBalanceConsideringConsumersValidation
 import io.novafoundation.nova.feature_wallet_api.domain.validation.sufficientBalanceGeneric
 
-typealias SwapValidationSystem = ValidationSystem<SwapValidationPayload, SwapValidationFailure>
-typealias SwapValidation = Validation<SwapValidationPayload, SwapValidationFailure>
-typealias SwapValidationSystemBuilder = ValidationSystemBuilder<SwapValidationPayload, SwapValidationFailure>
+typealias SwapValidationSystem = ValidationSystem<SwapPayload, SwapValidationFailure>
+typealias SwapValidation = Validation<SwapPayload, SwapValidationFailure>
+typealias SwapValidationSystemBuilder = ValidationSystemBuilder<SwapPayload, SwapValidationFailure>
 
 fun SwapValidationSystemBuilder.priceImpactValidation(
     priceImpactThresholds: PriceImpactThresholds

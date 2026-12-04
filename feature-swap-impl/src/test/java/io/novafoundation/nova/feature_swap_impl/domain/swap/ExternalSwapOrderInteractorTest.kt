@@ -1,0 +1,846 @@
+package io.novafoundation.nova.feature_swap_impl.domain.swap
+
+import io.novafoundation.nova.common.base.errors.SigningCancelledException
+import io.novafoundation.nova.common.utils.Fraction
+import io.novafoundation.nova.common.utils.Fraction.Companion.percents
+import io.novafoundation.nova.common.utils.TokenSymbol
+import io.novafoundation.nova.common.utils.asPrecision
+import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
+import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.BlockReason
+import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Submission
+import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
+import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
+import io.novafoundation.nova.feature_account_api.data.model.SubstrateFee
+import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
+import io.novafoundation.nova.feature_account_api.domain.model.LightMetaAccount
+import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
+import io.novafoundation.nova.feature_swap_core_api.data.paths.model.PathRoughFeeEstimation
+import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedEdge
+import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedPath
+import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
+import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
+import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerACreatedOrderRemote
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAIncompleteOrder
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderStatusRemote
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRequest
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerASource
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
+import io.novafoundation.nova.feature_wallet_api.domain.model.Asset
+import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetWithAmount
+import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
+import io.novasama.substrate_sdk_android.wsrpc.exception.RpcException
+import io.novafoundation.nova.runtime.ext.addressOf
+import io.novafoundation.nova.runtime.ext.fullId
+import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.test_shared.any
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.`when`
+import java.io.IOException
+import java.math.BigDecimal
+import java.math.BigInteger
+
+class ExternalSwapOrderInteractorTest {
+
+    private val chainRegistry = mock(ChainRegistry::class.java)
+    private val accountRepository = mock(AccountRepository::class.java)
+    private val wallet = mock(MetaAccount::class.java)
+    private val payChain = mock(Chain::class.java)
+    private val receiveChain = mock(Chain::class.java)
+    private val pay = asset("hub", 2)
+    private val receive = asset("bittensor", 0)
+    private val refundId = ByteArray(32) { 1 }
+    private val payoutId = ByteArray(32) { 2 }
+    private val depositId = ByteArray(32) { 3 }
+    private val orderDao = InMemoryOrders()
+    private val amountConstraints = ExchangerAAmountConstraints()
+    private val source = mock(ExchangerASource::class.java)
+    private val termsPreferences = mock(SwapTermsPreferences::class.java)
+    private val orderRepository = ExchangerAOrderRepository(source, orderDao, amountConstraints)
+    private val assetsValidationContextFactory = mock(AssetsValidationContext.Factory::class.java)
+    private val assetsValidationContext = mock(AssetsValidationContext::class.java)
+    private val receiveBalance = mock(Asset::class.java)
+    private val depositSender = mock(ExternalSwapDepositSender::class.java)
+    private val subject = ExternalSwapOrderInteractor(
+        accountRepository,
+        chainRegistry,
+        orderRepository,
+        depositSender,
+        assetsValidationContextFactory,
+        termsPreferences,
+    )
+    private val feeAsset = asset("hub", 0)
+    private val submissionFee = SubstrateFee(17.toBigInteger(), SubmissionOrigin.singleOrigin(refundId), feeAsset)
+    private var status: ExchangerAOrderStatusRemote? = null
+    private var statusRequests = 0
+    private val signedAmounts = mutableListOf<BigInteger>()
+    private val signingRequests get() = signedAmounts.size
+    private var broadcast: suspend (suspend (String) -> Unit) -> String = { beforeBroadcast ->
+        beforeBroadcast(TX_HASH)
+        TX_HASH
+    }
+    private val requests = mutableListOf<ExchangerAOrderRequest>()
+
+    @Test
+    fun `Receive creates one order for reviewed Pay and wallet addresses across recreation`() = runTest {
+        setup()
+        val quote = quote()
+        subject.confirm(quote)
+        subject.confirm(quote)
+        val restored = reopened()
+        restored.confirm(quote)
+        assertEquals(1, signingRequests)
+
+        val sent = requests.single()
+        assertEquals("2.34", sent.payAmount)
+        assertEquals("hub", sent.from.chainId)
+        assertEquals(2, sent.from.assetId)
+        assertEquals("bittensor", sent.to.chainId)
+        assertEquals(0, sent.to.assetId)
+        assertEquals(payChain.addressOf(refundId), sent.refundAddress)
+        assertEquals(receiveChain.addressOf(payoutId), sent.payoutAddress)
+        val saved = requireNotNull(orderDao.find(WALLET, REVIEW.value))
+        assertEquals(TX_HASH, saved.submission?.transactionHash)
+        assertEquals(ExchangerAOrderLocal.Submission.State.SUBMITTED, saved.submission?.state)
+        assertEquals(feeAsset.id, saved.reviewedDeposit?.feeAssetId)
+        assertEquals(submissionFee.amount, saved.reviewedDeposit?.feeAmount)
+        assertEquals(quote.requestedAmount, saved.reviewedDeposit?.requestedAmount)
+        assertEquals(listOf(quote.planksIn), signedAmounts)
+        assertEquals("0.12", saved.estimatedReceiveAmount)
+        assertEquals("0.118", saved.created?.amounts?.receiveAmount)
+        assertEquals(payChain.addressOf(depositId), saved.created?.deposit?.depositAddress)
+        assertEquals(ExternalSwapOrderState.DepositSubmitted, subject.observeState(WALLET, REVIEW).first())
+        verify(termsPreferences).markAccepted(ExchangerAAssetExchange.EXCHANGE_ID)
+    }
+
+    @Test
+    fun `a lost answer allows a new order only on the next confirm even after reopening`() = runTest {
+        for (failure in listOf(IOException("lost response"), CancellationException("request cancelled"))) {
+            setup { request ->
+                if (requests.size == 1) throw failure
+                response(request)
+            }
+            val review = OrderAttemptId.create()
+            val quote = quote()
+            assertEquals(failure, runCatching { subject.confirm(quote, review) }.exceptionOrNull())
+            val restored = reopened()
+            assertEquals(ExternalSwapOrderState.CreationPending, restored.observeState(WALLET, review).first())
+            assertEquals(1, requests.size)
+            val updatedQuote = quote(planksIn = quote.planksIn * BigInteger.TEN)
+            restored.confirm(updatedQuote, review)
+            assertEquals(2, requests.size)
+            assertEquals("23.4", requests.last().payAmount)
+            assertEquals("23.4", orderDao.find(WALLET, review.value)?.payAmount)
+            assertEquals(ExternalSwapOrderState.DepositSubmitted, restored.observeState(WALLET, review).first())
+        }
+    }
+
+    @Test
+    fun `overlapping confirms send a single order request`() = runTest {
+        val quote = quote()
+        setup { request ->
+            if (requests.size == 1) {
+                launch(start = CoroutineStart.UNDISPATCHED) { subject.confirm(quote) }
+            }
+            response(request)
+        }
+        subject.confirm(quote)
+        assertEquals(1, requests.size)
+        assertEquals(1, signingRequests)
+        assertEquals(ExternalSwapOrderState.DepositSubmitted, subject.observeState(WALLET, REVIEW).first())
+    }
+
+    @Test
+    fun `closing confirmation after receiving the order still persists the known result`() = runTest {
+        lateinit var confirmation: Job
+        setup { request ->
+            confirmation.cancel()
+            response(request)
+        }
+        confirmation = launch(start = CoroutineStart.LAZY) { subject.confirm(quote()) }
+        confirmation.start()
+        confirmation.join()
+
+        assertTrue(confirmation.isCancelled)
+        assertEquals(0, signingRequests)
+        assertEquals(ExternalSwapOrderState.Created, subject.observeState(WALLET, REVIEW).first())
+        verify(termsPreferences).markAccepted(ExchangerAAssetExchange.EXCHANGE_ID)
+    }
+
+    @Test
+    fun `a rejected order can be retried on a new confirm`() = runTest {
+        setup { throw SwapRegionUnavailableException() }
+        val quote = quote()
+        assertTrue(runCatching { subject.confirm(quote) }.isFailure)
+        assertEquals(ExternalSwapOrderState.NotStarted, subject.observeState(WALLET, REVIEW).first())
+        verifyNoInteractions(termsPreferences)
+        setup()
+        subject.confirm(quote)
+        assertEquals(ExternalSwapOrderState.DepositSubmitted, subject.observeState(WALLET, REVIEW).first())
+    }
+
+    @Test
+    fun `unsupported routes and wallets never reserve or send an order`() = runTest {
+        setup()
+        for (quote in listOf(quote(mixed = true), quote(planksIn = BigInteger.ONE))) {
+            assertTrue(runCatching { subject.confirm(quote) }.isFailure)
+        }
+        `when`(wallet.accountIdIn(receiveChain)).thenReturn(null)
+        assertTrue(runCatching { subject.confirm(quote()) }.isFailure)
+        `when`(wallet.type).thenReturn(LightMetaAccount.Type.WATCH_ONLY)
+        val watchOnly = runCatching { subject.confirm(quote()) }.exceptionOrNull()
+        assertTrue(watchOnly is WatchOnlySwapOrderException)
+        assertEquals(ExternalSwapOrderState.NotStarted, subject.observeState(WALLET, REVIEW).first())
+        assertTrue(requests.isEmpty())
+        verifyNoInteractions(termsPreferences)
+    }
+
+    @Test
+    fun `a wallet with delayed execution cannot create an order`() = runTest {
+        setup()
+        doAnswer { throw DelayedSwapDepositException() }.`when`(depositSender).requireImmediate(wallet)
+        assertTrue(runCatching { subject.confirm(quote()) }.exceptionOrNull() is DelayedSwapDepositException)
+        assertEquals(ExternalSwapOrderState.NotStarted, subject.observeState(WALLET, REVIEW).first())
+        assertTrue(requests.isEmpty())
+        assertEquals(0, signingRequests)
+    }
+
+    @Test
+    fun `an order with a deposit address for the wrong network stays blocked after reopening Review`() = runTest {
+        setup { response(it, deposit = receiveChain.addressOf(depositId)) }
+        assertBlockedAfterReopening(BlockReason.INVALID_DEPOSIT_ADDRESS)
+    }
+
+    @Test
+    fun `an order for a different pay amount keeps its ID without usable deposit instructions`() = runTest {
+        setup { response(it, amount = "12.0") }
+        assertBlockedAfterReopening(BlockReason.INVALID_AMOUNT)
+    }
+
+    @Test
+    fun `a malformed payout keeps the order ID and blocks signing`() = runTest {
+        setup { response(it, receiveAmount = "invalid") }
+        assertBlockedAfterReopening(BlockReason.INVALID_AMOUNT)
+    }
+
+    @Test
+    fun `a payout with a fraction of a plank is blocked before signing`() = runTest {
+        setup { response(it, receiveAmount = "0.1200000001") }
+        assertBlockedAfterReopening(BlockReason.INVALID_AMOUNT)
+    }
+
+    @Test
+    fun `Pay accepts a payout exactly at the reviewed minimum`() = runTest {
+        assertOrderAccepted(SwapDirection.SPECIFIED_IN, "0.1176")
+    }
+
+    @Test
+    fun `Pay blocks an order one plank below the reviewed minimum`() = runTest {
+        assertOutsideSwapLimitsAfterReopening(SwapDirection.SPECIFIED_IN, "0.117599999")
+    }
+
+    @Test
+    fun `Receive accepts the smallest whole-plank payout within the reviewed rate`() = runTest {
+        assertOrderAccepted(SwapDirection.SPECIFIED_OUT, "0.117647059")
+    }
+
+    @Test
+    fun `Receive blocks an order one plank below the reviewed rate`() = runTest {
+        assertOutsideSwapLimitsAfterReopening(SwapDirection.SPECIFIED_OUT, "0.117647058")
+    }
+
+    @Test
+    fun `an order for a different payout address keeps its ID without usable deposit instructions`() = runTest {
+        setup { response(it, payout = receiveChain.addressOf(refundId)) }
+        assertBlockedAfterReopening(BlockReason.ADDRESS_MISMATCH)
+    }
+
+    @Test
+    fun `a completed order stays identifiable and cannot receive another deposit`() = runTest {
+        setup { response(it, state = "completed") }
+        assertBlockedAfterReopening(BlockReason.NOT_AWAITING_DEPOSIT)
+    }
+
+    @Test
+    fun `an incomplete response with a known order ID stays blocked after reopening Review`() = runTest {
+        setup { throw ExchangerAIncompleteOrder(ORDER_ID) }
+        assertBlockedAfterReopening(BlockReason.INCOMPLETE_RESPONSE)
+    }
+
+    @Test
+    fun `a local save failure keeps the attempt unfunded until a manual retry`() = runTest {
+        setup()
+        orderDao.failUpdate = true
+        val quote = quote()
+        assertTrue(runCatching { subject.confirm(quote) }.isFailure)
+        assertEquals(ExternalSwapOrderState.CreationPending, subject.observeState(WALLET, REVIEW).first())
+        assertEquals(1, requests.size)
+        verifyNoInteractions(termsPreferences)
+        orderDao.failUpdate = false
+        subject.confirm(quote)
+        assertEquals(2, requests.size)
+        assertEquals(ExternalSwapOrderState.DepositSubmitted, subject.observeState(WALLET, REVIEW).first())
+    }
+
+    @Test
+    fun `a cancelled signature is retried only on a new confirm for the same order`() = runTest {
+        setup()
+        val quote = quote()
+        broadcast = { beforeBroadcast ->
+            if (signingRequests == 1) throw SigningCancelledException()
+            beforeBroadcast(TX_HASH)
+            TX_HASH
+        }
+
+        runCatching { subject.confirm(quote) }
+        val restored = reopened()
+        assertEquals(ExternalSwapOrderState.Created, restored.observeState(WALLET, REVIEW).first())
+        assertEquals(1, signingRequests)
+        assertEquals(0, statusRequests)
+
+        restored.confirm(quote)
+        assertEquals(2, signingRequests)
+        assertEquals(1, requests.size)
+        assertEquals(1, statusRequests)
+        assertEquals(ExternalSwapOrderState.DepositSubmitted, restored.observeState(WALLET, REVIEW).first())
+    }
+
+    @Test
+    fun `deleting the order before its signed hash is saved prevents broadcast`() = runTest {
+        setup()
+        var rpcCalls = 0
+        broadcast = { beforeBroadcast ->
+            orderDao.removeOrder(WALLET, REVIEW.value)
+            beforeBroadcast(TX_HASH)
+            rpcCalls++
+            TX_HASH
+        }
+
+        val failure = runCatching { subject.confirm(quote()) }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        assertEquals(1, signingRequests)
+        assertEquals(0, rpcCalls)
+        assertNull(orderDao.find(WALLET, REVIEW.value))
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `failed broadcast and cancellation writes release the signing claim for an explicit same-process retry`() = runTest {
+        setup()
+        val quote = quote()
+        val observed = mutableListOf<ExternalSwapOrderState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            subject.observeState(WALLET, REVIEW).collect { observed += it }
+        }
+        var rpcCalls = 0
+        broadcast = { beforeBroadcast ->
+            if (signingRequests == 1) {
+                testScheduler.runCurrent()
+                assertEquals(ExternalSwapOrderState.DepositSigning, observed.last())
+                orderDao.failUpdate = true
+            }
+            beforeBroadcast(TX_HASH)
+            rpcCalls++
+            TX_HASH
+        }
+
+        assertTrue(runCatching { subject.confirm(quote) }.exceptionOrNull() is IOException)
+        runCurrent()
+        assertEquals(
+            listOf(ExchangerAOrderLocal.Submission.State.BROADCASTING, ExchangerAOrderLocal.Submission.State.CANCELLED),
+            orderDao.failedSubmissionWrites,
+        )
+        assertEquals(ExchangerAOrderLocal.Submission.State.SIGNING, orderDao.find(WALLET, REVIEW.value)?.submission?.state)
+        assertEquals(ExternalSwapOrderState.Created, observed.last())
+        assertEquals(0, rpcCalls)
+
+        orderDao.failUpdate = false
+        subject.confirm(quote)
+        assertEquals(1, requests.size)
+        assertEquals(1, statusRequests)
+        assertEquals(1, rpcCalls)
+        assertEquals(ExternalSwapOrderState.DepositSubmitted, subject.observeState(WALLET, REVIEW).first())
+    }
+
+    @Test
+    fun `a lost response after broadcast keeps the signed hash and prevents any resubmission`() = runTest {
+        setup()
+        broadcast = { beforeBroadcast ->
+            beforeBroadcast(TX_HASH)
+            val durable = requireNotNull(orderDao.find(WALLET, REVIEW.value)?.submission)
+            assertEquals(ExchangerAOrderLocal.Submission.State.BROADCASTING, durable.state)
+            assertEquals(TX_HASH, durable.transactionHash)
+            throw IOException("Connection closed during submit")
+        }
+
+        val quote = quote()
+        runCatching { subject.confirm(quote) }
+        val restored = reopened()
+        assertEquals(ExternalSwapOrderState.DepositSubmissionUnknown, restored.observeState(WALLET, REVIEW).first())
+        restored.confirm(quote)
+        assertEquals(1, signingRequests)
+        assertEquals(1, requests.size)
+        assertEquals(TX_HASH, orderDao.find(WALLET, REVIEW.value)?.submission?.transactionHash)
+    }
+
+    @Test
+    fun `an RPC error after broadcast stays unknown after restart and cannot repeat the transfer`() = runTest {
+        setup()
+        broadcast = { beforeBroadcast ->
+            beforeBroadcast(TX_HASH)
+            throw RpcException("Invalid transaction")
+        }
+        val quote = quote()
+        assertTrue(runCatching { subject.confirm(quote) }.exceptionOrNull() is RpcException)
+        val restored = reopened()
+        assertEquals(ExternalSwapOrderState.DepositSubmissionUnknown, restored.observeState(WALLET, REVIEW).first())
+        restored.confirm(quote)
+        assertEquals(1, signingRequests)
+        assertEquals(1, requests.size)
+        val durable = requireNotNull(orderDao.find(WALLET, REVIEW.value)?.submission)
+        assertEquals(ExchangerAOrderLocal.Submission.State.BROADCASTING, durable.state)
+        assertEquals(TX_HASH, durable.transactionHash)
+    }
+
+    @Test
+    fun `an older ready order is checked with the provider before an explicit deposit`() = runTest {
+        setup()
+        saveLegacyOrder()
+        status = statusResponse()
+        assertEquals(ExternalSwapOrderState.Created, subject.observeState(WALLET, REVIEW).first())
+        assertEquals(0, signingRequests)
+        assertEquals(0, statusRequests)
+        val differentPayAmount = quote(planksIn = 3_000_000_000.toBigInteger())
+        assertTrue(runCatching { subject.confirm(differentPayAmount) }.isFailure)
+        assertEquals(0, signingRequests)
+
+        subject.confirm(quote())
+        assertEquals(1, statusRequests)
+        assertTrue(requests.isEmpty())
+        assertEquals(1, signingRequests)
+        assertEquals(ExternalSwapOrderState.DepositSubmitted, subject.observeState(WALLET, REVIEW).first())
+    }
+
+    @Test
+    fun `an order removed during the status check is not signed or recreated`() = runTest {
+        setup()
+        saveLegacyOrder()
+        doAnswer {
+            orderDao.removeOrder(WALLET, REVIEW.value)
+            statusResponse()
+        }.`when`(source).orderStatus(ORDER_ID)
+
+        val failure = runCatching { subject.confirm(quote()) }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        assertEquals(0, signingRequests)
+        assertTrue(requests.isEmpty())
+        assertNull(orderDao.find(WALLET, REVIEW.value))
+    }
+
+    @Test
+    fun `a previous process that stopped before broadcast leaves an explicit retry available`() = runTest {
+        setup()
+        val oldOrder = saveLegacyOrder()
+        val reviewed = ExchangerAOrderLocal.ReviewedDeposit(
+            specifiedSide = ExchangerAOrderLocal.SpecifiedSide.RECEIVE,
+            requestedAmount = quote().requestedAmount,
+            amountLimit = 2_386_800_000.toBigInteger(),
+            feeAssetId = feeAsset.id,
+            feeAmount = submissionFee.amount,
+            confirmedAt = 1L,
+        )
+        val abandonedSigning = oldOrder.copy(
+            reviewedDeposit = reviewed,
+            submission = ExchangerAOrderLocal.Submission(ExchangerAOrderLocal.Submission.State.SIGNING, "previous-process", attempt = 1),
+        )
+        orderDao.update(abandonedSigning)
+        status = statusResponse()
+
+        assertEquals(ExternalSwapOrderState.Created, subject.observeState(WALLET, REVIEW).first())
+        assertEquals(0, signingRequests)
+        subject.confirm(quote())
+        assertEquals(1, signingRequests)
+        assertEquals(1, statusRequests)
+        assertTrue(requests.isEmpty())
+        assertEquals(2, orderDao.find(WALLET, REVIEW.value)?.submission?.attempt)
+    }
+
+    @Test
+    fun `an expired order with an abandoned signature clears the signing claim and blocks the deposit`() = runTest {
+        setup()
+        val savedOrder = saveLegacyOrder()
+        val abandonedSigning = ExchangerAOrderLocal.Submission(ExchangerAOrderLocal.Submission.State.SIGNING, "previous-process", attempt = 1)
+        orderDao.update(savedOrder.copy(submission = abandonedSigning))
+        status = statusResponse(state = "expired")
+        subject.confirm(quote())
+
+        assertEquals(1, statusRequests)
+        assertTrue(requests.isEmpty())
+        assertEquals(0, signingRequests)
+        assertNull(orderDao.find(WALLET, REVIEW.value)?.submission)
+        assertEquals(ExternalSwapOrderState.DepositBlocked, subject.observeState(WALLET, REVIEW).first())
+    }
+
+    @Test
+    fun `a deposit already observed by the provider blocks a second transfer`() = runTest {
+        setup()
+        saveLegacyOrder()
+        status = statusResponse(actualPayAmount = "0.01")
+
+        subject.confirm(quote())
+        reopened().confirm(quote())
+
+        assertEquals(ExternalSwapOrderState.DepositBlocked, subject.observeState(WALLET, REVIEW).first())
+        assertEquals(1, statusRequests)
+        assertEquals(0, signingRequests)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun `an unknown provider status leaves the same order available for an explicit retry`() = runTest {
+        setup()
+        val savedOrder = saveLegacyOrder()
+        status = statusResponse(state = "unknown")
+
+        assertTrue(runCatching { subject.confirm(quote()) }.exceptionOrNull() is IOException)
+        assertEquals(savedOrder, orderDao.find(WALLET, REVIEW.value))
+        assertEquals(0, signingRequests)
+
+        status = statusResponse()
+        reopened().confirm(quote())
+
+        assertEquals(2, statusRequests)
+        assertEquals(1, signingRequests)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun `a new provider estimate outside the restored review limit prevents a deposit`() = runTest {
+        setup()
+        saveLegacyOrder()
+        status = statusResponse(receiveAmount = "0.11")
+        subject.confirm(quote())
+
+        assertEquals(ExternalSwapOrderState.OutsideSwapLimits(BigDecimal("2.34"), BigDecimal("0.11")), subject.observeState(WALLET, REVIEW).first())
+        assertEquals(1, statusRequests)
+        assertEquals(0, signingRequests)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun `an accepted floating rate still cannot create a payout below the recipient minimum`() = runTest {
+        setup()
+        val receiveId = receive.fullId
+        `when`(assetsValidationContext.getExistentialDeposit(receiveId)).thenReturn(119_000_000.toBigInteger())
+        subject.confirm(quote())
+
+        assertEquals(1, requests.size)
+        assertEquals(0, signingRequests)
+        assertNull(orderDao.find(WALLET, REVIEW.value)?.created?.deposit)
+    }
+
+    private suspend fun saveLegacyOrder(): ExchangerAOrderLocal {
+        val attempt = ExchangerAOrderLocal(
+            metaId = WALLET,
+            reviewId = REVIEW.value,
+            payChainId = pay.chainId,
+            payAssetId = pay.id,
+            receiveChainId = receive.chainId,
+            receiveAssetId = receive.id,
+            payAmount = "2.34",
+            estimatedReceiveAmount = "0.12",
+            payoutAddress = receiveChain.addressOf(payoutId),
+            refundAddress = payChain.addressOf(refundId),
+        )
+        val deposit = ExchangerAOrderLocal.Deposit("awaiting_deposit", 30, payChain.addressOf(depositId))
+        val created = ExchangerAOrderLocal.Created(ORDER_ID, deposit, amounts = ExchangerAOrderLocal.Amounts("2.34", "0.118"))
+        val legacyOrder = attempt.copy(created = created)
+        assertTrue(orderDao.insertIfAbsent(legacyOrder))
+        return legacyOrder
+    }
+
+    private suspend fun assertOrderAccepted(direction: SwapDirection, payout: String) {
+        setup { response(it, receiveAmount = payout) }
+        subject.confirm(quote(direction = direction))
+
+        assertEquals(ExternalSwapOrderState.DepositSubmitted, subject.observeState(WALLET, REVIEW).first())
+        val created = requireNotNull(orderDao.find(WALLET, REVIEW.value)?.created)
+        assertEquals(ExchangerAOrderLocal.Amounts("2.34", payout), created.amounts)
+        assertEquals(payChain.addressOf(depositId), created.deposit?.depositAddress)
+        verify(termsPreferences).markAccepted(ExchangerAAssetExchange.EXCHANGE_ID)
+    }
+
+    private suspend fun assertOutsideSwapLimitsAfterReopening(direction: SwapDirection, payout: String) {
+        setup { response(it, receiveAmount = payout) }
+        val quote = quote(direction = direction)
+        subject.confirm(quote)
+
+        val restored = reopened()
+        val expected = ExternalSwapOrderState.OutsideSwapLimits(BigDecimal("2.34"), BigDecimal(payout))
+        assertEquals(expected, restored.observeState(WALLET, REVIEW).first())
+        restored.confirm(quote)
+
+        val created = requireNotNull(orderDao.find(WALLET, REVIEW.value)?.created)
+        assertEquals(ORDER_ID, created.orderId)
+        assertEquals(BlockReason.OUTSIDE_SWAP_LIMITS, created.blockReason)
+        assertEquals(ExchangerAOrderLocal.Amounts("2.34", payout), created.amounts)
+        assertNull(created.deposit)
+        assertEquals(0, signingRequests)
+        assertEquals(1, requests.size)
+        verifyNoInteractions(termsPreferences)
+    }
+
+    private suspend fun assertBlockedAfterReopening(reason: BlockReason) {
+        val quote = quote()
+        subject.confirm(quote)
+
+        val restored = reopened()
+        assertEquals(ExternalSwapOrderState.DepositBlocked, restored.observeState(WALLET, REVIEW).first())
+        restored.confirm(quote)
+
+        val created = requireNotNull(orderDao.find(WALLET, REVIEW.value)?.created)
+        assertEquals(ORDER_ID, created.orderId)
+        assertEquals(reason, created.blockReason)
+        assertNull(created.deposit)
+        assertNull(created.amounts)
+        assertEquals(0, signingRequests)
+        assertEquals(1, requests.size)
+        verifyNoInteractions(termsPreferences)
+    }
+
+    private suspend fun setup(create: (ExchangerAOrderRequest) -> ExchangerACreatedOrderRemote = { response(it) }) {
+        requests.clear()
+        val receiveId = receive.fullId
+        `when`(assetsValidationContextFactory.create(WALLET)).thenReturn(assetsValidationContext)
+        `when`(assetsValidationContext.getExistentialDeposit(receiveId)).thenReturn(BigInteger.ZERO)
+        `when`(assetsValidationContext.getAsset(receive)).thenReturn(receiveBalance)
+        `when`(receiveBalance.balanceCountedTowardsEDInPlanks).thenReturn(BigInteger.ZERO)
+        statusRequests = 0
+        signedAmounts.clear()
+        `when`(wallet.type).thenReturn(LightMetaAccount.Type.SECRETS)
+        `when`(wallet.id).thenReturn(WALLET)
+        `when`(payChain.id).thenReturn(pay.chainId)
+        `when`(receiveChain.id).thenReturn(receive.chainId)
+        `when`(payChain.addressPrefix).thenReturn(0)
+        `when`(receiveChain.addressPrefix).thenReturn(42)
+        `when`(chainRegistry.getChain(pay.chainId)).thenReturn(payChain)
+        `when`(chainRegistry.getChain(receive.chainId)).thenReturn(receiveChain)
+        `when`(accountRepository.getMetaAccount(WALLET)).thenReturn(wallet)
+        `when`(wallet.accountIdIn(payChain)).thenReturn(refundId)
+        `when`(wallet.accountIdIn(receiveChain)).thenReturn(payoutId)
+        doAnswer { invocation ->
+            val request = invocation.getArgument<ExchangerAOrderRequest>(0)
+            requests += request
+            create(request)
+        }.`when`(source).createOrder(any())
+        doAnswer {
+            statusRequests++
+            status ?: statusResponse(requests.last().payAmount)
+        }.`when`(source).orderStatus(ORDER_ID)
+        doAnswer { invocation ->
+            signedAmounts += invocation.getArgument<BigInteger>(4)
+            assertEquals(wallet, invocation.getArgument<MetaAccount>(0))
+            assertEquals(payChain, invocation.getArgument<Chain>(1))
+            assertEquals(pay, invocation.getArgument<Chain.Asset>(2))
+            assertEquals(payChain.addressOf(depositId), invocation.getArgument<String>(3))
+            val fee = invocation.getArgument<SubmissionFee>(5)
+            assertEquals(submissionFee.asset, fee.asset)
+            assertEquals(submissionFee.amount, fee.amount)
+            val beforeBroadcast = invocation.getArgument<suspend (String) -> Unit>(6)
+            runBlocking { broadcast(beforeBroadcast) }
+        }.`when`(depositSender).submit(any(), any(), any(), any(), any(), any(), any())
+    }
+
+    private fun statusResponse(
+        payAmount: String = "2.34",
+        receiveAmount: String = "0.118",
+        state: String = "awaiting_deposit",
+        actualPayAmount: String? = null,
+    ) = ExchangerAOrderStatusRemote(
+        orderId = ORDER_ID,
+        state = state,
+        pollAfterSeconds = 30,
+        payAmount = ExchangerAOrderStatusRemote.Amount(payAmount, actual = actualPayAmount),
+        receiveAmount = ExchangerAOrderStatusRemote.Amount(receiveAmount, actual = null),
+        depositAddress = payChain.addressOf(depositId),
+        payoutAddress = receiveChain.addressOf(payoutId),
+        refundAddress = payChain.addressOf(refundId),
+        depositTxHash = null,
+        payoutTxHash = null,
+        refund = ExchangerAOrderStatusRemote.Refund(null, null),
+        createdAt = null,
+        updatedAt = null,
+    )
+
+    private fun reopened(): ExternalSwapOrderInteractor {
+        val repository = ExchangerAOrderRepository(source, orderDao, amountConstraints)
+        return ExternalSwapOrderInteractor(
+            accountRepository,
+            chainRegistry,
+            repository,
+            depositSender,
+            assetsValidationContextFactory,
+            termsPreferences,
+        )
+    }
+
+    private fun response(
+        request: ExchangerAOrderRequest,
+        state: String = "awaiting_deposit",
+        amount: String = request.payAmount,
+        receiveAmount: String = "0.118",
+        deposit: String = payChain.addressOf(depositId),
+        payout: String = request.payoutAddress,
+    ) = ExchangerACreatedOrderRemote(
+        orderId = ORDER_ID,
+        state = state,
+        pollAfterSeconds = 30,
+        depositAddress = deposit,
+        payAmount = amount,
+        receiveAmount = receiveAmount,
+        payoutAddress = payout,
+        refundAddress = request.refundAddress,
+    )
+
+    private fun quote(
+        planksIn: BigInteger = BigInteger("2340000000"),
+        mixed: Boolean = false,
+        direction: SwapDirection = SwapDirection.SPECIFIED_OUT,
+    ): SwapQuote {
+        val planksOut = BigInteger("120000000")
+        val edge = mock(SwapGraphEdge::class.java)
+        `when`(edge.exchangeId).thenReturn(ExchangerAAssetExchange.EXCHANGE_ID)
+        val from = pay.fullId
+        val to = receive.fullId
+        `when`(edge.from).thenReturn(from)
+        `when`(edge.to).thenReturn(to)
+        val external = when (direction) {
+            SwapDirection.SPECIFIED_IN -> QuotedEdge(planksIn, planksOut, edge)
+            SwapDirection.SPECIFIED_OUT -> QuotedEdge(planksOut, planksIn, edge)
+        }
+        val path = if (mixed) {
+            val preceding = mock(SwapGraphEdge::class.java)
+            `when`(preceding.from).thenReturn(from)
+            `when`(preceding.to).thenReturn(from)
+            `when`(preceding.exchangeId).thenReturn("on-chain")
+            listOf(QuotedEdge(planksIn, planksIn, preceding), external)
+        } else {
+            listOf(external)
+        }
+        return SwapQuote(
+            amountIn = ChainAssetWithAmount(pay, planksIn),
+            amountOut = ChainAssetWithAmount(receive, planksOut),
+            requestedAmount = when (direction) {
+                SwapDirection.SPECIFIED_IN -> planksIn
+                SwapDirection.SPECIFIED_OUT -> planksOut + BigInteger.ONE
+            },
+            priceImpact = Fraction.ZERO,
+            executionEstimate = null,
+            quotedPath = QuotedPath(direction, path, PathRoughFeeEstimation.zero(), planksOut),
+            direction = direction,
+        )
+    }
+
+    private suspend fun ExternalSwapOrderInteractor.confirm(quote: SwapQuote, attemptId: OrderAttemptId = REVIEW) {
+        val edge = quote.quotedPath.path.last()
+        val reviewedLimit = SwapLimit(quote.direction, edge.quotedAmount, 2.percents, edge.quote)
+        submitDeposit(WALLET, attemptId, quote, reviewedLimit, submissionFee)
+    }
+
+    private fun asset(chainId: String, id: Int) = Chain.Asset(
+        icon = null,
+        id = id,
+        priceId = null,
+        chainId = chainId,
+        symbol = TokenSymbol(chainId),
+        precision = 9.asPrecision(),
+        buyProviders = emptyMap(),
+        sellProviders = emptyMap(),
+        staking = emptyList(),
+        type = Chain.Asset.Type.Native,
+        source = Chain.Asset.Source.DEFAULT,
+        name = chainId,
+    )
+
+    private class InMemoryOrders : ExchangerAOrderDao() {
+        private val rows = mutableMapOf<Pair<Long, String>, MutableStateFlow<ExchangerAOrderLocal?>>()
+        var failUpdate = false
+        val failedSubmissionWrites = mutableListOf<ExchangerAOrderLocal.Submission.State>()
+
+        private fun row(metaId: Long, reviewId: String) = rows.getOrPut(metaId to reviewId) { MutableStateFlow(null) }
+
+        override suspend fun find(metaId: Long, reviewId: String) = row(metaId, reviewId).value
+
+        override fun observe(metaId: Long, reviewId: String): Flow<ExchangerAOrderLocal?> = row(metaId, reviewId)
+
+        override suspend fun insertRow(order: ExchangerAOrderLocal): Long =
+            if (row(order.metaId, order.reviewId).compareAndSet(null, order)) 1L else -1L
+
+        override suspend fun updateRow(order: ExchangerAOrderLocal): Int {
+            if (failUpdate) {
+                order.submission?.let { failedSubmissionWrites += it.state }
+                throw IOException("Save failed")
+            }
+            val storedOrder = row(order.metaId, order.reviewId)
+            if (storedOrder.value == null) return 0
+
+            storedOrder.value = order
+            return 1
+        }
+
+        override suspend fun updateSignedSubmission(metaId: Long, reviewId: String, signedHash: String, newState: Submission.State): Int {
+            val order = find(metaId, reviewId) ?: return 0
+            val submission = order.submission ?: return 0
+            return updateRow(order.copy(submission = submission.copy(state = newState, transactionHash = signedHash)))
+        }
+
+        override suspend fun updateSubmissionStateRow(metaId: Long, reviewId: String, newState: Submission.State): Int {
+            val order = find(metaId, reviewId) ?: return 0
+            val submission = order.submission ?: return 0
+            return updateRow(order.copy(submission = submission.copy(state = newState)))
+        }
+
+        override suspend fun deletePendingAttempt(metaId: Long, reviewId: String) {
+            if (find(metaId, reviewId)?.created == null) removeOrder(metaId, reviewId)
+        }
+
+        fun removeOrder(metaId: Long, reviewId: String) {
+            row(metaId, reviewId).value = null
+        }
+    }
+
+    private companion object {
+        const val WALLET = 17L
+        val REVIEW = OrderAttemptId.fromString("review")
+        const val ORDER_ID = "0123456789abcd"
+        const val TX_HASH = "0x000000000000000000000000000000000000000000000000000000000000beef"
+    }
+}

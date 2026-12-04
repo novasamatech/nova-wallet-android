@@ -11,13 +11,16 @@ import io.novafoundation.nova.analytics.SlippageBucket
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.address.AddressModel
 import io.novafoundation.nova.common.base.BaseViewModel
+import io.novafoundation.nova.common.base.errors.shouldIgnore
 import io.novafoundation.nova.common.mixin.api.Validatable
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.combineToPair
+import io.novafoundation.nova.common.utils.formatting.toStripTrailingZerosString
 import io.novafoundation.nova.common.utils.launchUnit
 import io.novafoundation.nova.common.utils.Event
 import io.novafoundation.nova.common.utils.sendEvent
 import io.novafoundation.nova.common.utils.singleReplaySharedFlow
+import io.novafoundation.nova.common.utils.withTokenSymbol
 import io.novafoundation.nova.common.validation.TransformedFailure
 import io.novafoundation.nova.common.validation.ValidationExecutor
 import io.novafoundation.nova.common.validation.ValidationFlowActions
@@ -36,6 +39,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapOperationSubmissionException
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapRestrictionKind
 import io.novafoundation.nova.feature_swap_api.domain.model.toExecuteArgs
 import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.launchPriceDifferenceDescription
 import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.launchSlippageDescription
@@ -46,11 +50,18 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.swapRateDescriptionM
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
+import io.novafoundation.nova.feature_swap_impl.domain.swap.DelayedSwapDepositException
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrderInteractor
+import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrderState
+import io.novafoundation.nova.feature_swap_impl.domain.swap.WatchOnlySwapOrderException
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapDustCheckFee
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
-import io.novafoundation.nova.feature_swap_impl.domain.validation.toSwapState
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.reviewedSwapLimit
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toSwapState
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SlippageAlertMixinFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.toSwapFailureReason
@@ -66,8 +77,13 @@ import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Ba
 import io.novafoundation.nova.feature_wallet_api.domain.ArbitraryAssetUseCase
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.FeeLoaderMixinV2
+import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
+import io.novafoundation.nova.feature_wallet_api.presentation.model.fullChainAssetId
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
+import io.novafoundation.nova.runtime.multiNetwork.assetOrNull
+import java.math.BigDecimal
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -109,7 +125,7 @@ class SwapConfirmationViewModel(
     private val tokenRepository: TokenRepository,
     private val externalActions: ExternalActions.Presentation,
     private val operationLoader: SwapOperationLoader,
-    private val operationPayload: SwapOperationPayload,
+    confirmationPayload: SwapConfirmationPayload,
     private val operationMapper: SwapOperationPayloadMapper,
     private val feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
     private val descriptionBottomSheetLauncher: DescriptionBottomSheetLauncher,
@@ -121,6 +137,7 @@ class SwapConfirmationViewModel(
     private val analyticsService: AnalyticsService,
     private val usdRateRepository: UsdRateRepository,
     private val termsPreferences: SwapTermsPreferences,
+    private val orderInteractor: ExternalSwapOrderInteractor,
 ) : BaseViewModel(),
     Retriable by operationLoader,
     ExternalActions by externalActions,
@@ -129,6 +146,10 @@ class SwapConfirmationViewModel(
     ExtrinsicNavigationWrapper by extrinsicNavigationWrapper {
 
     private val swapFlowScope = viewModelScope
+
+    private val operationPayload = confirmationPayload.operation
+
+    private val orderAttemptId = OrderAttemptId.fromString(confirmationPayload.orderAttemptId)
 
     private val confirmationStateFlow = singleReplaySharedFlow<SwapConfirmationState>()
 
@@ -188,10 +209,48 @@ class SwapConfirmationViewModel(
 
     private val agreedForReview = MutableStateFlow(false)
 
+    private val regionUnavailable = MutableStateFlow(false)
+
     internal val showTermsEvent = MutableLiveData<Event<Unit>>()
 
-    val confirmButtonState = combine(operationLoader.loading, confirmationStateFlow, validationInProgress, agreedForReview) { loading, state, busy, agreed ->
-        state.swapQuote.confirmationAction(agreed, termsPreferences).buttonState(loading, busy)
+    private val orderState = if (operationPayload.quote.isDirectExternalOrder()) {
+        orderInteractor.observeState(operationPayload.metaAccountId, orderAttemptId)
+    } else {
+        flowOf(ExternalSwapOrderState.NotStarted)
+    }.shareInBackground()
+
+    // TODO(NW-2503): Once Swap Execution shows order progress, remove those messages from Review and keep errors that occur before navigation visible here.
+    val orderMessage = combine(orderState, _validationInProgress, regionUnavailable) { order, busy, refused ->
+        when (order) {
+            ExternalSwapOrderState.NotStarted, ExternalSwapOrderState.CreationPending -> when {
+                refused -> resourceManager.getString(R.string.swap_region_unavailable)
+                order == ExternalSwapOrderState.CreationPending && !busy -> resourceManager.getString(R.string.swap_order_creation_unknown)
+                else -> null
+            }
+            ExternalSwapOrderState.Created -> when {
+                refused -> resourceManager.getString(R.string.swap_region_unavailable)
+                busy -> null
+                else -> resourceManager.getString(R.string.swap_order_deposit_pending)
+            }
+            ExternalSwapOrderState.DepositSigning -> resourceManager.getString(R.string.swap_order_deposit_signing)
+            ExternalSwapOrderState.DepositSubmissionUnknown -> resourceManager.getString(R.string.swap_order_deposit_unknown)
+            ExternalSwapOrderState.DepositSubmitted -> resourceManager.getString(R.string.swap_order_deposit_submitted)
+            ExternalSwapOrderState.DepositRejected -> resourceManager.getString(R.string.swap_order_deposit_rejected)
+            ExternalSwapOrderState.DepositBlocked -> resourceManager.getString(R.string.swap_order_deposit_blocked)
+            is ExternalSwapOrderState.OutsideSwapLimits -> resourceManager.getString(
+                R.string.swap_order_outside_limits,
+                formatOrderAmount(order.payAmount, operationPayload.quote.assetIn),
+                formatOrderAmount(order.receiveAmount, operationPayload.quote.assetOut)
+            )
+        }
+    }.distinctUntilChanged()
+
+    private val confirmationAction = combine(confirmationStateFlow, agreedForReview, regionUnavailable) { state, agreed, refused ->
+        state.swapQuote.confirmationAction(agreed, termsPreferences, regionUnavailable = refused)
+    }
+
+    val confirmButtonState = combine(operationLoader.loading, confirmationAction, validationInProgress, orderState) { loading, action, busy, order ->
+        action.buttonState(loading, busy, order)
     }
 
     val swapDetails = confirmationStateFlow.map {
@@ -263,12 +322,15 @@ class SwapConfirmationViewModel(
 
     fun confirmButtonClicked() {
         val quote = confirmationStateFlow.replayCache.lastOrNull()?.swapQuote ?: return
-        val action = quote.confirmationAction(agreedForReview.value, termsPreferences)
-        if (action.buttonState(operationLoader.loading.value, _validationInProgress.value || updatingQuote.value) != ButtonState.NORMAL) return
+        val order = orderState.replayCache.lastOrNull() ?: return
+        val action = quote.confirmationAction(agreedForReview.value, termsPreferences, regionUnavailable = regionUnavailable.value)
+        if (action.buttonState(operationLoader.loading.value, _validationInProgress.value || updatingQuote.value, order) != ButtonState.NORMAL) return
 
+        // TODO(NW-2529): With mixed routes, keep SHOW_TERMS and CREATE_SWAP_OPERATION here and open Swap Execution for the prepared operation.
         when (action) {
             SwapConfirmationAction.SHOW_TERMS -> showTermsEvent.sendEvent()
-            SwapConfirmationAction.EXECUTE -> validateAndExecuteSwap()
+            SwapConfirmationAction.SUBMIT_DEPOSIT -> validateSwap(::submitExternalDeposit)
+            SwapConfirmationAction.EXECUTE -> validateSwap(::executeSwap)
             SwapConfirmationAction.UNAVAILABLE -> Unit
         }
     }
@@ -279,20 +341,20 @@ class SwapConfirmationViewModel(
         if (quote.hasExternalStep) confirmButtonClicked()
     }
 
-    private fun validateAndExecuteSwap() {
+    private fun validateSwap(onValid: (SwapPayload) -> Unit) {
         _validationInProgress.value = true
         confirmedAt = System.currentTimeMillis()
 
         launch {
             val validationSystem = swapInteractor.validationSystem(operationPayload.metaAccountId)
-            val payload = getValidationPayload()
+            val payload = getSwapPayload()
 
             validationExecutor.requireValid(
                 validationSystem = validationSystem,
                 payload = payload,
                 progressConsumer = _validationInProgress.progressConsumer(),
                 validationFailureTransformerCustom = ::formatValidationFailure,
-                block = ::executeSwap
+                block = onValid
             )
         }
     }
@@ -302,7 +364,8 @@ class SwapConfirmationViewModel(
     private var confirmed = false
 
     override fun onCleared() {
-        if (!confirmed) {
+        val directOrderNotStarted = orderState.replayCache.lastOrNull() == ExternalSwapOrderState.NotStarted
+        if (!confirmed && (!operationPayload.quote.isDirectExternalOrder() || directOrderNotStarted)) {
             analyticsService.track(AnalyticsEvent.SwapAbandoned(SwapStage.CONFIRM))
         }
 
@@ -310,10 +373,42 @@ class SwapConfirmationViewModel(
     }
 
     private suspend fun currentOperationPayload(): SwapOperationPayload {
-        return operationMapper.toPayload(getValidationPayload().toSwapState(), operationPayload.metaAccountId, operationPayload.returnToTab)
+        return operationMapper.toPayload(getSwapPayload().toSwapState(), operationPayload.metaAccountId, operationPayload.returnToTab)
     }
 
-    private fun executeSwap(validPayload: SwapValidationPayload) = launchUnit {
+    private suspend fun formatOrderAmount(amount: BigDecimal, asset: AssetPayload): String {
+        val formattedAmount = amount.toStripTrailingZerosString()
+        val symbol = chainRegistry.assetOrNull(asset.fullChainAssetId)?.symbol ?: return formattedAmount
+        return formattedAmount.withTokenSymbol(symbol)
+    }
+
+    private fun submitExternalDeposit(validPayload: SwapPayload) = launchUnit {
+        confirmed = true
+        trackSwapConfirmed()
+        try {
+            orderInteractor.submitDeposit(
+                metaAccountId = operationPayload.metaAccountId,
+                attemptId = orderAttemptId,
+                quote = validPayload.swapQuote,
+                reviewedLimit = validPayload.reviewedSwapLimit(),
+                fee = validPayload.fee.initialSubmissionFee,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: SwapRegionUnavailableException) {
+            regionUnavailable.value = true
+        } catch (_: WatchOnlySwapOrderException) {
+            showError(resourceManager.getString(R.string.account_watch_key_missing_description))
+        } catch (_: DelayedSwapDepositException) {
+            showError(resourceManager.getString(R.string.swap_order_deposit_requires_immediate_signing))
+        } catch (error: Exception) {
+            if (!shouldIgnore(error)) showError(resourceManager.getString(R.string.swap_order_submission_error))
+        } finally {
+            _validationInProgress.value = false
+        }
+    }
+
+    private fun executeSwap(validPayload: SwapPayload) = launchUnit {
         confirmed = true
 
         trackSwapConfirmed()
@@ -399,7 +494,7 @@ class SwapConfirmationViewModel(
         }
     }
 
-    private suspend fun getValidationPayload(): SwapValidationPayload {
+    private suspend fun getSwapPayload(): SwapPayload {
         val confirmationState = confirmationStateFlow.first()
         val dustCheckFee = if (maxActionFlow.value == MaxAction.ACTIVE) {
             maxActionProvider.dustCheckFeeFor(confirmationState.swapQuote)
@@ -407,7 +502,7 @@ class SwapConfirmationViewModel(
             confirmationState.reviewedDustCheckFee
         }
 
-        return SwapValidationPayload(
+        return SwapPayload(
             swapQuote = confirmationState.swapQuote,
             fee = confirmationState.fee,
             slippage = slippageFlow.first(),
@@ -418,8 +513,12 @@ class SwapConfirmationViewModel(
 
     private fun formatValidationFailure(
         status: ValidationStatus.NotValid<SwapValidationFailure>,
-        actions: ValidationFlowActions<SwapValidationPayload>
+        actions: ValidationFlowActions<SwapPayload>
     ): TransformedFailure {
+        if (status.reason == SwapValidationFailure.RegionUnavailable) {
+            regionUnavailable.value = true
+            return TransformedFailure.Handled
+        }
         return mapSwapValidationFailureToUI(
             resourceManager,
             status,
@@ -461,6 +560,7 @@ class SwapConfirmationViewModel(
     }
 
     private fun calculateQuote(newSwapQuoteArgs: SwapQuoteArgs) {
+        if (regionUnavailable.value) return
         quoteUpdateJob?.cancel()
         updatingQuote.value = true
         quoteUpdateJob = launch {
@@ -478,7 +578,11 @@ class SwapConfirmationViewModel(
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 maxActionFlow.value = MaxAction.DISABLED
-                showError(resourceManager.getString(R.string.common_undefined_error_message))
+                if (error is SwapRegionUnavailableException) {
+                    regionUnavailable.value = true
+                } else {
+                    showError(resourceManager.getString(R.string.common_undefined_error_message))
+                }
             }
             updatingQuote.value = false
         }
@@ -489,6 +593,9 @@ class SwapConfirmationViewModel(
             val swapState = initialSwapState.first()
 
             val swapQuote = swapState.quote
+            if (swapQuote.quotedPath.path.any { it.edge.restrictionKind.value == SwapRestrictionKind.REGION }) {
+                regionUnavailable.value = true
+            }
 
             val assetIn = swapQuote.assetIn
             val assetOut = swapQuote.assetOut

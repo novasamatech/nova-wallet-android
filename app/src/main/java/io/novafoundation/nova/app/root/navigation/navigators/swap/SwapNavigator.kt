@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.onEach
 
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationFragment
+import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionFragment
 import io.novafoundation.nova.feature_swap_impl.presentation.route.SwapRouteFragment
 import io.novafoundation.nova.feature_swap_impl.presentation.fee.SwapFeeFragment
@@ -39,9 +40,9 @@ class SwapNavigator(
             .navigateInFirstAttachedContext()
     }
 
-    override fun openSwapConfirmation(payload: SwapOperationPayload) {
+    override fun openSwapConfirmation(payload: SwapConfirmationPayload) {
         navigationBuilder().action(R.id.action_open_swap_confirmation)
-            .setArgs(SwapConfirmationFragment.getBundle(payload))
+            .setArgs(SwapConfirmationFragment.createPayload(payload))
             .navigateInFirstAttachedContext()
     }
 

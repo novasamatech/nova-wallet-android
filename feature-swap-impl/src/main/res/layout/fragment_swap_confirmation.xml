@@ -152,6 +152,17 @@
         </LinearLayout>
     </ScrollView>
 
+    <TextView
+        android:id="@+id/swapConfirmationOrderMessage"
+        style="@style/TextAppearance.NovaFoundation.Regular.Footnote.Secondary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginBottom="8dp"
+        android:accessibilityLiveRegion="polite"
+        android:gravity="center"
+        android:visibility="gone" />
+
     <io.novafoundation.nova.common.view.PrimaryButton
         android:id="@+id/swapConfirmationButton"
         android:layout_width="match_parent"

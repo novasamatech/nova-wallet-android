@@ -4,7 +4,7 @@ import io.novafoundation.nova.common.validation.ValidationStatus
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapDustCheckFee
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure.TooSmallRemainingBalance
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.validation.validations.SwapDoNotLooseAssetInDustValidation
 import io.novafoundation.nova.feature_wallet_api.domain.model.Asset
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetWithAmount
@@ -28,7 +28,7 @@ class SwapDustValidationTest {
 
     private val fee = mock(SwapFee::class.java)
 
-    private val payload = mock(SwapValidationPayload::class.java)
+    private val payload = mock(SwapPayload::class.java)
 
     private val validation = SwapDoNotLooseAssetInDustValidation(context)
 
