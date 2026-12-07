@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.novafoundation.nova.core_db.AppDatabase
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
 import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal.State
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.BlockReason
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.ReviewedDeposit
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.SpecifiedSide
@@ -111,7 +112,7 @@ class ExchangerAOrderDaoTest {
         )
         assertTrue(dao.insertIfAbsent(order))
         val status = ExchangerAOrderStatusLocal(
-            orderId = "provider-id", state = "completed", depositClosed = true, pollAfterSeconds = null,
+            orderId = "provider-id", state = State.COMPLETED, depositClosed = true, pollAfterSeconds = null,
             expectedPayAmount = "1.5", expectedReceiveAmount = "0.011", actualPayAmount = "1.5", actualReceiveAmount = "0.012",
             refundAmount = null, depositTxHash = "deposit", payoutTxHash = "payout", refundTxHash = null, createdAt = 10, updatedAt = 20
         )
@@ -120,7 +121,7 @@ class ExchangerAOrderDaoTest {
         open()
 
         assertEquals(status, dao.findWithStatus(owner, order.reviewId)?.status)
-        assertTrue(dao.unfinishedAttempts(listOf("completed")).isEmpty())
+        assertTrue(dao.unfinishedAttempts(listOf(State.COMPLETED)).isEmpty())
         assertTrue(runCatching { dao.recordSignedHash(owner, order.reviewId, "another-deposit") }.isFailure)
         assertNull(dao.find(owner, order.reviewId)?.submission?.transactionHash)
 
@@ -130,6 +131,39 @@ class ExchangerAOrderDaoTest {
             it.getInt(0)
         }
         assertEquals(0, count)
+    }
+
+    @Test
+    fun legacyStatesDecodeFilterAndKeepCanonicalStorageEncoding() = runBlocking {
+        val owner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
+        val legacyStates = mapOf("completed" to State.COMPLETED, "future_state" to State.UNKNOWN, "COMPLETED" to State.UNKNOWN)
+        for (storedState in legacyStates.keys) {
+            val order = attempt(owner).copy(reviewId = storedState, created = readyOrder().copy(orderId = storedState))
+            assertTrue(dao.insertIfAbsent(order))
+            db.openHelper.writableDatabase.execSQL(
+                "INSERT INTO exchanger_a_order_statuses(orderId, state, depositClosed) VALUES (?, ?, 0)",
+                arrayOf(storedState, storedState)
+            )
+        }
+        db.close()
+        open()
+
+        for ((storedState, state) in legacyStates) {
+            val order = requireNotNull(dao.findWithStatus(owner, storedState))
+            assertEquals(state, order.status?.state)
+        }
+        val unfinished = setOf(ExchangerAOrderDao.AttemptId(owner, "future_state"), ExchangerAOrderDao.AttemptId(owner, "COMPLETED"))
+        assertEquals(unfinished, dao.unfinishedAttempts(listOf(State.COMPLETED)).toSet())
+
+        val unknownStatus = requireNotNull(dao.findWithStatus(owner, "COMPLETED")?.status)
+        dao.saveStatus(unknownStatus.copy(state = State.COMPLETED))
+        db.openHelper.readableDatabase.query(
+            "SELECT state FROM exchanger_a_order_statuses WHERE orderId = ?",
+            arrayOf("COMPLETED")
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("completed", cursor.getString(0))
+        }
     }
 
     @Test
@@ -202,7 +236,7 @@ class ExchangerAOrderDaoTest {
 
     private fun readyOrder() = ExchangerAOrderLocal.Created(
         orderId = "provider-id",
-        deposit = ExchangerAOrderLocal.Deposit("awaiting_deposit", 10, "deposit-address"),
+        deposit = ExchangerAOrderLocal.Deposit(10, "deposit-address"),
         amounts = ExchangerAOrderLocal.Amounts("1.5", "0.012"),
     )
 

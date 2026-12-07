@@ -25,14 +25,14 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 
-class DepositTransferHistoryTest {
+class DepositTransferStatusSourceTest {
 
     private val blockApi = mock(DepositBlockApi::class.java)
     private val chainRegistry = mock(ChainRegistry::class.java)
     private val rpcCalls = mock(RpcCalls::class.java)
     private val sources = mock(AssetSourceRegistry::class.java)
     private val history = mock(AssetHistory::class.java)
-    private val subject = DepositTransferHistory(blockApi, chainRegistry, rpcCalls, sources)
+    private val subject = DepositTransferStatusSource(blockApi, chainRegistry, rpcCalls, sources)
     private val chain = mock(Chain::class.java)
     private val asset = mock(Chain.Asset::class.java)
     private val order = mock(ExternalSwapExecution::class.java)
@@ -44,7 +44,7 @@ class DepositTransferHistoryTest {
     fun `missing index entry makes no claim about the deposit`() = runTest {
         stubOrder()
         index()
-        assertNull(subject.finalizedTransfer(order, "hash"))
+        assertNull(subject.findFinalizedStatus(order, "hash"))
         verifyNoInteractions(rpcCalls, history)
     }
 
@@ -52,7 +52,7 @@ class DepositTransferHistoryTest {
     fun `a block above the finalized head cannot settle the deposit`() = runTest {
         stubOrder()
         index(101)
-        assertNull(subject.finalizedTransfer(order, "hash"))
+        assertNull(subject.findFinalizedStatus(order, "hash"))
         verifyNoInteractions(history)
     }
 
@@ -71,8 +71,8 @@ class DepositTransferHistoryTest {
             update(token = otherAsset),
         )
         `when`(history.fetchOperationsForBalanceChange(chain, asset, "canonical", sender)).thenReturn(unrelated, unrelated + update())
-        assertNull(subject.finalizedTransfer(order, "hash"))
-        assertEquals(Operation.Status.COMPLETED, subject.finalizedTransfer(order, "hash"))
+        assertNull(subject.findFinalizedStatus(order, "hash"))
+        assertEquals(Operation.Status.COMPLETED, subject.findFinalizedStatus(order, "hash"))
     }
 
     private fun update(

@@ -10,7 +10,7 @@ import io.novafoundation.nova.feature_deep_linking.presentation.handling.common.
 import io.novafoundation.nova.feature_deep_linking.presentation.handling.common.formatDeepLinkHandlingException
 import io.novafoundation.nova.app.root.presentation.requestBusHandler.CompoundRequestBusHandler
 import io.novafoundation.nova.common.base.BaseViewModel
-import io.novafoundation.nova.common.interfaces.ExternalServiceInitializer
+import io.novafoundation.nova.common.interfaces.AppInitializer
 import io.novafoundation.nova.common.mixin.api.NetworkStateMixin
 import io.novafoundation.nova.common.mixin.api.NetworkStateUi
 import io.novafoundation.nova.common.resources.ResourceManager
@@ -57,7 +57,7 @@ class RootViewModel(
     private val rootScope: RootScope,
     private val compoundRequestBusHandler: CompoundRequestBusHandler,
     private val pushNotificationsInteractor: PushNotificationsInteractor,
-    private val externalServiceInitializer: ExternalServiceInitializer,
+    private val appInitializer: AppInitializer,
     private val actionBottomSheetLauncher: ActionBottomSheetLauncher,
     private val toastMessageManager: ToastMessageManager,
     private val dialogMessageManager: DialogMessageManager,
@@ -121,7 +121,7 @@ class RootViewModel(
 
         handlePendingDeepLink()
 
-        externalServiceInitializer.initialize()
+        appInitializer.initialize()
 
         multisigPushNotificationsAlertMixin.subscribeToShowAlert()
 

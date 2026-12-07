@@ -45,7 +45,7 @@ abstract class ExchangerAOrderDao {
             WHERE o.created_orderId IS NOT NULL AND (s.state IS NULL OR s.state NOT IN (:finalStates))
             AND (o.submission_state IS NULL OR o.submission_state != 'REJECTED')"""
     )
-    abstract suspend fun unfinishedAttempts(finalStates: List<String>): List<AttemptId>
+    abstract suspend fun unfinishedAttempts(finalStates: List<ExchangerAOrderStatusLocal.State>): List<AttemptId>
 
     data class AttemptId(val metaId: Long, val reviewId: String)
 

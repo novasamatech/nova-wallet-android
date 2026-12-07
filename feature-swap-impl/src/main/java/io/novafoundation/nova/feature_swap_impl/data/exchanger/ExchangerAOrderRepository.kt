@@ -7,6 +7,7 @@ import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.ReviewedDeposit
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.SpecifiedSide
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Submission
+import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal.State
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
@@ -58,7 +59,7 @@ class ExchangerAOrderRepository @Inject constructor(
             if (status == current.status) return@runInTransaction
 
             orderDao.saveStatus(status)
-            if (status.state == "completed") {
+            if (status.state == State.COMPLETED) {
                 showReceivedAssetUseCase.onOwnFundsReceivedByWallet(key.metaAccountId, currentExecution.receiveAsset)
             }
         }

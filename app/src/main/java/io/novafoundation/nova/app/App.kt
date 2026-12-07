@@ -3,10 +3,6 @@ package io.novafoundation.nova.app
 import android.app.Application
 import android.content.Context
 import android.content.res.Configuration
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ProcessLifecycleOwner
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import com.reown.android.Core
 import com.reown.android.CoreClient
 import com.reown.android.relay.ConnectionType
@@ -21,9 +17,7 @@ import io.novafoundation.nova.common.resources.LanguagesHolder
 import io.novafoundation.nova.common.utils.coroutines.RootScope
 import io.novafoundation.nova.feature_deep_linking.presentation.handling.branchIo.BranchIOLinkHandler
 import io.novafoundation.nova.feature_wallet_connect_impl.BuildConfig
-import io.novafoundation.nova.feature_swap_api.di.SwapFeatureApi
 import javax.inject.Inject
-import kotlinx.coroutines.launch
 
 private const val WC_REDIRECT_URL = "novawallet://request"
 
@@ -66,12 +60,6 @@ open class App : Application(), FeatureContainer {
         BranchIOLinkHandler.Initializer.init(this)
 
         initializeWalletConnect()
-        val process = ProcessLifecycleOwner.get()
-        process.lifecycleScope.launch {
-            process.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                getFeature<SwapFeatureApi>(SwapFeatureApi::class.java).swapExecutionTracking.trackWhileForeground()
-            }
-        }
     }
 
     override fun <T> getFeature(key: Class<*>): T {

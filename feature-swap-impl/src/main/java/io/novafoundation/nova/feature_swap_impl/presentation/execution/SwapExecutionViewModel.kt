@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.flow
 import io.novafoundation.nova.runtime.repository.ChainStateRepository
 import io.novafoundation.nova.runtime.repository.expectedBlockTime
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.canClose
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState.Status
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
@@ -65,6 +66,7 @@ import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Ba
 import io.novafoundation.nova.runtime.multiNetwork.chainWithAsset
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -112,6 +114,11 @@ class SwapExecutionViewModel internal constructor(
             }
         }
         is SwapExecutionPayload.OnChain -> emptyFlow()
+    }.shareWhileSubscribed()
+
+    private val canClose = when (payload) {
+        is SwapExecutionPayload.OnChain -> flowOf(false)
+        is SwapExecutionPayload.External -> externalProgress.map { it.canClose }
     }
 
     private val swapStateFlow = when (payload) {
@@ -215,7 +222,7 @@ class SwapExecutionViewModel internal constructor(
 
     internal fun externalResultClicked(action: ExternalSwapExecutionModel.Action) {
         when (action) {
-            is ExternalSwapExecutionModel.Action.ViewToken -> router.openReceivedAsset(operationPayload.quote.assetOut)
+            is ExternalSwapExecutionModel.Action.ViewToken -> router.openAssetDetails(operationPayload.quote.assetOut)
             ExternalSwapExecutionModel.Action.ContactSupport -> externalActions.showBrowser("https://support.changenow.io/hc/en-us/requests/new")
             ExternalSwapExecutionModel.Action.Retry -> {
                 val quote = operationPayload.quote
@@ -242,6 +249,10 @@ class SwapExecutionViewModel internal constructor(
         val retrySwapPayload = retrySwapPayload(failedStep)
 
         router.openRetrySwap(retrySwapPayload)
+    }
+
+    fun backClicked() = launchUnit {
+        if (canClose.first()) doneClicked()
     }
 
     fun doneClicked() {

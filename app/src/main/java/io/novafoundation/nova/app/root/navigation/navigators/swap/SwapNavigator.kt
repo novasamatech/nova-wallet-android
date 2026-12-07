@@ -42,8 +42,8 @@ class SwapNavigator(
             .navigateInFirstAttachedContext()
     }
 
-    override fun openReceivedAsset(asset: AssetPayload) {
-        commonDelegate.openAssetDetailsFromDeepLink(asset)
+    override fun openAssetDetails(assetPayload: AssetPayload) {
+        commonDelegate.openAssetDetails(assetPayload)
     }
 
     override fun openSwapConfirmation(payload: SwapConfirmationPayload) {

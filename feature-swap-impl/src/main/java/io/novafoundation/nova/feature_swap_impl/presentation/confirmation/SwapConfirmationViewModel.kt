@@ -220,15 +220,14 @@ class SwapConfirmationViewModel(
         flowOf(ExternalSwapOrderState.NotStarted)
     }.shareInBackground()
 
-    internal var confirmedExternalReview: SwapConfirmationPayload? = null
-        private set
+    // Submission can finish while the app is in the background or the signing screen is still open.
+    // Keep the event until Review resumes and consume it once across view recreation.
+    private val openExecutionEvent = singleReplaySharedFlow<Event<SwapOperationPayload>>()
 
-    val canOpenExternalExecution = combine(orderState, _validationInProgress) { order, busy ->
-        !busy && order.hasExecution()
-    }.distinctUntilChanged()
+    internal val executionToOpen = openExecutionEvent.mapNotNull { it.getContentIfNotHandled() }
 
-    fun openExternalExecution() {
-        swapRouter.openSwapExecution(SwapExecutionPayload.External(confirmedExternalReview?.operation ?: operationPayload, orderAttemptId.value))
+    internal fun openExternalExecution(operation: SwapOperationPayload) {
+        swapRouter.openSwapExecution(SwapExecutionPayload.External(operation, orderAttemptId.value))
     }
 
     val orderMessage = combine(orderState, _validationInProgress, regionUnavailable) { order, busy, refused ->
@@ -397,14 +396,14 @@ class SwapConfirmationViewModel(
         _validationInProgress.value = true
         try {
             val reviewedOperation = operationMapper.toPayload(validPayload.toSwapState(), operationPayload.metaAccountId, operationPayload.returnToTab)
-            confirmedExternalReview = SwapConfirmationPayload(reviewedOperation, orderAttemptId.value)
-            orderInteractor.submitDeposit(
+            val result = orderInteractor.submitDeposit(
                 metaAccountId = operationPayload.metaAccountId,
                 attemptId = orderAttemptId,
                 quote = validPayload.swapQuote,
                 reviewedLimit = validPayload.reviewedSwapLimit(),
                 fee = validPayload.fee.initialSubmissionFee,
             )
+            if (result.hasExecution()) openExecutionEvent.emit(Event(reviewedOperation))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: SwapRegionUnavailableException) {
@@ -414,8 +413,7 @@ class SwapConfirmationViewModel(
         } catch (_: DelayedSwapDepositException) {
             showError(resourceManager.getString(R.string.swap_order_deposit_requires_immediate_signing))
         } catch (error: Exception) {
-            val order = orderInteractor.observeState(operationPayload.metaAccountId, orderAttemptId).first()
-            if (!order.hasExecution() && !shouldIgnore(error)) showError(resourceManager.getString(R.string.swap_order_submission_error))
+            if (!shouldIgnore(error)) showError(resourceManager.getString(R.string.swap_order_submission_error))
         } finally {
             _validationInProgress.value = false
         }

@@ -47,7 +47,6 @@ data class ExchangerAOrderLocal(
     }
 
     data class Deposit(
-        val state: String,
         val pollAfterSeconds: Int,
         val depositAddress: String,
     )

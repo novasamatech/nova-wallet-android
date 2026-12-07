@@ -16,14 +16,14 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.network.rpc.RpcCalls
 import javax.inject.Inject
 
-class DepositTransferHistory @Inject constructor(
+class DepositTransferStatusSource @Inject constructor(
     private val blockApi: DepositBlockApi,
     private val chainRegistry: ChainRegistry,
     private val rpcCalls: RpcCalls,
     private val assetSourceRegistry: AssetSourceRegistry,
 ) {
 
-    suspend fun finalizedTransfer(order: ExternalSwapExecution, signedHash: String): Operation.Status? {
+    suspend fun findFinalizedStatus(order: ExternalSwapExecution, signedHash: String): Operation.Status? {
         val chain = chainRegistry.getChain(order.payAsset.chainId)
         val indexer = chain.externalApi<Chain.ExternalApi.Transfers.Substrate>() ?: return null
         val destination = order.depositAddress ?: return null

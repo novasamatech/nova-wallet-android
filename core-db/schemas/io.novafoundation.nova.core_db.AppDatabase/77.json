@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 77,
-    "identityHash": "1f0e2a64afb33f7f7bbd7e67ff2e8134",
+    "identityHash": "e096dcb8d837c2c6fe7eb81aa1625c74",
     "entities": [
       {
         "tableName": "users",
@@ -3385,7 +3385,7 @@
       },
       {
         "tableName": "exchanger_a_orders",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`metaId` INTEGER NOT NULL, `reviewId` TEXT NOT NULL, `payChainId` TEXT NOT NULL, `payAssetId` INTEGER NOT NULL, `receiveChainId` TEXT NOT NULL, `receiveAssetId` INTEGER NOT NULL, `payAmount` TEXT NOT NULL, `estimatedReceiveAmount` TEXT NOT NULL, `payoutAddress` TEXT NOT NULL, `refundAddress` TEXT NOT NULL, `created_orderId` TEXT, `created_blockReason` TEXT, `created_state` TEXT, `created_pollAfterSeconds` INTEGER, `created_depositAddress` TEXT, `created_payAmount` TEXT, `created_receiveAmount` TEXT, `reviewed_specifiedSide` TEXT, `reviewed_requestedAmount` TEXT, `reviewed_amountLimit` TEXT, `reviewed_feeAssetId` INTEGER, `reviewed_feeAmount` TEXT, `reviewed_confirmedAt` INTEGER, `reviewed_signingAddress` TEXT, `submission_state` TEXT, `submission_signingOwner` TEXT, `submission_attempt` INTEGER, `submission_transactionHash` TEXT, PRIMARY KEY(`metaId`, `reviewId`), FOREIGN KEY(`metaId`) REFERENCES `meta_accounts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`metaId` INTEGER NOT NULL, `reviewId` TEXT NOT NULL, `payChainId` TEXT NOT NULL, `payAssetId` INTEGER NOT NULL, `receiveChainId` TEXT NOT NULL, `receiveAssetId` INTEGER NOT NULL, `payAmount` TEXT NOT NULL, `estimatedReceiveAmount` TEXT NOT NULL, `payoutAddress` TEXT NOT NULL, `refundAddress` TEXT NOT NULL, `created_orderId` TEXT, `created_blockReason` TEXT, `created_pollAfterSeconds` INTEGER, `created_depositAddress` TEXT, `created_payAmount` TEXT, `created_receiveAmount` TEXT, `reviewed_specifiedSide` TEXT, `reviewed_requestedAmount` TEXT, `reviewed_amountLimit` TEXT, `reviewed_feeAssetId` INTEGER, `reviewed_feeAmount` TEXT, `reviewed_confirmedAt` INTEGER, `reviewed_signingAddress` TEXT, `submission_state` TEXT, `submission_signingOwner` TEXT, `submission_attempt` INTEGER, `submission_transactionHash` TEXT, PRIMARY KEY(`metaId`, `reviewId`), FOREIGN KEY(`metaId`) REFERENCES `meta_accounts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "metaId",
@@ -3456,12 +3456,6 @@
           {
             "fieldPath": "created.blockReason",
             "columnName": "created_blockReason",
-            "affinity": "TEXT",
-            "notNull": false
-          },
-          {
-            "fieldPath": "created.deposit.state",
-            "columnName": "created_state",
             "affinity": "TEXT",
             "notNull": false
           },
@@ -3746,7 +3740,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1f0e2a64afb33f7f7bbd7e67ff2e8134')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e096dcb8d837c2c6fe7eb81aa1625c74')"
     ]
   }
 }

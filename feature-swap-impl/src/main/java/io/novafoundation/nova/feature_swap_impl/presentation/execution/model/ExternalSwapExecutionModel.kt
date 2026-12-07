@@ -1,6 +1,8 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution.model
 
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteModel
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Content
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Stage
 import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetsView
 import kotlin.time.Duration
 
@@ -45,3 +47,12 @@ internal class ExternalSwapExecutionModel(
         data object ContactSupport : Action
     }
 }
+
+internal val ExternalSwapExecutionModel?.canClose: Boolean
+    get() = when (val content = this?.content) {
+        is Content.Running -> when (content.stage) {
+            Stage.DEPOSIT -> false
+            Stage.CONFIRMATION, Stage.PAYOUT, Stage.UNKNOWN -> true
+        }
+        is Content.Result, null -> true
+    }

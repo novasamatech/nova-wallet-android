@@ -18,7 +18,7 @@ interface SwapRouter : ReturnableRouter {
 
     fun openSwapExecution(payload: SwapExecutionPayload)
 
-    fun openReceivedAsset(asset: AssetPayload)
+    fun openAssetDetails(assetPayload: AssetPayload)
 
     fun observeSwapRetries(): Flow<SwapSettingsPayload.RepeatOperation>
 

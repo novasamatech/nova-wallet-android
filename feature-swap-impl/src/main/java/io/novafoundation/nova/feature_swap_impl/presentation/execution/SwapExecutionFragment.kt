@@ -6,11 +6,12 @@ import androidx.lifecycle.asLiveData
 import io.novafoundation.nova.common.utils.FragmentPayloadCreator
 import io.novafoundation.nova.common.utils.PayloadCreator
 import io.novafoundation.nova.common.utils.dp
-import io.novafoundation.nova.common.utils.payloadOrElse
+import io.novafoundation.nova.common.utils.payload
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Content
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Stage
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.canClose
 import io.novafoundation.nova.feature_swap_impl.databinding.ItemSwapExecutionStepBinding
 import io.novafoundation.nova.common.utils.setVisible
 import io.novafoundation.nova.common.utils.setImageTint
@@ -43,12 +44,8 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
 
     companion object : PayloadCreator<SwapExecutionPayload> by FragmentPayloadCreator() {
 
-        private const val LEGACY_OPERATION = "swap_operation"
         private const val KEY_EXECUTION = "swap_execution_checkpoint"
     }
-
-    private var canClose = false
-    private var showingExternalResult = false
 
     private lateinit var restoredExecution: SwapExecutionSavedState
 
@@ -72,8 +69,8 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
         binder.swapExecutionNetworkFee.setOnClickListener { viewModel.networkFeeClicked() }
         binder.swapExecutionRoute.setOnClickListener { viewModel.routeClicked() }
 
-        onBackPressed { if (canClose) viewModel.doneClicked() }
-        binder.swapExecutionToolbar.setHomeButtonListener { viewModel.doneClicked() }
+        onBackPressed(viewModel::backClicked)
+        binder.swapExecutionToolbar.setHomeButtonListener { viewModel.backClicked() }
         binder.swapExecutionSecondaryButton.setOnClickListener { viewModel.doneClicked() }
 
         binder.swapExecutionTitleSwitcher.applyTitleFactory()
@@ -81,14 +78,12 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
 
         binder.swapExecutionTitleSwitcher.applyAnimators()
         binder.swapExecutionSubtitleSwitcher.applyAnimators()
-
-        binder.swapExecutionToolbar.setHomeButtonVisibility(false)
     }
 
     override fun inject() {
         FeatureUtils.getFeature<SwapFeatureComponent>(requireContext(), SwapFeatureApi::class.java)
             .swapExecution()
-            .create(this, payloadOrElse { SwapExecutionPayload.OnChain(argument(LEGACY_OPERATION)) }, restoredExecution)
+            .create(this, payload(), restoredExecution)
             .inject(this)
     }
 
@@ -96,6 +91,7 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
         setupExternalActions(viewModel)
         observeDescription(viewModel)
 
+        // TODO(NW-2503): Expose one screen state from the ViewModel and render it here for both execution types.
         when (viewModel.payload) {
             is SwapExecutionPayload.OnChain -> subscribeOnChain()
             is SwapExecutionPayload.External -> subscribeExternal()
@@ -121,6 +117,8 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
         binder.swapExecutionDetails.makeGone()
         binder.swapExecutionAssets.makeGone()
         viewModel.externalProgress.asLiveData(timeoutInMs = 0L).observe(viewLifecycleOwner) { model ->
+            binder.swapExecutionToolbar.setHomeButtonVisibility(model.canClose)
+            binder.swapExecutionActionButton.setVisible(model.canClose)
             if (model != null) renderExternal(model) else showMissingOrder()
         }
     }
@@ -140,8 +138,6 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
         binder.swapExecutionExchangeId.setOnClickListener { viewModel.copyExchangeId(model.exchangeId) }
 
         val result = model.content is Content.Result
-        if (result != showingExternalResult) binder.swapExecutionDetails.collapseImmediate()
-        showingExternalResult = result
         binder.swapExecutionExchangeId.setVisible(result)
         binder.swapExecutionTime.setVisible(!result && model.executionTime != null)
         binder.swapExecutionRecipient.setVisible(!result)
@@ -160,12 +156,9 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
 
     private fun renderExternalProgress(progress: Content.Running) {
         val sendingDeposit = progress.stage == Stage.DEPOSIT
-        canClose = !sendingDeposit
         binder.root.keepScreenOn = sendingDeposit
-        binder.swapExecutionToolbar.setHomeButtonVisibility(canClose)
-        binder.swapExecutionActionButton.setVisible(canClose)
         binder.swapExecutionActionButton.setText(R.string.common_close)
-        binder.swapExecutionActionButton.setOnClickListener { viewModel.doneClicked() }
+        binder.swapExecutionActionButton.setOnClickListener { viewModel.backClicked() }
         val title = when (progress.stage) {
             Stage.DEPOSIT -> R.string.common_do_not_close_app
             Stage.CONFIRMATION, Stage.PAYOUT -> R.string.swap_external_can_close
@@ -184,9 +177,7 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
     }
 
     private fun renderExternalResult(result: Content.Result, exchangeId: String) {
-        canClose = true
         binder.root.keepScreenOn = false
-        binder.swapExecutionToolbar.setHomeButtonVisibility(true)
         binder.swapExecutionSteps.makeGone()
         val success = result.action is Action.ViewToken
         val titleColor = if (success) R.color.text_positive else R.color.text_primary
@@ -218,15 +209,12 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
                 getString(R.string.swap_external_contact_support)
             }
         }
-        binder.swapExecutionActionButton.makeVisible()
         binder.swapExecutionActionButton.text = buttonLabel
         binder.swapExecutionActionButton.setOnClickListener { viewModel.externalResultClicked(action) }
     }
 
     private fun showMissingOrder() {
-        canClose = true
         binder.root.keepScreenOn = false
-        binder.swapExecutionToolbar.setHomeButtonVisibility(true)
         setTimerState(null)
         binder.swapExecutionTitleSwitcher.setCurrentText(getString(R.string.swap_external_order_unavailable), colorRes = R.color.text_secondary)
         binder.swapExecutionSubtitleSwitcher.makeGone()
@@ -236,9 +224,8 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
         binder.swapExecutionSteps.makeGone()
         binder.swapExecutionDetails.makeGone()
         binder.swapExecutionSecondaryButton.makeGone()
-        binder.swapExecutionActionButton.makeVisible()
         binder.swapExecutionActionButton.setText(R.string.common_close)
-        binder.swapExecutionActionButton.setOnClickListener { viewModel.doneClicked() }
+        binder.swapExecutionActionButton.setOnClickListener { viewModel.backClicked() }
     }
 
     private fun setSwapProgress(model: SwapProgressModel) {

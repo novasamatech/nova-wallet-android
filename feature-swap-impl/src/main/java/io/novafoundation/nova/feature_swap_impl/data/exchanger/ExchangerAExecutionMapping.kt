@@ -4,6 +4,7 @@ import io.novafoundation.nova.common.utils.isNegative
 import io.novafoundation.nova.common.utils.isPositive
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Submission
 import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal.State
 import io.novafoundation.nova.core_db.model.ExchangerAOrderWithStatusLocal
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.Status
@@ -12,7 +13,7 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import java.io.IOException
 import java.util.Date
 
-internal val finalProviderStates = listOf("completed", "refunded", "failed", "expired")
+internal val finalProviderStates = listOf(State.COMPLETED, State.REFUNDED, State.FAILED, State.EXPIRED)
 
 internal fun ExchangerAOrderWithStatusLocal.toReviewOrder(): ExternalSwapOrder {
     val reviewed = order.toDomain()
@@ -65,16 +66,28 @@ internal fun ExchangerAOrderWithStatusLocal.toExecution(): ExternalSwapExecution
     )
 }
 
-private fun String.toExecutionStatus(): Status = when (this) {
-    "awaiting_deposit" -> Status.AWAITING_DEPOSIT
-    "confirming" -> Status.CONFIRMING
-    "exchanging" -> Status.EXCHANGING
-    "completed" -> Status.COMPLETED
-    "refunded" -> Status.REFUNDED
-    "failed" -> Status.FAILED
-    "on_hold" -> Status.ON_HOLD
-    "expired" -> Status.EXPIRED
-    else -> Status.UNKNOWN
+internal fun mapRemoteOrderStateToLocal(remoteState: String): State = when (remoteState) {
+    "awaiting_deposit" -> State.AWAITING_DEPOSIT
+    "confirming" -> State.CONFIRMING
+    "exchanging" -> State.EXCHANGING
+    "completed" -> State.COMPLETED
+    "refunded" -> State.REFUNDED
+    "failed" -> State.FAILED
+    "on_hold" -> State.ON_HOLD
+    "expired" -> State.EXPIRED
+    else -> State.UNKNOWN
+}
+
+private fun State.toExecutionStatus(): Status = when (this) {
+    State.AWAITING_DEPOSIT -> Status.AWAITING_DEPOSIT
+    State.CONFIRMING -> Status.CONFIRMING
+    State.EXCHANGING -> Status.EXCHANGING
+    State.COMPLETED -> Status.COMPLETED
+    State.REFUNDED -> Status.REFUNDED
+    State.FAILED -> Status.FAILED
+    State.ON_HOLD -> Status.ON_HOLD
+    State.EXPIRED -> Status.EXPIRED
+    State.UNKNOWN -> Status.UNKNOWN
 }
 
 @Throws(IOException::class)
@@ -88,26 +101,27 @@ internal fun ExchangerAOrderStatusRemote.mapToStatus(saved: ExchangerAOrderWithS
     ) {
         throw IOException("Exchange status does not match the saved order")
     }
+    val newState = mapRemoteOrderStateToLocal(state)
     val last = saved.status
     val updatedMillis = updatedAt?.time
     val previousUpdate = last?.updatedAt
     if (last != null) {
         if (last.state in finalProviderStates || updatedMillis != null && previousUpdate != null && updatedMillis < previousUpdate) return last
-        if (last.depositClosed && last.state != "awaiting_deposit" && state == "awaiting_deposit") return last
-        if (last.state == "exchanging" && state == "confirming") return last
+        if (last.depositClosed && last.state != State.AWAITING_DEPOSIT && newState == State.AWAITING_DEPOSIT) return last
+        if (last.state == State.EXCHANGING && newState == State.CONFIRMING) return last
     }
 
-    val pollDelay = if (state in finalProviderStates) null else pollAfterSeconds
+    val pollDelay = if (newState in finalProviderStates) null else pollAfterSeconds
     if (pollDelay != null && pollDelay <= 0) throw IOException("Invalid exchange status polling interval")
     val actualPayAmount = payAmount.actual?.validAmount() ?: last?.actualPayAmount
     val depositHash = depositTxHash?.takeUnless(String::isBlank) ?: last?.depositTxHash
-    val depositClosed = when (state.toExecutionStatus()) {
-        Status.AWAITING_DEPOSIT, Status.UNKNOWN -> last?.depositClosed == true || depositHash != null || actualPayAmount?.toBigDecimal()?.isPositive == true
-        Status.CONFIRMING, Status.EXCHANGING, Status.ON_HOLD, Status.COMPLETED, Status.REFUNDED, Status.FAILED, Status.EXPIRED, Status.DEPOSIT_FAILED -> true
+    val depositClosed = when (newState) {
+        State.AWAITING_DEPOSIT, State.UNKNOWN -> last?.depositClosed == true || depositHash != null || actualPayAmount?.toBigDecimal()?.isPositive == true
+        State.CONFIRMING, State.EXCHANGING, State.ON_HOLD, State.COMPLETED, State.REFUNDED, State.FAILED, State.EXPIRED -> true
     }
     return ExchangerAOrderStatusLocal(
         orderId = orderId,
-        state = state,
+        state = newState,
         depositClosed = depositClosed,
         pollAfterSeconds = pollDelay,
         expectedPayAmount = payAmount.expected?.validAmount() ?: last?.expectedPayAmount,

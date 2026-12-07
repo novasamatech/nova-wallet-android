@@ -1,6 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
-import io.novafoundation.nova.feature_swap_impl.data.exchanger.DepositTransferHistory
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.DepositTransferStatusSource
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.Status
 import io.novafoundation.nova.feature_wallet_api.domain.model.Operation
@@ -8,7 +8,7 @@ import javax.inject.Inject
 
 class ExternalSwapDepositReconciler @Inject constructor(
     private val orderRepository: ExchangerAOrderRepository,
-    private val transferHistory: DepositTransferHistory,
+    private val depositTransferStatusSource: DepositTransferStatusSource,
 ) {
 
     suspend fun reconcile(key: OrderAttemptKey) {
@@ -19,7 +19,7 @@ class ExternalSwapDepositReconciler @Inject constructor(
             Status.FAILED, Status.ON_HOLD, Status.EXPIRED, Status.DEPOSIT_FAILED -> return
         }
         val signedHash = execution.signedHash ?: return
-        when (transferHistory.finalizedTransfer(execution, signedHash)) {
+        when (depositTransferStatusSource.findFinalizedStatus(execution, signedHash)) {
             Operation.Status.COMPLETED -> orderRepository.confirmDeposit(key, signedHash)
             Operation.Status.FAILED -> orderRepository.rejectDeposit(key, signedHash)
             Operation.Status.PENDING, null -> Unit

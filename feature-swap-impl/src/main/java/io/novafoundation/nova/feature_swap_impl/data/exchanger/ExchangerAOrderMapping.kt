@@ -8,19 +8,18 @@ import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.BlockReason
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Created
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Deposit
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Submission
+import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal.State
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrder
 import io.novafoundation.nova.runtime.ext.isValidAddress
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import java.io.IOException
 import java.math.BigDecimal
 
-private const val AWAITING_DEPOSIT = "awaiting_deposit"
-
 @Throws(ExchangerAIncompleteOrder::class)
 internal fun ExchangerACreatedOrderRemote.mapToCreatedOrder(attempt: ExchangerAOrderLocal, payChain: Chain): ExternalSwapOrder.Created {
     val addressesMatch = payoutAddress == attempt.payoutAddress && refundAddress == attempt.refundAddress
     return when {
-        state != AWAITING_DEPOSIT -> ExternalSwapOrder.Blocked(orderId, ExternalSwapOrder.BlockReason.NOT_AWAITING_DEPOSIT)
+        mapRemoteOrderStateToLocal(state) != State.AWAITING_DEPOSIT -> ExternalSwapOrder.Blocked(orderId, ExternalSwapOrder.BlockReason.NOT_AWAITING_DEPOSIT)
         !addressesMatch -> ExternalSwapOrder.Blocked(orderId, ExternalSwapOrder.BlockReason.ADDRESS_MISMATCH)
         !payChain.isValidAddress(depositAddress) -> ExternalSwapOrder.Blocked(orderId, ExternalSwapOrder.BlockReason.INVALID_DEPOSIT_ADDRESS)
         else -> mapAwaitingDeposit(orderId, depositAddress, pollAfterSeconds, payAmount, receiveAmount)
@@ -34,7 +33,7 @@ internal fun ExchangerAOrderStatusRemote.mapToCreatedOrder(order: ExchangerAOrde
     val receivedDeposit = payAmount.actual?.let { parseExchangerAAmount(it, payAsset, "payAmount.actual", allowZero = true).isPositive() }
 
     if (state == "unknown") throw IOException("Cannot confirm that the exchange order still accepts a deposit")
-    if (state != AWAITING_DEPOSIT || !depositTxHash.isNullOrBlank() || receivedDeposit == true) {
+    if (mapRemoteOrderStateToLocal(state) != State.AWAITING_DEPOSIT || !depositTxHash.isNullOrBlank() || receivedDeposit == true) {
         return ExternalSwapOrder.Blocked(orderId, ExternalSwapOrder.BlockReason.NOT_AWAITING_DEPOSIT)
     }
     if (depositAddress == null || payoutAddress == null || refundAddress == null || payAmount.expected == null || receiveAmount.expected == null) {
@@ -123,7 +122,7 @@ internal fun ExternalSwapOrder.Created.toLocal(): Created {
     return when (this) {
         is ExternalSwapOrder.AwaitingDeposit -> Created(
             orderId,
-            deposit = Deposit(AWAITING_DEPOSIT, pollAfterSeconds, depositAddress),
+            deposit = Deposit(pollAfterSeconds, depositAddress),
             amounts = Amounts(payAmount.toString(), receiveAmount.toString()),
         )
         is ExternalSwapOrder.OutsideSwapLimits -> Created(

@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import android.util.Log
 import io.novafoundation.nova.common.base.errors.SigningCancelledException
 import io.novafoundation.nova.common.di.scope.FeatureScope
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
@@ -26,6 +27,7 @@ import io.novasama.substrate_sdk_android.wsrpc.exception.RpcException
 import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -33,6 +35,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -73,7 +76,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
         quote: SwapQuote,
         reviewedLimit: SwapLimit,
         fee: SubmissionFee,
-    ) {
+    ): ExternalSwapOrderState {
         val edge = quote.quotedPath.path.singleOrNull()?.edge
         require(edge?.exchangeId == ExchangerAAssetExchange.EXCHANGE_ID && edge.from == quote.assetIn.fullId && edge.to == quote.assetOut.fullId) {
             "Expected a direct external exchange for the reviewed pair"
@@ -94,23 +97,23 @@ class ExternalSwapOrderInteractor @Inject constructor(
         val attemptKey = OrderAttemptKey(metaAccountId, attemptId)
         val signingOwner = UUID.randomUUID().toString()
         val previous = activeReviews.getAndUpdate { if (attemptKey in it) it else it + (attemptKey to signingOwner) }
-        if (attemptKey in previous) return
+        if (attemptKey in previous) return observeState(metaAccountId, attemptId).first()
         try {
             val attempt = orderRepository.reserveAttempt(attemptKey, quote, refundAddress, payoutAddress)
             val order = when (val saved = attempt.recoverAbandonedSigning(signingOwner)) {
                 ExternalSwapOrder.CreationPending -> createOrder(attemptKey, quote, reviewedLimit, minimumReceive, payChain)
                 is ExternalSwapOrder.AwaitingDeposit -> refreshOrder(attemptKey, saved, quote, reviewedLimit, minimumReceive)
                 is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits, is ExternalSwapOrder.Signing,
-                ExternalSwapOrder.SubmissionUnknown, ExternalSwapOrder.Submitted, ExternalSwapOrder.Rejected -> return
+                ExternalSwapOrder.SubmissionUnknown, ExternalSwapOrder.Submitted, ExternalSwapOrder.Rejected -> return saved.toOrderState()
             }
             currentCoroutineContext().ensureActive()
-            when (order) {
+            return when (order) {
                 is ExternalSwapOrder.AwaitingDeposit -> {
                     val signingAddress = payChain.addressOf(fee.submissionOrigin.signingAccount)
                     orderRepository.markSigning(attemptKey, signingOwner, quote, reviewedLimit, fee, signingAddress)
                     signAndSubmitDeposit(attemptKey, order.depositAddress, wallet, payChain, quote, fee)
                 }
-                is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> return
+                is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> order.toOrderState()
             }
         } finally {
             activeReviews.update { it - attemptKey }
@@ -177,7 +180,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
         }
     }
 
-    @Throws(IllegalStateException::class)
+    @Throws(SigningCancelledException::class, RpcException::class, IOException::class, IllegalStateException::class)
     private suspend fun signAndSubmitDeposit(
         key: OrderAttemptKey,
         depositAddress: String,
@@ -185,7 +188,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
         payChain: Chain,
         quote: SwapQuote,
         fee: SubmissionFee,
-    ) {
+    ): ExternalSwapOrderState {
         var stage: DepositSubmissionStage = DepositSubmissionStage.Signing
         try {
             currentCoroutineContext().ensureActive()
@@ -220,10 +223,22 @@ class ExternalSwapOrderInteractor @Inject constructor(
                     } catch (saveFailure: Exception) {
                         failure.addSuppressed(saveFailure)
                     }
+                    throw failure
                 }
-                is DepositSubmissionStage.HashRecorded -> Unit
+                is DepositSubmissionStage.HashRecorded -> {
+                    if (failure is CancellationException) throw failure
+                    Log.w("Swaps", "External deposit submission outcome requires tracking (${failure.javaClass.simpleName})")
+                }
             }
-            throw failure
+        }
+
+        // Reconciliation may have confirmed or rejected the hash while submission was in flight.
+        return try {
+            orderRepository.observe(key).first().toOrderState()
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            Log.w("Swaps", "Could not read the recorded external deposit outcome (${failure.javaClass.simpleName})")
+            ExternalSwapOrderState.DepositSubmissionUnknown
         }
     }
 

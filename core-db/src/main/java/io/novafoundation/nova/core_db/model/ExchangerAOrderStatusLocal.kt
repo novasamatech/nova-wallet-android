@@ -12,7 +12,7 @@ import androidx.room.PrimaryKey
 )
 data class ExchangerAOrderStatusLocal(
     @PrimaryKey val orderId: String,
-    val state: String,
+    val state: State,
     val depositClosed: Boolean,
     val pollAfterSeconds: Int?,
     val expectedPayAmount: String?,
@@ -25,4 +25,16 @@ data class ExchangerAOrderStatusLocal(
     val refundTxHash: String?,
     val createdAt: Long?,
     val updatedAt: Long?,
-)
+) {
+    enum class State(val storageKey: String) {
+        AWAITING_DEPOSIT("awaiting_deposit"),
+        CONFIRMING("confirming"),
+        EXCHANGING("exchanging"),
+        COMPLETED("completed"),
+        REFUNDED("refunded"),
+        FAILED("failed"),
+        ON_HOLD("on_hold"),
+        EXPIRED("expired"),
+        UNKNOWN("unknown")
+    }
+}

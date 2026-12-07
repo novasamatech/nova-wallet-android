@@ -30,6 +30,8 @@ Check `settings.gradle` for actual module names rather than relying on old modul
 Map Room entities and remote DTOs to domain values in the repository implementation or its data-layer mapper.
 Reuse a domain model that fits the operation, or define one with the fields and states its callers need.
 Keep storage and wire types in the data layer, including types nested inside repository parameters and results.
+For a persisted API status, map the wire value to a local enum before writing to Room. Keep the database
+encoding stable when the API changes and define how an unrecognized status is handled at the boundary.
 For a write, accept the domain identity and values the caller is saving. For example,
 `GiftsRepository` reads a `GiftLocal` as a `Gift` and updates its status with the gift ID and `Gift.Status`.
 
@@ -37,6 +39,9 @@ For a write, accept the domain identity and values the caller is saving. For exa
 
 Use Dagger/KSP and the existing feature/screen graphs. Do not introduce a parallel service locator.
 A feature has a FeatureApi, FeatureApiHolder, dependencies and component, registered in app composition.
+For feature services that start with the app and follow foreground/background, use the existing root
+`AppInitializer` set and keep lifecycle handling in the service’s observer.
+See [BackgroundAccessObserver](../../common/src/main/java/io/novafoundation/nova/common/utils/sequrity/BackgroundAccessObserver.kt) for process lifecycle callbacks.
 A screen uses its existing ScreenScope subcomponent; bind Fragment and typed payload at the boundary.
 ViewModels need both the IntoMap/ViewModelKey binding and the concrete ViewModelProvider creator.
 Use [the feature wiring checklist](../adding-a-feature-module.md); inspect current component factories before editing.

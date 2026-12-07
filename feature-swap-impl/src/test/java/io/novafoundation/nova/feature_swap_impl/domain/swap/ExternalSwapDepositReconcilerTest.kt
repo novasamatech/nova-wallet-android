@@ -1,6 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
-import io.novafoundation.nova.feature_swap_impl.data.exchanger.DepositTransferHistory
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.DepositTransferStatusSource
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
 import io.novafoundation.nova.feature_wallet_api.domain.model.Operation
 import kotlinx.coroutines.test.runTest
@@ -14,8 +14,8 @@ import org.mockito.Mockito.`when`
 class ExternalSwapDepositReconcilerTest {
 
     private val orderRepository = mock(ExchangerAOrderRepository::class.java)
-    private val transferHistory = mock(DepositTransferHistory::class.java)
-    private val reconciler = ExternalSwapDepositReconciler(orderRepository, transferHistory)
+    private val depositTransferStatusSource = mock(DepositTransferStatusSource::class.java)
+    private val reconciler = ExternalSwapDepositReconciler(orderRepository, depositTransferStatusSource)
     private val key = OrderAttemptKey(12, OrderAttemptId.fromString("attempt"))
     private val order = mock(ExternalSwapExecution::class.java)
     private val hash = "signed-hash"
@@ -23,7 +23,7 @@ class ExternalSwapDepositReconcilerTest {
     @Test
     fun `not indexed and pending transactions are kept until the outcome is known`() = runTest {
         stubOrder()
-        `when`(transferHistory.finalizedTransfer(order, hash)).thenReturn(null, Operation.Status.PENDING)
+        `when`(depositTransferStatusSource.findFinalizedStatus(order, hash)).thenReturn(null, Operation.Status.PENDING)
         repeat(2) { reconciler.reconcile(key) }
         verify(orderRepository, never()).confirmDeposit(key, hash)
         verify(orderRepository, never()).rejectDeposit(key, hash)
@@ -32,7 +32,7 @@ class ExternalSwapDepositReconcilerTest {
     @Test
     fun `a finalized transfer settles only the matching attempt and signed hash`() = runTest {
         stubOrder()
-        `when`(transferHistory.finalizedTransfer(order, hash)).thenReturn(Operation.Status.COMPLETED)
+        `when`(depositTransferStatusSource.findFinalizedStatus(order, hash)).thenReturn(Operation.Status.COMPLETED)
         reconciler.reconcile(key)
         verify(orderRepository).confirmDeposit(key, hash)
         verify(orderRepository, never()).rejectDeposit(key, hash)
@@ -41,7 +41,7 @@ class ExternalSwapDepositReconcilerTest {
     @Test
     fun `a proven failure rejects only the journalled transaction`() = runTest {
         stubOrder()
-        `when`(transferHistory.finalizedTransfer(order, hash)).thenReturn(Operation.Status.FAILED)
+        `when`(depositTransferStatusSource.findFinalizedStatus(order, hash)).thenReturn(Operation.Status.FAILED)
         reconciler.reconcile(key)
         verify(orderRepository).rejectDeposit(key, hash)
         verify(orderRepository, never()).confirmDeposit(key, hash)
@@ -55,7 +55,7 @@ class ExternalSwapDepositReconcilerTest {
         `when`(order.signedHash).thenReturn(hash)
         `when`(order.status).thenReturn(ExternalSwapExecution.Status.CONFIRMING)
         reconciler.reconcile(key)
-        verifyNoInteractions(transferHistory)
+        verifyNoInteractions(depositTransferStatusSource)
     }
 
     private suspend fun stubOrder() {

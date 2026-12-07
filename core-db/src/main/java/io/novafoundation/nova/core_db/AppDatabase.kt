@@ -14,6 +14,7 @@ import io.novafoundation.nova.core_db.converters.AssetConverters
 import io.novafoundation.nova.core_db.converters.ChainConverters
 import io.novafoundation.nova.core_db.converters.CryptoTypeConverters
 import io.novafoundation.nova.core_db.converters.CurrencyConverters
+import io.novafoundation.nova.core_db.converters.ExchangerAOrderStateConverters
 import io.novafoundation.nova.core_db.converters.ExternalApiConverters
 import io.novafoundation.nova.core_db.converters.ExternalBalanceTypeConverters
 import io.novafoundation.nova.core_db.converters.LongMathConverters
@@ -249,6 +250,7 @@ import io.novafoundation.nova.core_db.model.operation.TransferTypeLocal
     ChainConverters::class,
     ExternalBalanceTypeConverters::class,
     ProxyAccountConverters::class,
+    ExchangerAOrderStateConverters::class,
 )
 abstract class AppDatabase : RoomDatabase() {
 
