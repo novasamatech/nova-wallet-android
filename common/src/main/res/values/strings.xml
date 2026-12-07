@@ -486,6 +486,21 @@ claimed</string>
 
     <string name="common_failed">Failed</string>
 
+    <string name="swap_external_continues">The swap continues. Follow it in History.</string>
+    <string name="swap_external_view_token">View %s</string>
+    <string name="swap_external_deposit_failed">The transfer of %s to ChangeNOW was not sent. Nothing was exchanged.</string>
+    <string name="swap_external_refunded_amount">Refunded to your wallet: %s</string>
+    <string name="swap_external_refunded">Refunded</string>
+    <string name="swap_external_expired_message">ChangeNOW did not receive the deposit in time, so nothing was exchanged.</string>
+    <string name="swap_external_failed_message">ChangeNOW could not complete this exchange. Contact ChangeNOW support and give them the exchange ID.</string>
+    <string name="swap_external_can_close">You can close this screen</string>
+    <string name="swap_external_hold_message">ChangeNOW is verifying this exchange. Contact ChangeNOW support and give them the exchange ID.</string>
+    <string name="swap_external_exchange_id">Exchange ID</string>
+    <string name="swap_external_contact_support">Contact ChangeNOW support</string>
+    <string name="swap_external_deposit_stage">Waiting for the deposit</string>
+    <string name="swap_external_confirmation_stage">Waiting for confirmation</string>
+    <string name="swap_external_payout_stage">Sending to your address</string>
+    <string name="swap_external_order_unavailable">Exchange details unavailable</string>
     <string name="swap_execution_operations_progress">%s of %s operations</string>
 
     <plurals name="swap_execution_operations_completed">

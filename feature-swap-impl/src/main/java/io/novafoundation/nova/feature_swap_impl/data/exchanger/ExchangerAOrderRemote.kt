@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
 import com.google.gson.annotations.SerializedName
+import java.util.Date
 
 class ExchangerAOrderRequest(
     val from: ExchangerAAssetReference,
@@ -40,8 +41,8 @@ class ExchangerAOrderStatusRemote(
     val depositTxHash: String?,
     val payoutTxHash: String?,
     val refund: Refund,
-    val createdAt: String?,
-    val updatedAt: String?
+    val createdAt: Date?,
+    val updatedAt: Date?
 ) {
     class Amount(val expected: String?, val actual: String?)
     class Refund(val amount: String?, val txHash: String?)

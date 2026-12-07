@@ -11,8 +11,11 @@ import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrder
+import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
+import io.novafoundation.nova.feature_wallet_api.domain.interfaces.ShowReceivedAssetUseCase
 import io.novafoundation.nova.feature_wallet_api.domain.model.decimalAmount
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import java.io.IOException
@@ -25,10 +28,49 @@ class ExchangerAOrderRepository @Inject constructor(
     private val source: ExchangerASource,
     private val orderDao: ExchangerAOrderDao,
     private val amountConstraints: ExchangerAAmountConstraints,
+    private val showReceivedAssetUseCase: ShowReceivedAssetUseCase,
 ) {
 
     fun observe(key: OrderAttemptKey): Flow<ExternalSwapOrder?> =
-        orderDao.observe(key.metaAccountId, key.attemptId.value).map { it?.toDomain() }
+        orderDao.observeWithStatus(key.metaAccountId, key.attemptId.value).map { it?.toReviewOrder() }
+
+    fun observeExecution(key: OrderAttemptKey): Flow<ExternalSwapExecution?> =
+        orderDao.observeWithStatus(key.metaAccountId, key.attemptId.value).map { it?.toExecution() }
+
+    suspend fun getExecution(key: OrderAttemptKey): ExternalSwapExecution? =
+        orderDao.findWithStatus(key.metaAccountId, key.attemptId.value)?.toExecution()
+
+    suspend fun unfinishedOrderKeys(): List<OrderAttemptKey> =
+        orderDao.unfinishedAttempts(finalProviderStates).map { OrderAttemptKey(it.metaId, OrderAttemptId.fromString(it.reviewId)) }
+
+    @Throws(IOException::class)
+    suspend fun refreshExecution(key: OrderAttemptKey) {
+        val saved = orderDao.findWithStatus(key.metaAccountId, key.attemptId.value) ?: return
+        val execution = saved.toExecution() ?: return
+        if (execution.isFinished) return
+
+        val response = source.orderStatus(execution.orderId)
+        orderDao.runInTransaction {
+            val current = orderDao.findWithStatus(key.metaAccountId, key.attemptId.value) ?: return@runInTransaction
+            val currentExecution = current.toExecution() ?: return@runInTransaction
+            if (currentExecution.isFinished || currentExecution.orderId != execution.orderId) return@runInTransaction
+            val status = response.mapToStatus(current)
+            if (status == current.status) return@runInTransaction
+
+            orderDao.saveStatus(status)
+            if (status.state == "completed") {
+                showReceivedAssetUseCase.onOwnFundsReceivedByWallet(key.metaAccountId, currentExecution.receiveAsset)
+            }
+        }
+    }
+
+    suspend fun confirmDeposit(key: OrderAttemptKey, signedHash: String) =
+        orderDao.reconcileSubmission(key.metaAccountId, key.attemptId.value, signedHash, listOf(Submission.State.BROADCASTING), Submission.State.SUBMITTED)
+
+    suspend fun rejectDeposit(key: OrderAttemptKey, signedHash: String) {
+        val sentStates = listOf(Submission.State.BROADCASTING, Submission.State.SUBMITTED)
+        orderDao.reconcileSubmission(key.metaAccountId, key.attemptId.value, signedHash, sentStates, Submission.State.REJECTED)
+    }
 
     /** Reserves the exact reviewed request and rejects reuse with different amounts or addresses. */
     @Throws(IllegalStateException::class)
@@ -52,12 +94,13 @@ class ExchangerAOrderRepository @Inject constructor(
         )
         if (orderDao.insertIfAbsent(attempt)) return ExternalSwapOrder.CreationPending
 
-        val existing = requireAttempt(key)
+        val saved = checkNotNull(orderDao.findWithStatus(key.metaAccountId, key.attemptId.value))
+        val existing = saved.order
         if (existing.created != null) {
             check(existing.copy(created = null, reviewedDeposit = null, submission = null) == attempt) {
                 "The existing order belongs to different reviewed amounts or addresses"
             }
-            return existing.toDomain()
+            return saved.toReviewOrder()
         }
         if (existing != attempt) orderDao.update(attempt)
         return ExternalSwapOrder.CreationPending
@@ -96,8 +139,8 @@ class ExchangerAOrderRepository @Inject constructor(
         quote: SwapQuote,
         reviewedLimit: SwapLimit,
         fee: SubmissionFee,
+        signingAddress: String,
     ) {
-        val attempt = requireAttempt(key)
         val (side, amountLimit) = when (reviewedLimit) {
             is SwapLimit.SpecifiedIn -> SpecifiedSide.PAY to reviewedLimit.amountOutMin
             is SwapLimit.SpecifiedOut -> SpecifiedSide.RECEIVE to reviewedLimit.amountInMax
@@ -108,10 +151,19 @@ class ExchangerAOrderRepository @Inject constructor(
             amountLimit = amountLimit,
             feeAssetId = fee.asset.id,
             feeAmount = fee.amount,
+            signingAddress = signingAddress,
             confirmedAt = System.currentTimeMillis(),
         )
-        val signing = Submission(Submission.State.SIGNING, signingOwner, (attempt.submission?.attempt ?: 0) + 1)
-        orderDao.update(attempt.copy(reviewedDeposit = reviewed, submission = signing))
+        orderDao.runInTransaction {
+            val saved = checkNotNull(orderDao.findWithStatus(key.metaAccountId, key.attemptId.value))
+            when (saved.toReviewOrder()) {
+                is ExternalSwapOrder.AwaitingDeposit, is ExternalSwapOrder.Signing -> Unit
+                else -> error("The external order no longer accepts a deposit")
+            }
+            val attempt = saved.order
+            val signing = Submission(Submission.State.SIGNING, signingOwner, (attempt.submission?.attempt ?: 0) + 1)
+            orderDao.update(attempt.copy(reviewedDeposit = reviewed, submission = signing))
+        }
     }
 
     @Throws(IllegalStateException::class)

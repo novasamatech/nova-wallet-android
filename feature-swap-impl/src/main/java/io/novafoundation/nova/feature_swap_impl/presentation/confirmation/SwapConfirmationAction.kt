@@ -48,3 +48,9 @@ internal fun SwapConfirmationAction.buttonState(loading: Boolean, busy: Boolean,
         }
     }
 }
+
+internal fun ExternalSwapOrderState.hasExecution(): Boolean = when (this) {
+    ExternalSwapOrderState.DepositSubmissionUnknown, ExternalSwapOrderState.DepositSubmitted, ExternalSwapOrderState.DepositRejected -> true
+    ExternalSwapOrderState.NotStarted, ExternalSwapOrderState.CreationPending, ExternalSwapOrderState.Created,
+    ExternalSwapOrderState.DepositSigning, ExternalSwapOrderState.DepositBlocked, is ExternalSwapOrderState.OutsideSwapLimits -> false
+}

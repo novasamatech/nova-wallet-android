@@ -62,6 +62,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.swap.reviewedSwapLimit
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toSwapState
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SlippageAlertMixinFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.toSwapFailureReason
@@ -219,7 +220,17 @@ class SwapConfirmationViewModel(
         flowOf(ExternalSwapOrderState.NotStarted)
     }.shareInBackground()
 
-    // TODO(NW-2503): Once Swap Execution shows order progress, remove those messages from Review and keep errors that occur before navigation visible here.
+    internal var confirmedExternalReview: SwapConfirmationPayload? = null
+        private set
+
+    val canOpenExternalExecution = combine(orderState, _validationInProgress) { order, busy ->
+        !busy && order.hasExecution()
+    }.distinctUntilChanged()
+
+    fun openExternalExecution() {
+        swapRouter.openSwapExecution(SwapExecutionPayload.External(confirmedExternalReview?.operation ?: operationPayload, orderAttemptId.value))
+    }
+
     val orderMessage = combine(orderState, _validationInProgress, regionUnavailable) { order, busy, refused ->
         when (order) {
             ExternalSwapOrderState.NotStarted, ExternalSwapOrderState.CreationPending -> when {
@@ -233,9 +244,7 @@ class SwapConfirmationViewModel(
                 else -> resourceManager.getString(R.string.swap_order_deposit_pending)
             }
             ExternalSwapOrderState.DepositSigning -> resourceManager.getString(R.string.swap_order_deposit_signing)
-            ExternalSwapOrderState.DepositSubmissionUnknown -> resourceManager.getString(R.string.swap_order_deposit_unknown)
-            ExternalSwapOrderState.DepositSubmitted -> resourceManager.getString(R.string.swap_order_deposit_submitted)
-            ExternalSwapOrderState.DepositRejected -> resourceManager.getString(R.string.swap_order_deposit_rejected)
+            ExternalSwapOrderState.DepositSubmissionUnknown, ExternalSwapOrderState.DepositSubmitted, ExternalSwapOrderState.DepositRejected -> null
             ExternalSwapOrderState.DepositBlocked -> resourceManager.getString(R.string.swap_order_deposit_blocked)
             is ExternalSwapOrderState.OutsideSwapLimits -> resourceManager.getString(
                 R.string.swap_order_outside_limits,
@@ -385,7 +394,10 @@ class SwapConfirmationViewModel(
     private fun submitExternalDeposit(validPayload: SwapPayload) = launchUnit {
         confirmed = true
         trackSwapConfirmed()
+        _validationInProgress.value = true
         try {
+            val reviewedOperation = operationMapper.toPayload(validPayload.toSwapState(), operationPayload.metaAccountId, operationPayload.returnToTab)
+            confirmedExternalReview = SwapConfirmationPayload(reviewedOperation, orderAttemptId.value)
             orderInteractor.submitDeposit(
                 metaAccountId = operationPayload.metaAccountId,
                 attemptId = orderAttemptId,
@@ -402,7 +414,8 @@ class SwapConfirmationViewModel(
         } catch (_: DelayedSwapDepositException) {
             showError(resourceManager.getString(R.string.swap_order_deposit_requires_immediate_signing))
         } catch (error: Exception) {
-            if (!shouldIgnore(error)) showError(resourceManager.getString(R.string.swap_order_submission_error))
+            val order = orderInteractor.observeState(operationPayload.metaAccountId, orderAttemptId).first()
+            if (!order.hasExecution() && !shouldIgnore(error)) showError(resourceManager.getString(R.string.swap_order_submission_error))
         } finally {
             _validationInProgress.value = false
         }
@@ -414,9 +427,8 @@ class SwapConfirmationViewModel(
         trackSwapConfirmed()
 
         if (swapInteractor.isDeepSwapAvailable(operationPayload.metaAccountId)) {
-            swapRouter.openSwapExecution(
-                operationMapper.toPayload(validPayload.toSwapState(), operationPayload.metaAccountId, operationPayload.returnToTab)
-            )
+            val operation = operationMapper.toPayload(validPayload.toSwapState(), operationPayload.metaAccountId, operationPayload.returnToTab)
+            swapRouter.openSwapExecution(SwapExecutionPayload.OnChain(operation))
         } else {
             executeFirstSwapStep(validPayload.fee)
         }

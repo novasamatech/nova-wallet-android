@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 77,
-    "identityHash": "ab885ec0fe67225b5ce1a97ef6d91db2",
+    "identityHash": "1f0e2a64afb33f7f7bbd7e67ff2e8134",
     "entities": [
       {
         "tableName": "users",
@@ -3385,7 +3385,7 @@
       },
       {
         "tableName": "exchanger_a_orders",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`metaId` INTEGER NOT NULL, `reviewId` TEXT NOT NULL, `payChainId` TEXT NOT NULL, `payAssetId` INTEGER NOT NULL, `receiveChainId` TEXT NOT NULL, `receiveAssetId` INTEGER NOT NULL, `payAmount` TEXT NOT NULL, `estimatedReceiveAmount` TEXT NOT NULL, `payoutAddress` TEXT NOT NULL, `refundAddress` TEXT NOT NULL, `created_orderId` TEXT, `created_blockReason` TEXT, `created_state` TEXT, `created_pollAfterSeconds` INTEGER, `created_depositAddress` TEXT, `created_payAmount` TEXT, `created_receiveAmount` TEXT, `reviewed_specifiedSide` TEXT, `reviewed_requestedAmount` TEXT, `reviewed_amountLimit` TEXT, `reviewed_feeAssetId` INTEGER, `reviewed_feeAmount` TEXT, `reviewed_confirmedAt` INTEGER, `submission_state` TEXT, `submission_signingOwner` TEXT, `submission_attempt` INTEGER, `submission_transactionHash` TEXT, PRIMARY KEY(`metaId`, `reviewId`), FOREIGN KEY(`metaId`) REFERENCES `meta_accounts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`metaId` INTEGER NOT NULL, `reviewId` TEXT NOT NULL, `payChainId` TEXT NOT NULL, `payAssetId` INTEGER NOT NULL, `receiveChainId` TEXT NOT NULL, `receiveAssetId` INTEGER NOT NULL, `payAmount` TEXT NOT NULL, `estimatedReceiveAmount` TEXT NOT NULL, `payoutAddress` TEXT NOT NULL, `refundAddress` TEXT NOT NULL, `created_orderId` TEXT, `created_blockReason` TEXT, `created_state` TEXT, `created_pollAfterSeconds` INTEGER, `created_depositAddress` TEXT, `created_payAmount` TEXT, `created_receiveAmount` TEXT, `reviewed_specifiedSide` TEXT, `reviewed_requestedAmount` TEXT, `reviewed_amountLimit` TEXT, `reviewed_feeAssetId` INTEGER, `reviewed_feeAmount` TEXT, `reviewed_confirmedAt` INTEGER, `reviewed_signingAddress` TEXT, `submission_state` TEXT, `submission_signingOwner` TEXT, `submission_attempt` INTEGER, `submission_transactionHash` TEXT, PRIMARY KEY(`metaId`, `reviewId`), FOREIGN KEY(`metaId`) REFERENCES `meta_accounts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "metaId",
@@ -3526,6 +3526,12 @@
             "notNull": false
           },
           {
+            "fieldPath": "reviewedDeposit.signingAddress",
+            "columnName": "reviewed_signingAddress",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
             "fieldPath": "submission.state",
             "columnName": "submission_state",
             "affinity": "TEXT",
@@ -3583,6 +3589,116 @@
         ]
       },
       {
+        "tableName": "exchanger_a_order_statuses",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`orderId` TEXT NOT NULL, `state` TEXT NOT NULL, `depositClosed` INTEGER NOT NULL, `pollAfterSeconds` INTEGER, `expectedPayAmount` TEXT, `expectedReceiveAmount` TEXT, `actualPayAmount` TEXT, `actualReceiveAmount` TEXT, `refundAmount` TEXT, `depositTxHash` TEXT, `payoutTxHash` TEXT, `refundTxHash` TEXT, `createdAt` INTEGER, `updatedAt` INTEGER, PRIMARY KEY(`orderId`), FOREIGN KEY(`orderId`) REFERENCES `exchanger_a_orders`(`created_orderId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "orderId",
+            "columnName": "orderId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "depositClosed",
+            "columnName": "depositClosed",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pollAfterSeconds",
+            "columnName": "pollAfterSeconds",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "expectedPayAmount",
+            "columnName": "expectedPayAmount",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "expectedReceiveAmount",
+            "columnName": "expectedReceiveAmount",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "actualPayAmount",
+            "columnName": "actualPayAmount",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "actualReceiveAmount",
+            "columnName": "actualReceiveAmount",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "refundAmount",
+            "columnName": "refundAmount",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "depositTxHash",
+            "columnName": "depositTxHash",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "payoutTxHash",
+            "columnName": "payoutTxHash",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "refundTxHash",
+            "columnName": "refundTxHash",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "orderId"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": [
+          {
+            "table": "exchanger_a_orders",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "orderId"
+            ],
+            "referencedColumns": [
+              "created_orderId"
+            ]
+          }
+        ]
+      },
+      {
         "tableName": "analytics_pending_events",
         "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `eventId` TEXT NOT NULL, `name` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, `propsJson` TEXT NOT NULL)",
         "fields": [
@@ -3630,7 +3746,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'ab885ec0fe67225b5ce1a97ef6d91db2')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1f0e2a64afb33f7f7bbd7e67ff2e8134')"
     ]
   }
 }

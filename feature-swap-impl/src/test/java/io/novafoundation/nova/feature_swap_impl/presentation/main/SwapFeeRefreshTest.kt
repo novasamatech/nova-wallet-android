@@ -8,6 +8,7 @@ import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.Ex
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrderState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.QuoteProviderException
 import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationAction
+import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.hasExecution
 import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.buttonState
 import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.confirmationAction
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionEstimate
@@ -80,6 +81,21 @@ class SwapFeeRefreshTest {
         `when`(edge.from).thenReturn(FullChainAssetId("a", 0))
         `when`(edge.to).thenReturn(FullChainAssetId("b", 0))
         `when`(edge.exchangeId).thenReturn("on-chain")
+    }
+
+    @Test
+    fun `execution opens only once review has a signed deposit outcome`() {
+        val beforeSigning = listOf(
+            ExternalSwapOrderState.NotStarted,
+            ExternalSwapOrderState.CreationPending,
+            ExternalSwapOrderState.Created,
+            ExternalSwapOrderState.OutsideSwapLimits(java.math.BigDecimal.ONE, java.math.BigDecimal.TEN),
+            ExternalSwapOrderState.DepositBlocked,
+            ExternalSwapOrderState.DepositSigning,
+        )
+        assertTrue(beforeSigning.none { it.hasExecution() })
+        val signed = listOf(ExternalSwapOrderState.DepositSubmitted, ExternalSwapOrderState.DepositSubmissionUnknown, ExternalSwapOrderState.DepositRejected)
+        assertTrue(signed.all { it.hasExecution() })
     }
 
     @Test

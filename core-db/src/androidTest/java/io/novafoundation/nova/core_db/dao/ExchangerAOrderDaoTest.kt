@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.novafoundation.nova.core_db.AppDatabase
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.BlockReason
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.ReviewedDeposit
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.SpecifiedSide
@@ -102,6 +103,36 @@ class ExchangerAOrderDaoTest {
     }
 
     @Test
+    fun executionStatusSurvivesUpgradeAndCannotEnableASecondDeposit() = runBlocking {
+        val owner = openWithVersion76Wallet()
+        val order = attempt(owner).copy(
+            created = readyOrder(),
+            submission = Submission(Submission.State.SIGNING, "signer", 1)
+        )
+        assertTrue(dao.insertIfAbsent(order))
+        val status = ExchangerAOrderStatusLocal(
+            orderId = "provider-id", state = "completed", depositClosed = true, pollAfterSeconds = null,
+            expectedPayAmount = "1.5", expectedReceiveAmount = "0.011", actualPayAmount = "1.5", actualReceiveAmount = "0.012",
+            refundAmount = null, depositTxHash = "deposit", payoutTxHash = "payout", refundTxHash = null, createdAt = 10, updatedAt = 20
+        )
+        dao.saveStatus(status)
+        db.close()
+        open()
+
+        assertEquals(status, dao.findWithStatus(owner, order.reviewId)?.status)
+        assertTrue(dao.unfinishedAttempts(listOf("completed")).isEmpty())
+        assertTrue(runCatching { dao.recordSignedHash(owner, order.reviewId, "another-deposit") }.isFailure)
+        assertNull(dao.find(owner, order.reviewId)?.submission?.transactionHash)
+
+        db.metaAccountDao().deleteByIds(listOf(owner))
+        val count = db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM exchanger_a_order_statuses").use {
+            it.moveToFirst()
+            it.getInt(0)
+        }
+        assertEquals(0, count)
+    }
+
+    @Test
     fun deletingAPendingAttemptPreservesACreatedOrder() = runBlocking {
         val owner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
         val order = attempt(owner)
@@ -182,6 +213,7 @@ class ExchangerAOrderDaoTest {
         feeAssetId = 0,
         feeAmount = "500".toBigInteger(),
         confirmedAt = 123456789L,
+        signingAddress = "proxy",
     )
 
     private fun attempt(metaId: Long) = ExchangerAOrderLocal(

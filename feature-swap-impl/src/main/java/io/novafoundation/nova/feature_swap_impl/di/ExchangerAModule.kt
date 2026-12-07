@@ -1,11 +1,14 @@
 package io.novafoundation.nova.feature_swap_impl.di
 
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerATaoCatalogue
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.DepositBlockApi
 import com.google.gson.Gson
 import dagger.Module
 import dagger.Provides
 import io.novafoundation.nova.common.data.network.NetworkApiCreator
 import io.novafoundation.nova.common.di.scope.FeatureScope
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapExecutionTracking
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecutionTracker
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAApi
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAAssetsRepository
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAQuoteRepository
@@ -18,6 +21,13 @@ import io.novafoundation.nova.infrastructure.di.Attested
 
 @Module
 class ExchangerAModule {
+
+    @Provides
+    @FeatureScope
+    fun provideDepositBlockApi(networkApiCreator: NetworkApiCreator): DepositBlockApi = networkApiCreator.create(DepositBlockApi::class.java)
+
+    @Provides
+    fun provideSwapExecutionTracking(tracker: ExternalSwapExecutionTracker): SwapExecutionTracking = tracker
 
     @Provides
     @FeatureScope

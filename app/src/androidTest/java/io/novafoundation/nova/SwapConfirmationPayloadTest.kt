@@ -14,6 +14,8 @@ import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeePayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapQuotePayload
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionFragment
 import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationFragment
 import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationPayload
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
@@ -79,15 +81,36 @@ class SwapConfirmationPayloadTest {
         }
     }
 
-    private fun restoreReview(arguments: Bundle): SwapConfirmationFragment {
+    @Test
+    @UiThreadTest
+    fun restoresExecutionModeAndSignedAttemptWithoutCreatingAnotherId() {
+        val attempt = OrderAttemptId.create()
+        val external = SwapExecutionPayload.External(operation, attempt.value)
+        val onChain = SwapExecutionPayload.OnChain(operation)
+        for (payload in listOf(external, onChain)) {
+            val arguments = SwapExecutionFragment.createPayload(payload)
+            assertEquals(setOf(KEY_PAYLOAD), arguments.keySet())
+            val fragment = SwapExecutionFragment().apply { this.arguments = roundTrip(arguments) }
+            val restored = fragment.payload<SwapExecutionPayload>()
+            assertEquals(payload::class, restored::class)
+            assertEquals(operation.metaAccountId, restored.operation.metaAccountId)
+            assertEquals(operation.quote.assetOut.chainId, restored.operation.quote.assetOut.chainId)
+            assertEquals(operation.quote.requestedAmount, restored.operation.quote.requestedAmount)
+            if (restored is SwapExecutionPayload.External) assertEquals(attempt.value, restored.orderAttemptId)
+        }
+    }
+
+    private fun restoreReview(arguments: Bundle): SwapConfirmationFragment = SwapConfirmationFragment().apply {
+        this.arguments = roundTrip(arguments)
+        onAttach(ApplicationProvider.getApplicationContext<Context>())
+    }
+
+    private fun roundTrip(arguments: Bundle): Bundle {
         val parcel = Parcel.obtain()
         try {
             parcel.writeBundle(arguments)
             parcel.setDataPosition(0)
-            return SwapConfirmationFragment().apply {
-                this.arguments = parcel.readBundle(javaClass.classLoader)
-                onAttach(ApplicationProvider.getApplicationContext<Context>())
-            }
+            return requireNotNull(parcel.readBundle(javaClass.classLoader))
         } finally {
             parcel.recycle()
         }

@@ -18,6 +18,7 @@ import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Ba
 import io.novafoundation.nova.feature_wallet_api.domain.model.decimalAmount
 import io.novafoundation.nova.feature_wallet_api.domain.model.planksFromAmount
 import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
+import io.novafoundation.nova.runtime.ext.addressOf
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
@@ -105,7 +106,8 @@ class ExternalSwapOrderInteractor @Inject constructor(
             currentCoroutineContext().ensureActive()
             when (order) {
                 is ExternalSwapOrder.AwaitingDeposit -> {
-                    orderRepository.markSigning(attemptKey, signingOwner, quote, reviewedLimit, fee)
+                    val signingAddress = payChain.addressOf(fee.submissionOrigin.signingAccount)
+                    orderRepository.markSigning(attemptKey, signingOwner, quote, reviewedLimit, fee, signingAddress)
                     signAndSubmitDeposit(attemptKey, order.depositAddress, wallet, payChain, quote, fee)
                 }
                 is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> return

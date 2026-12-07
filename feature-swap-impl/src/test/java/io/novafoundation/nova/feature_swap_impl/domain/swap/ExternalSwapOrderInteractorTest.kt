@@ -7,6 +7,8 @@ import io.novafoundation.nova.common.utils.TokenSymbol
 import io.novafoundation.nova.common.utils.asPrecision
 import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderWithStatusLocal
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.BlockReason
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Submission
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
@@ -32,6 +34,7 @@ import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderSt
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRequest
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerASource
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
+import io.novafoundation.nova.feature_wallet_api.domain.interfaces.ShowReceivedAssetUseCase
 import io.novafoundation.nova.feature_wallet_api.domain.model.Asset
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetWithAmount
 import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
@@ -48,6 +51,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -82,7 +86,8 @@ class ExternalSwapOrderInteractorTest {
     private val amountConstraints = ExchangerAAmountConstraints()
     private val source = mock(ExchangerASource::class.java)
     private val termsPreferences = mock(SwapTermsPreferences::class.java)
-    private val orderRepository = ExchangerAOrderRepository(source, orderDao, amountConstraints)
+    private val showReceivedAssetUseCase = mock(ShowReceivedAssetUseCase::class.java)
+    private val orderRepository = ExchangerAOrderRepository(source, orderDao, amountConstraints, showReceivedAssetUseCase)
     private val assetsValidationContextFactory = mock(AssetsValidationContext.Factory::class.java)
     private val assetsValidationContext = mock(AssetsValidationContext::class.java)
     private val receiveBalance = mock(Asset::class.java)
@@ -130,6 +135,7 @@ class ExternalSwapOrderInteractorTest {
         assertEquals(ExchangerAOrderLocal.Submission.State.SUBMITTED, saved.submission?.state)
         assertEquals(feeAsset.id, saved.reviewedDeposit?.feeAssetId)
         assertEquals(submissionFee.amount, saved.reviewedDeposit?.feeAmount)
+        assertEquals(payChain.addressOf(submissionFee.submissionOrigin.signingAccount), saved.reviewedDeposit?.signingAddress)
         assertEquals(quote.requestedAmount, saved.reviewedDeposit?.requestedAmount)
         assertEquals(listOf(quote.planksIn), signedAmounts)
         assertEquals("0.12", saved.estimatedReceiveAmount)
@@ -137,6 +143,123 @@ class ExternalSwapOrderInteractorTest {
         assertEquals(payChain.addressOf(depositId), saved.created?.deposit?.depositAddress)
         assertEquals(ExternalSwapOrderState.DepositSubmitted, subject.observeState(WALLET, REVIEW).first())
         verify(termsPreferences).markAccepted(ExchangerAAssetExchange.EXCHANGE_ID)
+    }
+
+    @Test
+    fun `tracking a paid order persists actual amounts and shows the payout asset once`() = runTest {
+        setup()
+        subject.confirm(quote())
+        val key = OrderAttemptKey(WALLET, REVIEW)
+        assertEquals(listOf(key), orderRepository.unfinishedOrderKeys())
+
+        status = statusResponse(state = "confirming", actualPayAmount = "2.34", depositHash = TX_HASH)
+        orderRepository.refreshExecution(key)
+        val confirming = requireNotNull(orderRepository.observeExecution(key).first())
+        assertEquals(ExternalSwapExecution.Status.CONFIRMING, confirming.status)
+        assertEquals(BigDecimal("2.34"), confirming.actualPayAmount)
+        assertEquals(TX_HASH, confirming.depositTxHash)
+
+        status = statusResponse(state = "completed", actualReceiveAmount = "0.115", payoutHash = "payout-hash")
+        orderRepository.refreshExecution(key)
+        orderRepository.refreshExecution(key)
+        reopened().confirm(quote())
+
+        val completed = requireNotNull(orderRepository.getExecution(key))
+        assertEquals(payChain.addressOf(submissionFee.submissionOrigin.signingAccount), completed.signingAddress)
+        assertEquals(ExternalSwapExecution.Status.COMPLETED, completed.status)
+        assertEquals(BigDecimal("0.115"), completed.actualReceiveAmount)
+        assertEquals(TX_HASH, completed.depositTxHash)
+        assertEquals("payout-hash", completed.payoutTxHash)
+        assertNull(completed.pollAfterSeconds)
+        assertTrue(orderRepository.unfinishedOrderKeys().isEmpty())
+        assertEquals(2, statusRequests)
+        assertEquals(1, signingRequests)
+        verify(showReceivedAssetUseCase).onOwnFundsReceivedByWallet(WALLET, receive.fullId)
+    }
+
+    @Test
+    fun `a stale awaiting reply or a status failure cannot reopen an externally funded order`() = runTest {
+        setup()
+        saveLegacyOrder()
+        val key = OrderAttemptKey(WALLET, REVIEW)
+        status = statusResponse(state = "exchanging", actualPayAmount = "2.34")
+        orderRepository.refreshExecution(key)
+        status = statusResponse(state = "unknown", pollingDelay = 60)
+        orderRepository.refreshExecution(key)
+        val last = requireNotNull(orderRepository.getExecution(key))
+        assertEquals(ExternalSwapExecution.Status.UNKNOWN, last.status)
+        assertEquals(60, last.pollAfterSeconds)
+
+        status = statusResponse(state = "awaiting_deposit")
+        orderRepository.refreshExecution(key)
+        doAnswer { throw IOException("Order unavailable") }.`when`(source).orderStatus(ORDER_ID)
+        assertTrue(runCatching { orderRepository.refreshExecution(key) }.exceptionOrNull() is IOException)
+        assertEquals(last, orderRepository.getExecution(key))
+        reopened().confirm(quote())
+        assertEquals(0, signingRequests)
+        assertEquals(ExternalSwapOrderState.DepositBlocked, reopened().observeState(WALLET, REVIEW).first())
+    }
+
+    @Test
+    fun `a mismatched status cannot complete an order or change the wallet visibility`() = runTest {
+        setup()
+        saveLegacyOrder()
+        val key = OrderAttemptKey(WALLET, REVIEW)
+        status = statusResponse(state = "provider_added_state", pollingDelay = 60)
+        orderRepository.refreshExecution(key)
+        val unknown = requireNotNull(orderRepository.getExecution(key))
+        assertEquals(ExternalSwapExecution.Status.UNKNOWN, unknown.status)
+        assertEquals(listOf(key), orderRepository.unfinishedOrderKeys())
+
+        status = statusResponse(state = "completed", payout = "different-recipient")
+        assertTrue(runCatching { orderRepository.refreshExecution(key) }.exceptionOrNull() is IOException)
+        assertEquals(unknown, orderRepository.getExecution(key))
+        verifyNoInteractions(showReceivedAssetUseCase)
+
+        status = statusResponse(state = "completed")
+        orderRepository.refreshExecution(key)
+        val completed = requireNotNull(orderRepository.getExecution(key))
+        assertEquals(ExternalSwapExecution.Status.COMPLETED, completed.status)
+        assertNull(completed.actualReceiveAmount)
+        assertNull(completed.payoutTxHash)
+    }
+
+    @Test
+    fun `deleting the wallet while refreshing drops the provider reply`() = runTest {
+        setup()
+        saveLegacyOrder()
+        val key = OrderAttemptKey(WALLET, REVIEW)
+        doAnswer {
+            orderDao.removeOrder(WALLET, REVIEW.value)
+            statusResponse(state = "completed")
+        }.`when`(source).orderStatus(ORDER_ID)
+
+        orderRepository.refreshExecution(key)
+
+        assertNull(orderRepository.getExecution(key))
+        assertTrue(orderRepository.unfinishedOrderKeys().isEmpty())
+        verifyNoInteractions(showReceivedAssetUseCase)
+    }
+
+    @Test
+    fun `on hold continues tracking until the refund details are saved`() = runTest {
+        setup()
+        saveLegacyOrder()
+        val key = OrderAttemptKey(WALLET, REVIEW)
+        status = statusResponse(state = "on_hold", pollingDelay = 300)
+        orderRepository.refreshExecution(key)
+        assertEquals(300, orderRepository.getExecution(key)?.pollAfterSeconds)
+        assertEquals(listOf(key), orderRepository.unfinishedOrderKeys())
+
+        status = statusResponse(state = "refunded", refundAmount = "2.1", refundHash = "refund-hash")
+        orderRepository.refreshExecution(key)
+        val refunded = requireNotNull(orderRepository.getExecution(key))
+        assertEquals(ExternalSwapExecution.Status.REFUNDED, refunded.status)
+        assertEquals(BigDecimal("2.1"), refunded.refundAmount)
+        assertEquals("refund-hash", refunded.refundTxHash)
+        assertTrue(refunded.isFinished)
+        assertTrue(orderRepository.unfinishedOrderKeys().isEmpty())
+        verifyNoInteractions(showReceivedAssetUseCase)
     }
 
     @Test
@@ -684,24 +807,31 @@ class ExternalSwapOrderInteractorTest {
         receiveAmount: String = "0.118",
         state: String = "awaiting_deposit",
         actualPayAmount: String? = null,
+        actualReceiveAmount: String? = null,
+        depositHash: String? = null,
+        payoutHash: String? = null,
+        refundAmount: String? = null,
+        refundHash: String? = null,
+        pollingDelay: Int? = 30,
+        payout: String = receiveChain.addressOf(payoutId),
     ) = ExchangerAOrderStatusRemote(
         orderId = ORDER_ID,
         state = state,
-        pollAfterSeconds = 30,
+        pollAfterSeconds = pollingDelay,
         payAmount = ExchangerAOrderStatusRemote.Amount(payAmount, actual = actualPayAmount),
-        receiveAmount = ExchangerAOrderStatusRemote.Amount(receiveAmount, actual = null),
+        receiveAmount = ExchangerAOrderStatusRemote.Amount(receiveAmount, actual = actualReceiveAmount),
         depositAddress = payChain.addressOf(depositId),
-        payoutAddress = receiveChain.addressOf(payoutId),
+        payoutAddress = payout,
         refundAddress = payChain.addressOf(refundId),
-        depositTxHash = null,
-        payoutTxHash = null,
-        refund = ExchangerAOrderStatusRemote.Refund(null, null),
+        depositTxHash = depositHash,
+        payoutTxHash = payoutHash,
+        refund = ExchangerAOrderStatusRemote.Refund(refundAmount, refundHash),
         createdAt = null,
         updatedAt = null,
     )
 
     private fun reopened(): ExternalSwapOrderInteractor {
-        val repository = ExchangerAOrderRepository(source, orderDao, amountConstraints)
+        val repository = ExchangerAOrderRepository(source, orderDao, amountConstraints, showReceivedAssetUseCase)
         return ExternalSwapOrderInteractor(
             accountRepository,
             chainRegistry,
@@ -800,6 +930,36 @@ class ExternalSwapOrderInteractorTest {
         override suspend fun find(metaId: Long, reviewId: String) = row(metaId, reviewId).value
 
         override fun observe(metaId: Long, reviewId: String): Flow<ExchangerAOrderLocal?> = row(metaId, reviewId)
+
+        private val statuses = MutableStateFlow<Map<String, ExchangerAOrderStatusLocal>>(emptyMap())
+
+        override fun observeWithStatus(metaId: Long, reviewId: String) = row(metaId, reviewId).combine(statuses) { order, stored ->
+            order?.let { ExchangerAOrderWithStatusLocal(it, stored[it.created?.orderId]) }
+        }
+
+        override suspend fun findWithStatus(metaId: Long, reviewId: String) = find(metaId, reviewId)?.let { order ->
+            ExchangerAOrderWithStatusLocal(order, statuses.value[order.created?.orderId])
+        }
+
+        override suspend fun unfinishedAttempts(finalStates: List<String>): List<AttemptId> = rows.values.mapNotNull { it.value }.filter {
+            it.created != null && statuses.value[it.created?.orderId]?.state !in finalStates && it.submission?.state != ExchangerAOrderLocal.Submission.State.REJECTED
+        }.map { AttemptId(it.metaId, it.reviewId) }
+
+        override suspend fun saveStatus(status: ExchangerAOrderStatusLocal) {
+            statuses.value += (status.orderId to status)
+        }
+
+        override suspend fun reconcileSubmission(
+            metaId: Long,
+            reviewId: String,
+            hash: String,
+            fromStates: List<ExchangerAOrderLocal.Submission.State>,
+            newState: ExchangerAOrderLocal.Submission.State,
+        ) {
+            val order = find(metaId, reviewId) ?: return
+            val submission = order.submission ?: return
+            if (submission.transactionHash == hash && submission.state in fromStates) updateRow(order.copy(submission = submission.copy(state = newState)))
+        }
 
         override suspend fun insertRow(order: ExchangerAOrderLocal): Long =
             if (row(order.metaId, order.reviewId).compareAndSet(null, order)) 1L else -1L

@@ -64,6 +64,7 @@ data class ExchangerAOrderLocal(
         val feeAssetId: Int,
         val feeAmount: BigInteger,
         val confirmedAt: Long,
+        val signingAddress: String? = null,
     )
 
     enum class SpecifiedSide {

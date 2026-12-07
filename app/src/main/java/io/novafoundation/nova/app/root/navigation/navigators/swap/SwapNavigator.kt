@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.onEach
 
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationFragment
+import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionFragment
 import io.novafoundation.nova.feature_swap_impl.presentation.route.SwapRouteFragment
@@ -34,10 +36,14 @@ class SwapNavigator(
             .navigateInFirstAttachedContext()
     }
 
-    override fun openSwapExecution(payload: SwapOperationPayload) {
+    override fun openSwapExecution(payload: SwapExecutionPayload) {
         navigationBuilder().action(R.id.action_swapConfirmationFragment_to_swapExecutionFragment)
-            .setArgs(SwapExecutionFragment.getBundle(payload))
+            .setArgs(SwapExecutionFragment.createPayload(payload))
             .navigateInFirstAttachedContext()
+    }
+
+    override fun openReceivedAsset(asset: AssetPayload) {
+        commonDelegate.openAssetDetailsFromDeepLink(asset)
     }
 
     override fun openSwapConfirmation(payload: SwapConfirmationPayload) {

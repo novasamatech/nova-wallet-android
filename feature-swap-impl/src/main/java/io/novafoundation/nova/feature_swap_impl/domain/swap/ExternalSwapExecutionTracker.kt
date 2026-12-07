@@ -1,0 +1,94 @@
+package io.novafoundation.nova.feature_swap_impl.domain.swap
+
+import android.util.Log
+import io.novafoundation.nova.common.di.scope.FeatureScope
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapExecutionTracking
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
+import javax.inject.Inject
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+private val DEFAULT_POLL_INTERVAL = 10.seconds
+
+@FeatureScope
+class ExternalSwapExecutionTracker @Inject constructor(
+    private val orderRepository: ExchangerAOrderRepository,
+    private val depositReconciler: ExternalSwapDepositReconciler,
+) : SwapExecutionTracking {
+
+    // Each visible collector owns one entry, including two screens showing the same order.
+    private val visibleOrders = MutableStateFlow<List<OrderAttemptKey>>(emptyList())
+
+    fun observeVisible(key: OrderAttemptKey): Flow<ExternalSwapExecution?> = flow {
+        visibleOrders.update { it + key }
+        try {
+            emitAll(orderRepository.observeExecution(key))
+        } finally {
+            visibleOrders.update { it - key }
+        }
+    }
+
+    override suspend fun trackWhileForeground(): Unit = coroutineScope {
+        val trackedOrders = mutableSetOf<OrderAttemptKey>()
+        fun track(key: OrderAttemptKey) {
+            if (trackedOrders.add(key)) launch { trackOrder(key) }
+        }
+
+        try {
+            orderRepository.unfinishedOrderKeys().forEach(::track)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w("Swaps", "Could not load unfinished external orders", failure)
+        }
+
+        visibleOrders.collect { keys -> keys.forEach(::track) }
+    }
+
+    private suspend fun trackOrder(key: OrderAttemptKey) {
+        while (true) {
+            val interval = try {
+                val execution = orderRepository.getExecution(key) ?: return
+                if (execution.isFinished) return
+
+                refreshSafely("provider status") { orderRepository.refreshExecution(key) }
+                refreshSafely("deposit transaction") { depositReconciler.reconcile(key) }
+
+                val updated = orderRepository.getExecution(key) ?: return
+                if (updated.isFinished) return
+
+                updated.pollAfterSeconds?.takeIf { it > 0 }?.seconds ?: DEFAULT_POLL_INTERVAL
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("Swaps", "Could not load external order for tracking", failure)
+                DEFAULT_POLL_INTERVAL
+            }
+
+            delay(interval)
+            visibleOrders.first { key in it }
+        }
+    }
+
+    private suspend inline fun refreshSafely(source: String, refresh: () -> Unit) {
+        currentCoroutineContext().ensureActive()
+        try {
+            refresh()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w("Swaps", "Could not refresh external order $source (${failure.javaClass.simpleName})")
+        }
+    }
+}

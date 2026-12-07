@@ -1,6 +1,9 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.confirmation
 
 import android.content.Context
+import android.os.Bundle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.first
 import io.novafoundation.nova.common.utils.FragmentPayloadCreator
 import io.novafoundation.nova.common.utils.PayloadCreator
 import io.novafoundation.nova.common.utils.payload
@@ -23,6 +26,7 @@ import io.novafoundation.nova.feature_swap_impl.di.SwapFeatureComponent
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.setupFeeLoading
 
+private const val SAVED_REVIEW = "confirmed_review"
 private const val LEGACY_OPERATION = "swap_operation"
 private const val LEGACY_ORDER_ATTEMPT = "swap_order_attempt"
 
@@ -44,6 +48,18 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
         arguments.putAll(createPayload(restored))
         arguments.remove(LEGACY_OPERATION)
         arguments.remove(LEGACY_ORDER_ATTEMPT)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        savedInstanceState?.getParcelable<SwapConfirmationPayload>(SAVED_REVIEW)?.let { review ->
+            requireArguments().putAll(createPayload(review))
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        viewModel.confirmedExternalReview?.let { outState.putParcelable(SAVED_REVIEW, it) }
     }
 
     override fun createBinding() = FragmentSwapConfirmationBinding.inflate(layoutInflater)
@@ -107,6 +123,10 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
 
         viewModel.slippageAlertMixin.slippageAlertMessage.observe { binder.swapConfirmationAlert.setMessageOrHide(it) }
 
+        viewLifecycleOwner.lifecycleScope.launchWhenResumed {
+            viewModel.canOpenExternalExecution.first { it }
+            viewModel.openExternalExecution()
+        }
         viewModel.confirmButtonState.observe(binder.swapConfirmationButton::setState)
         viewModel.orderMessage.observe { binder.swapConfirmationOrderMessage.setTextOrHide(it) }
 
