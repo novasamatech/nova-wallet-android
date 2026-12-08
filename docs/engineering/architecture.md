@@ -1,6 +1,6 @@
 # Architecture and ownership
 
-Read this before implementation or review. Examples are scoped in [reference patterns](reference-patterns.md).
+Find examples for specific contracts in [reference patterns](reference-patterns.md).
 
 ## Module boundaries
 
@@ -39,8 +39,7 @@ For a write, accept the domain identity and values the caller is saving. For exa
 
 Use Dagger/KSP and the existing feature/screen graphs. Do not introduce a parallel service locator.
 A feature has a FeatureApi, FeatureApiHolder, dependencies and component, registered in app composition.
-For feature services that start with the app and follow foreground/background, use the existing root
-`AppInitializer` set and keep lifecycle handling in the service’s observer.
+For a service that follows foreground/background, follow the process observer through its DI provider to its startup caller. Keep lifecycle callbacks in the observer. Reuse an initializer only when its purpose includes that service. On branches with a generic `AppInitializer` set, it supplies that startup hook. An external-service module has a narrower contract.
 See [BackgroundAccessObserver](../../common/src/main/java/io/novafoundation/nova/common/utils/sequrity/BackgroundAccessObserver.kt) for process lifecycle callbacks.
 A screen uses its existing ScreenScope subcomponent; bind Fragment and typed payload at the boundary.
 ViewModels need both the IntoMap/ViewModelKey binding and the concrete ViewModelProvider creator.

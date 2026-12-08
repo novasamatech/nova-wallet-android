@@ -2,27 +2,9 @@
 
 ## Absence and state
 
-Use `null` only for genuinely absent values, such as an unset selection or an omitted optional field.
-Represent meaningful alternatives such as loading, failure, stale data, an unavailable calculation, or a
-different validation mode with an explicit sealed class or interface. Reuse an existing sealed type when
-it fits. When a UI uses a nullable model or field to choose what to render, give each distinct state
-its own sealed case with the required data and render it with an exhaustive `when`.
-This includes input constraints: represent unlimited and bounded modes explicitly, rather than using
-nullable numeric limits to switch validation on or off. Keep the limit values inside the bounded case.
+Trace each changed nullable value from its producer to the actual caller. Name the data that can be absent. An optional callback, an unselected value or an omitted API field can remain nullable. Map nullable storage and wire fields at the boundary when absence affects an operation or UI state.
 
-Trace changed nullable results, fields, parameters and locals from writer to caller. Name the data
-that can be absent. Model operation outcomes, workflow phases and retry decisions as sealed cases.
-For example, a conditional write returns either the updated record or a stale-snapshot outcome.
-An optional callback may be absent. Give any independent error-handling policy its own explicit mode.
-
-Before extending a sealed case with an optional field or flag, trace where the model is created and
-how each consumer would handle the new value. If a consumer needs the field to identify which operation
-took place, model that operation as a separate case with its required fields. Handle it in exhaustive
-`when` expressions. For example, an external exchange has a provider and its network fee pays for a
-deposit to that provider. Giving `Exchange` its own case makes this visible to both the route and fee screens.
-
-Keep nullable API fields and database columns where their contracts allow absence. Map them to explicit
-states at the boundary when their meaning affects business logic or presentation.
+Model meaningful states, workflow phases, operation outcomes, retry decisions and validation modes as explicit sealed cases with their required data. Handle the cases with an exhaustive `when`. For example, a conditional write returns either the updated record or a stale-snapshot outcome. Unlimited input and bounded input are distinct modes. An optional callback can be absent even when the error-handling policy needs an explicit mode. Before adding an optional field or flag to a sealed case, trace how each consumer uses it. If a provider field identifies an external exchange, give the exchange its own case. Reuse an established state type when its cases fit.
 
 ## Independent loading
 

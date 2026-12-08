@@ -1,11 +1,13 @@
 # Code style and focused refactoring
 
+## Kotlin declarations
+
 Read .editorconfig and the current Gradle lint configuration; they are the executable formatting baseline.
-The root ktlint task uses Android rules and scans main sources, not tests. Do not introduce a second formatter.
+The root ktlint task uses Android rules and scans main and unit-test sources, not androidTest. Do not introduce a second formatter.
 Do not reorder imports or rename files just to enforce rules disabled by this project. Do not chain calls from a parenthesized `if`/`when` expression; select the value into a descriptively named variable, then apply the call chain.
 Context receivers are already used; do not migrate language features as incidental cleanup.
 
-Before adding or changing a Kotlin declaration, open the closest comparable declaration in the same module and match its naming, spacing and layout. If the module has no comparable example, use an established one from `master`. Written project rules take precedence.
+For a declaration’s name, spacing and layout, compare a similar declaration in the same module. Use the established master convention where no local example fits.
 
 Give each independent Kotlin class or interface its own file named after the type.
 Variants of a sealed type and private implementation details may stay nested in their owner.
@@ -17,6 +19,10 @@ Name classes and functions for their purpose. For every value you name, includin
 Use PascalCase for Kotlin object declarations, including every `data object` in a sealed hierarchy. When converting an enum to a sealed type, rename its former entries accordingly. See [GetAssetOption](../../feature-wallet-api/src/main/java/io/novafoundation/nova/feature_wallet_api/domain/model/GetAssetOption.kt).
 
 Name injected dependencies by their role at the call site. Repository parameters and properties must end in the full word `Repository`, as in `accountRepository` and `orderRepository`. Apply the same naming pattern to other dependencies, such as `chainRegistry` and `amountConstraints`. See [CreateGiftInteractor](../../feature-gift-impl/src/main/java/io/novafoundation/nova/feature_gift_impl/domain/CreateGiftInteractor.kt).
+
+Use the shared `Urls.hostOf()` helper for the host of an already validated URL. Resolve it in the owner
+of URL handling and pass the host to presentation when needed. `Urls.domainOf()` returns the URL authority,
+which can include a port. Keep any fallback for invalid URLs explicit at the input boundary.
 
 Make protocol units explicit in names (for example, raw u16 commission versus a decimal commission rate). Use named protocol constants or standard numeric bounds instead of unexplained literals, and keep unit conversions in focused helpers. Preserve wire-field names at the API/storage boundary; use descriptive domain terminology beyond it.
 

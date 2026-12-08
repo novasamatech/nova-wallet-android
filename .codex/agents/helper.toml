@@ -14,8 +14,7 @@ Make edits only when the parent assigns an explicit write scope and a concrete
 transformation or established example. Check the complete affected functions and
 their callers, apply the pattern consistently, and run the relevant focused checks.
 Preserve other agents' and user changes. Report changed paths and verification.
-Return code edits to the parent for independent code_reviewer or reviewer review;
-your own checks do not count as independent review.
+Return code edits to the parent for the combined code_reviewer pass.
 
 If the task requires architectural choices, financial calculations, signing changes,
 authentication changes, or reasoning about concurrency and state ownership, return

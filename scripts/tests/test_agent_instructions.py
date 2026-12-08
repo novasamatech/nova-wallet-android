@@ -22,10 +22,17 @@ class AgentInstructionChecksTest(unittest.TestCase):
             path = f"docs/engineering/{name}.md"
             self.write(path, f"# {name}\n")
             routes.append(f"[{name}]({path})")
-        for path in ("docs/adding-a-feature-module.md", "docs/swap-service-commission.md"):
+        for path in CHECKS.ADDITIONAL_GUIDES:
             self.write(path, "# Guide\n")
             routes.append(f"[Guide]({path})")
-        self.write("AGENTS.md", "\n".join(routes))
+        workflow = "docs/engineering/workflow.md"
+        self.write(workflow, "# Workflow\n## Author checks\n## Independent review\nCheck the diff.\n## Handoff\n")
+        core = f"[Independent review]({workflow}#independent-review)"
+        self.write("AGENTS.md", "\n".join([
+            "## Required reading", core, f"[Author]({workflow}#author-checks) [Handoff]({workflow}#handoff)",
+            "## Task routes", "| Work | Guidance |", "|---|---|",
+            *(f"| {name} | {core} |" for name in CHECKS.SCREEN_ROUTES), "## Other routes", *routes,
+        ]))
         self.write(
             "docs/engineering/reference-patterns.md",
             "<!-- reference-revision: " + "a" * 40 + " -->\n"
@@ -57,6 +64,32 @@ class AgentInstructionChecksTest(unittest.TestCase):
     def test_topic_budget(self):
         self.write("docs/engineering/ui.md", "a" * 12289)
         self.assertTrue(any("byte budget" in error for error in CHECKS.check(self.root)))
+
+    def test_route_counts_shared_section_once_and_skips_other_sections(self):
+        self.write("docs/engineering/workflow.md", "# Workflow\n## Author checks\n## Independent review\none two\n## Handoff\n## Jira\n" + "other " * 100)
+        entry = (self.root / "AGENTS.md").read_text()
+        sizes, errors = CHECKS.reading_budgets(self.root, entry)
+        self.assertEqual([], errors)
+        self.assertEqual(len(entry.split()) + 2, sizes["Core"][0])
+        self.assertEqual(sizes["Core"][0], sizes["Transaction screen"][0])
+
+    def test_combined_read_exceeds_budget_even_when_documents_fit_individually(self):
+        entry = (self.root / "AGENTS.md").read_text()
+        for name, topic in zip(CHECKS.SCREEN_ROUTES, ["ui", "architecture", "code-style", "testing", "data-and-state", "transactions", "analytics"]):
+            self.write(f"docs/engineering/{topic}.md", "word " * 850)
+            entry = entry.replace(f"| {name} | [Independent review](docs/engineering/workflow.md#independent-review)",
+                                  f"| {name} | [Topic](docs/engineering/{topic}.md)")
+        self.write("AGENTS.md", entry)
+        errors = CHECKS.check(self.root)
+        self.assertEqual(1, len(errors))
+        self.assertIn("Transaction screen reading route exceeds", errors[0])
+
+    def test_missing_reading_anchor_and_unrouted_task_are_reported(self):
+        entry = (self.root / "AGENTS.md").read_text()
+        self.write("AGENTS.md", entry.replace("#independent-review)", "#typo)").replace("| State |", "| Other |"))
+        errors = CHECKS.check(self.root)
+        self.assertIn("Missing reading section: docs/engineering/workflow.md#typo", errors)
+        self.assertIn("Missing transaction-screen route: State", errors)
 
     def test_topic_requires_route(self):
         entry = self.root / "AGENTS.md"
@@ -154,6 +187,14 @@ class AgentInstructionChecksTest(unittest.TestCase):
             command.assert_not_called()
             self.assertTrue(any("Pinned reference unavailable" in error
                                 for error in CHECKS.check(self.root, True)))
+
+    def test_reference_to_a_moving_branch_is_rejected(self):
+        link = "https://github.com/novasamatech/nova-wallet-android/blob/master/Screen.kt"
+        references = self.root / "docs/engineering/reference-patterns.md"
+        with references.open("a", encoding="utf-8") as stream:
+            stream.write(f"[Screen]({link})\n")
+        with patch.object(CHECKS.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="blob")):
+            self.assertIn(f"Reference must pin the full commit SHA: {link}", CHECKS.check(self.root, True))
 
 
 if __name__ == "__main__":

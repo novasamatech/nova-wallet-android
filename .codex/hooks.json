@@ -1,0 +1,44 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=$(git rev-parse --show-toplevel) && common=$(git -C \"$root\" rev-parse --path-format=absolute --git-common-dir) && main=$(dirname \"$common\") && for gate in \"$root/scripts/task_review_gate.py\" \"$main/scripts/task_review_gate.py\" \"$(dirname \"$main\")/.nova-wallet-review/task_review_gate.py\"; do if test -f \"$gate\"; then exec python3 \"$gate\" codex; fi; done; echo \"Independent review hook unavailable: Android checkout and installed Workspace gate are missing.\" >&2; exit 2"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=$(git rev-parse --show-toplevel) && common=$(git -C \"$root\" rev-parse --path-format=absolute --git-common-dir) && main=$(dirname \"$common\") && for gate in \"$root/scripts/task_review_gate.py\" \"$main/scripts/task_review_gate.py\" \"$(dirname \"$main\")/.nova-wallet-review/task_review_gate.py\"; do if test -f \"$gate\"; then exec python3 \"$gate\" codex; fi; done; echo \"Independent review hook unavailable: Android checkout and installed Workspace gate are missing.\" >&2; exit 2"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=$(git rev-parse --show-toplevel) && common=$(git -C \"$root\" rev-parse --path-format=absolute --git-common-dir) && main=$(dirname \"$common\") && for gate in \"$root/scripts/task_review_gate.py\" \"$main/scripts/task_review_gate.py\" \"$(dirname \"$main\")/.nova-wallet-review/task_review_gate.py\"; do if test -f \"$gate\"; then exec python3 \"$gate\" codex; fi; done; echo \"Independent review hook unavailable: Android checkout and installed Workspace gate are missing.\" >&2; exit 2"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=$(git rev-parse --show-toplevel) && common=$(git -C \"$root\" rev-parse --path-format=absolute --git-common-dir) && main=$(dirname \"$common\") && for gate in \"$root/scripts/task_review_gate.py\" \"$main/scripts/task_review_gate.py\" \"$(dirname \"$main\")/.nova-wallet-review/task_review_gate.py\"; do if test -f \"$gate\"; then exec python3 \"$gate\" codex; fi; done; echo \"Independent review hook unavailable: Android checkout and installed Workspace gate are missing.\" >&2; exit 2"
+          }
+        ]
+      }
+    ]
+  }
+}
