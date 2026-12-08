@@ -28,6 +28,7 @@ import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBot
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.PriceImpactFormatter
@@ -92,6 +93,7 @@ class SwapMainSettingsModule {
     fun provideViewModel(
         swapRouter: SwapRouter,
         swapInteractor: SwapInteractor,
+        swapHistoryInteractor: SwapHistoryInteractor,
         resourceManager: ResourceManager,
         swapSettingsState: SwapSettingsState,
         selectionInteractor: SwapSelectionInteractor,
@@ -127,6 +129,7 @@ class SwapMainSettingsModule {
         return SwapMainSettingsViewModel(
             swapRouter = swapRouter,
             swapInteractor = swapInteractor,
+            swapHistoryInteractor = swapHistoryInteractor,
             swapSettingsState = swapSettingsState,
             selectionInteractor = selectionInteractor,
             chartMixinFactory = chartMixinFactory,

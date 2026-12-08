@@ -57,7 +57,7 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
         val (receiveChain, receiveAsset) = chainRegistry.chainWithAsset(execution.receiveAsset)
         val paid = execution.actualPayAmount ?: execution.payAmount
         val paidOut = when (execution.status) {
-            Status.COMPLETED, Status.FAILED, Status.REFUNDED, Status.EXPIRED, Status.DEPOSIT_FAILED -> execution.actualReceiveAmount
+            Status.COMPLETED, Status.FAILED, Status.REFUNDED, Status.EXPIRED, Status.DEPOSIT_FAILED, Status.DEPOSIT_BLOCKED -> execution.actualReceiveAmount
             Status.CONFIRMING, Status.EXCHANGING, Status.AWAITING_DEPOSIT, Status.ON_HOLD, Status.UNKNOWN -> execution.expectedReceiveAmount
         }
         val fee = operation.fee.segments.first().submissionFee
@@ -155,6 +155,7 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
                 null,
                 Action.ViewToken(resourceManager.getString(R.string.swap_external_view_token, receiveSymbol))
             )
+            Status.DEPOSIT_BLOCKED -> result(R.string.swap_history_deposit_blocked, null, Action.ContactSupport)
             Status.DEPOSIT_FAILED -> result(
                 R.string.common_failed,
                 resourceManager.getString(R.string.swap_external_deposit_failed, pay),

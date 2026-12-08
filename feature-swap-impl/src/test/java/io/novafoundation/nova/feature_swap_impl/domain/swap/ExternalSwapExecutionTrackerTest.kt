@@ -2,6 +2,12 @@ package io.novafoundation.nova.feature_swap_impl.domain.swap
 
 import android.util.Log
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryEntry
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryInteractor
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryReceive
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
+import java.math.BigDecimal
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -11,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.doAnswer
@@ -30,6 +37,68 @@ class ExternalSwapExecutionTrackerTest {
     private val tracker = ExternalSwapExecutionTracker(orderRepository, depositReconciler)
     private val first = OrderAttemptKey(1L, OrderAttemptId.fromString("review-1"))
     private val second = OrderAttemptKey(2L, OrderAttemptId.fromString("review-2"))
+
+    @Test
+    fun `history and details share one poller and the history indicator only reads local state`() = runTest {
+        stubActive(first, 10)
+        val otherSwap = OrderAttemptKey(first.metaAccountId, OrderAttemptId.fromString("other"))
+        stubActive(otherSwap, 10)
+        val firstEntry = historyEntry(first)
+        val secondEntry = historyEntry(otherSwap)
+        val rows = MutableStateFlow(listOf(firstEntry))
+        `when`(orderRepository.observeHistory(first.metaAccountId)).thenReturn(rows)
+        `when`(orderRepository.unfinishedOrderKeys()).thenReturn(emptyList())
+        val history = SwapHistoryInteractor(orderRepository, tracker)
+        val indicators = mutableListOf<Boolean>()
+        backgroundScope.launch { history.hasActiveSwapFlow(first.metaAccountId).collect(indicators::add) }
+        backgroundScope.launch { tracker.trackWhileForeground() }
+        runCurrent()
+        verify(orderRepository, never()).refreshExecution(first)
+
+        val list = backgroundScope.launch { history.observeHistory(first.metaAccountId).collect() }
+        backgroundScope.launch { tracker.observeVisible(first).collect() }
+        runCurrent()
+        verify(orderRepository).refreshExecution(first)
+
+        rows.value = listOf(firstEntry, secondEntry)
+        runCurrent()
+        verify(orderRepository).refreshExecution(otherSwap)
+        list.cancelAndJoin()
+        advanceTimeBy(10_000)
+        runCurrent()
+        verify(orderRepository, times(2)).refreshExecution(first)
+        verify(orderRepository).refreshExecution(otherSwap)
+
+        rows.value = listOf(firstEntry.copy(status = SwapHistoryEntry.Status.COMPLETED))
+        runCurrent()
+        assertEquals(listOf(true, false), indicators)
+    }
+
+    @Test
+    fun `visible history keeps checking a locally blocked deposit until the provider has a final result`() = runTest {
+        stubActive(first, 10)
+        val entry = historyEntry(first).copy(status = SwapHistoryEntry.Status.FAILED)
+        `when`(orderRepository.observeHistory(first.metaAccountId)).thenReturn(MutableStateFlow(listOf(entry)))
+        `when`(orderRepository.unfinishedOrderKeys()).thenReturn(emptyList())
+        val history = SwapHistoryInteractor(orderRepository, tracker)
+        backgroundScope.launch { tracker.trackWhileForeground() }
+        backgroundScope.launch { history.observeHistory(first.metaAccountId).collect() }
+
+        runCurrent()
+        advanceTimeBy(10_000)
+        runCurrent()
+        verify(orderRepository, times(2)).refreshExecution(first)
+    }
+
+    private fun historyEntry(key: OrderAttemptKey) = SwapHistoryEntry(
+        id = SwapHistoryItemId(key.metaAccountId, key.attemptId.value),
+        createdAt = null,
+        assetIn = FullChainAssetId("pay", 0),
+        assetOut = FullChainAssetId("receive", 0),
+        amountIn = BigDecimal.ONE,
+        receive = SwapHistoryReceive.Estimated(BigDecimal.TEN),
+        status = SwapHistoryEntry.Status.PENDING,
+    )
 
     @Test
     fun `overlapping foreground and visible orders refresh once then only visible orders poll at their interval`() = runTest {

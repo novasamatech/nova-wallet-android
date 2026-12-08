@@ -218,6 +218,65 @@ class ExchangerAOrderDaoTest {
         assertEquals(otherWalletOrder, dao.find(otherOwner, order.reviewId))
     }
 
+    @Test
+    fun historyIncludesCreatedOrdersBeforeSigningAndStaysScopedToItsWallet() = runBlocking {
+        val owner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
+        val otherOwner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
+        val old = attempt(owner).copy(created = readyOrder(), createdAt = 10)
+        val blocked = attempt(owner).copy(
+            reviewId = "blocked",
+            created = ExchangerAOrderLocal.Created("blocked-id", null, BlockReason.INVALID_DEPOSIT_ADDRESS),
+            createdAt = 20,
+        )
+        val pending = attempt(owner).copy(reviewId = "pending")
+        val otherWallet = old.copy(metaId = otherOwner, created = readyOrder().copy(orderId = "other-wallet"), createdAt = 30)
+        for (order in listOf(old, blocked, pending, otherWallet)) assertTrue(dao.insertIfAbsent(order))
+
+        val history = dao.observeHistory(owner).first()
+        assertEquals(listOf(blocked, old), history.map { it.order })
+        assertTrue(history.all { it.order.submission == null })
+
+        db.close()
+        open()
+        assertEquals(listOf(blocked, old), dao.observeHistory(owner).first().map { it.order })
+        db.metaAccountDao().deleteByIds(listOf(owner))
+        assertTrue(dao.observeHistory(owner).first().isEmpty())
+        assertEquals(listOf(otherWallet), dao.observeHistory(otherOwner).first().map { it.order })
+    }
+
+    @Test
+    fun historyPreservesVersion77OrdersAndUsesKnownLegacyTimes() = runBlocking {
+        db.close()
+        val owner = 1L
+        migrationHelper.createDatabase(name, 77).use { oldDb ->
+            oldDb.execSQL(
+                """INSERT INTO meta_accounts(id, name, isSelected, position, type, globallyUniqueId)
+                   VALUES (?, 'Wallet', 1, 0, 'SECRETS', 'wallet-id')""",
+                arrayOf(owner)
+            )
+            for (review in listOf("known", "unknown")) {
+                oldDb.execSQL(
+                    """INSERT INTO exchanger_a_orders(metaId, reviewId, payChainId, payAssetId, receiveChainId, receiveAssetId,
+                       payAmount, estimatedReceiveAmount, payoutAddress, refundAddress, created_orderId, created_blockReason)
+                       VALUES (?, ?, 'asset-hub', 1, 'bittensor', 0, '1.5', '0.012', 'recipient', 'refund', ?, 'INCOMPLETE_RESPONSE')""",
+                    arrayOf(owner, review, review)
+                )
+            }
+            oldDb.execSQL(
+                """INSERT INTO exchanger_a_order_statuses(orderId, state, depositClosed, createdAt)
+                   VALUES ('known', 'completed', 1, 100)"""
+            )
+        }
+
+        open()
+        val history = dao.observeHistory(owner).first()
+        assertEquals(listOf("known", "unknown"), history.map { it.order.reviewId })
+        assertTrue(history.all { it.order.createdAt == null })
+        assertEquals(100L, history.first().status?.createdAt)
+        assertNull(history.last().status)
+        assertEquals(State.COMPLETED, history.first().status?.state)
+    }
+
     private suspend fun openWithVersion76Wallet(): Long {
         db.close()
         val owner = 1L

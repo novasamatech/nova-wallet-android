@@ -3302,4 +3302,21 @@ claimed</string>
     <string name="swap_failure_pool_trade_minimum_message">This swap route requires at least %1$s at one of its liquidity pools. Increase the amount or choose another route.</string>
     <string name="swap_failure_pool_trade_limits_unavailable_title">Unable to verify pool limits</string>
     <string name="swap_failure_pool_trade_limits_unavailable_message">Pool trading limits could not be loaded. Please try again.</string>
+    <string name="swap_history_active_description">History, swap in progress</string>
+    <string name="swap_history_empty">Your swaps will appear here</string>
+    <string name="swap_history_on_hold">On hold</string>
+    <string name="swap_history_pair">%1$s → %2$s</string>
+    <string name="swap_history_unknown_token">Unknown token</string>
+    <string name="swap_history_order_missing">This swap is no longer available.</string>
+    <string name="swap_history_payout_transaction">Payout transaction</string>
+    <string name="swap_history_refund_transaction">Refund transaction</string>
+    <string name="swap_history_deposit_transaction">Deposit transaction</string>
+    <string name="swap_history_estimated_receive">Estimated receive</string>
+    <string name="swap_history_paid">Paid</string>
+    <string name="swap_history_received">Received</string>
+    <string name="swap_history_refund">Refund</string>
+    <string name="swap_history_deposit_address">Deposit address</string>
+    <string name="swap_history_refund_address">Refund address</string>
+    <string name="swap_history_last_updated">Last updated</string>
+    <string name="swap_history_deposit_blocked">Deposit unavailable</string>
 </resources>

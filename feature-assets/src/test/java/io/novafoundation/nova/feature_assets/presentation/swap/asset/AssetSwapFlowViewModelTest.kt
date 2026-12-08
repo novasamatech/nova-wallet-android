@@ -15,10 +15,11 @@ import io.novafoundation.nova.feature_swap_api.presentation.navigation.SwapToken
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -85,7 +86,7 @@ class AssetSwapFlowViewModelTest {
                 assertEquals("Unavailable" to "Restricted region", viewModel.errorWithTitleLiveData.value?.peekContent())
                 verifyNoInteractions(communicator, router)
             } finally {
-                viewModel.viewModelScope.cancel()
+                viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
             }
         } finally {
             ArchTaskExecutor.getInstance().setDelegate(null)

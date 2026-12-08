@@ -16,7 +16,7 @@ class ExternalSwapDepositReconciler @Inject constructor(
         when (execution.status) {
             Status.AWAITING_DEPOSIT, Status.UNKNOWN -> Unit
             Status.CONFIRMING, Status.EXCHANGING, Status.COMPLETED, Status.REFUNDED,
-            Status.FAILED, Status.ON_HOLD, Status.EXPIRED, Status.DEPOSIT_FAILED -> return
+            Status.FAILED, Status.ON_HOLD, Status.EXPIRED, Status.DEPOSIT_FAILED, Status.DEPOSIT_BLOCKED -> return
         }
         val signedHash = execution.signedHash ?: return
         when (depositTransferStatusSource.findFinalizedStatus(execution, signedHash)) {

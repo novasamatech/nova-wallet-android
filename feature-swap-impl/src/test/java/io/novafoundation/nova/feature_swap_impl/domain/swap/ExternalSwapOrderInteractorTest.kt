@@ -75,6 +75,7 @@ import org.mockito.Mockito.`when`
 import java.io.IOException
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.util.Date
 
 class ExternalSwapOrderInteractorTest {
 
@@ -119,6 +120,37 @@ class ExternalSwapOrderInteractorTest {
         TX_HASH
     }
     private val requests = mutableListOf<ExchangerAOrderRequest>()
+
+    @Test
+    fun `history keeps one creation time when confirming a saved operation again`() = runTest {
+        setup()
+        subject.confirm(quote())
+        val createdAt = requireNotNull(orderDao.find(WALLET, REVIEW.value)?.createdAt)
+        assertTrue(createdAt > 0)
+
+        subject.confirm(quote())
+        assertEquals(createdAt, orderDao.find(WALLET, REVIEW.value)?.createdAt)
+        assertEquals(1, requests.size)
+        assertEquals(1, signingRequests)
+        assertEquals(1, orderRepository.observeHistory(WALLET).first().size)
+    }
+
+    @Test
+    fun `saving a legacy order preserves unknown and first known creation times`() = runTest {
+        setup()
+        saveLegacyOrder()
+        val key = OrderAttemptKey(WALLET, REVIEW)
+        val blocked = ExternalSwapOrder.Blocked(ORDER_ID, ExternalSwapOrder.BlockReason.INCOMPLETE_RESPONSE)
+        orderRepository.saveCreatedOrder(key, blocked)
+        assertNull(orderDao.find(WALLET, REVIEW.value)?.createdAt)
+
+        status = statusResponse(createdAt = Date(90))
+        orderRepository.refreshExecution(key)
+        orderRepository.saveCreatedOrder(key, blocked)
+        assertEquals(90L, orderDao.find(WALLET, REVIEW.value)?.createdAt)
+        orderRepository.saveCreatedOrder(key, blocked)
+        assertEquals(90L, orderDao.find(WALLET, REVIEW.value)?.createdAt)
+    }
 
     @Before
     fun mockAndroidLog() {
@@ -941,6 +973,7 @@ class ExternalSwapOrderInteractorTest {
         refundHash: String? = null,
         pollingDelay: Int? = 30,
         payout: String = receiveChain.addressOf(payoutId),
+        createdAt: Date? = null,
     ) = ExchangerAOrderStatusRemote(
         orderId = ORDER_ID,
         state = state,
@@ -953,7 +986,7 @@ class ExternalSwapOrderInteractorTest {
         depositTxHash = depositHash,
         payoutTxHash = payoutHash,
         refund = ExchangerAOrderStatusRemote.Refund(refundAmount, refundHash),
-        createdAt = null,
+        createdAt = createdAt,
         updatedAt = null,
     )
 
@@ -1049,6 +1082,7 @@ class ExternalSwapOrderInteractorTest {
 
     private class InMemoryOrders : ExchangerAOrderDao() {
         private val rows = mutableMapOf<Pair<Long, String>, MutableStateFlow<ExchangerAOrderLocal?>>()
+        private val history = MutableStateFlow<List<ExchangerAOrderLocal>>(emptyList())
         var failUpdate = false
         val failedSubmissionWrites = mutableListOf<ExchangerAOrderLocal.Submission.State>()
 
@@ -1068,8 +1102,15 @@ class ExternalSwapOrderInteractorTest {
             ExchangerAOrderWithStatusLocal(order, statuses.value[order.created?.orderId])
         }
 
+        override fun observeHistory(metaId: Long) = history.combine(statuses) { orders, storedStatuses ->
+            orders.filter { it.metaId == metaId && it.created != null }
+                .map { ExchangerAOrderWithStatusLocal(it, storedStatuses[it.created?.orderId]) }
+                .sortedByDescending { it.order.createdAt ?: it.status?.createdAt ?: it.order.reviewedDeposit?.confirmedAt }
+        }
+
         override suspend fun unfinishedAttempts(finalStates: List<State>): List<AttemptId> = rows.values.mapNotNull { it.value }.filter {
-            it.created != null && statuses.value[it.created?.orderId]?.state !in finalStates && it.submission?.state != ExchangerAOrderLocal.Submission.State.REJECTED
+            it.created != null && statuses.value[it.created?.orderId]?.state !in finalStates &&
+                it.submission?.state != ExchangerAOrderLocal.Submission.State.REJECTED
         }.map { AttemptId(it.metaId, it.reviewId) }
 
         override suspend fun saveStatus(status: ExchangerAOrderStatusLocal) {
@@ -1090,8 +1131,11 @@ class ExternalSwapOrderInteractorTest {
             }
         }
 
-        override suspend fun insertRow(order: ExchangerAOrderLocal): Long =
-            if (row(order.metaId, order.reviewId).compareAndSet(null, order)) 1L else -1L
+        override suspend fun insertRow(order: ExchangerAOrderLocal): Long {
+            if (!row(order.metaId, order.reviewId).compareAndSet(null, order)) return -1L
+            history.value = rows.values.mapNotNull { it.value }
+            return 1L
+        }
 
         override suspend fun updateRow(order: ExchangerAOrderLocal): Int {
             if (failUpdate) {
@@ -1102,6 +1146,7 @@ class ExternalSwapOrderInteractorTest {
             if (storedOrder.value == null) return 0
 
             storedOrder.value = order
+            history.value = rows.values.mapNotNull { it.value }
             return 1
         }
 
@@ -1128,6 +1173,7 @@ class ExternalSwapOrderInteractorTest {
 
         fun removeOrder(metaId: Long, reviewId: String) {
             row(metaId, reviewId).value = null
+            history.value = rows.values.mapNotNull { it.value }
         }
     }
 

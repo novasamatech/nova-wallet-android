@@ -17,6 +17,7 @@ import io.novafoundation.nova.common.data.storage.Preferences
 import io.novafoundation.nova.common.mixin.actionAwaitable.ActionAwaitableMixin
 import io.novafoundation.nova.common.mixin.hints.ResourcesHintsMixinFactory
 import io.novafoundation.nova.common.presentation.AssetIconProvider
+import io.novafoundation.nova.common.mixin.retry.RetryMixin
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.CopyValueMixin
 import io.novafoundation.nova.common.validation.ValidationExecutor
@@ -112,6 +113,8 @@ interface SwapFeatureDependencies {
     val copyValueMixin: CopyValueMixin
 
     val resourceManager: ResourceManager
+
+    val retryMixinFactory: RetryMixin.Factory
 
     val actionAwaitableMixinFactory: ActionAwaitableMixin.Factory
 

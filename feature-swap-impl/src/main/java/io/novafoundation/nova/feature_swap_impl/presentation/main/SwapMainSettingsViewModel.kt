@@ -93,6 +93,7 @@ import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.des
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.BuildConfig
 import io.novafoundation.nova.feature_swap_impl.R
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapDustCheckFee
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
@@ -171,6 +172,7 @@ private val QUOTE_LOADING_TIMEOUT = 30.seconds
 class SwapMainSettingsViewModel(
     private val swapRouter: SwapRouter,
     private val swapInteractor: SwapInteractor,
+    swapHistoryInteractor: SwapHistoryInteractor,
     private val swapSettingsState: SwapSettingsState,
     private val selectionInteractor: SwapSelectionInteractor,
     chartMixinFactory: SwapChartMixinFactory,
@@ -205,6 +207,11 @@ class SwapMainSettingsViewModel(
 ) : BaseViewModel(),
     DescriptionBottomSheetLauncher by descriptionBottomSheetLauncher,
     Validatable by validationExecutor {
+
+    val hasActiveSwap = selectedAccountUseCase.selectedMetaAccountFlow()
+        .map { it.id }
+        .distinctUntilChanged()
+        .flatMapLatest { metaAccountId -> swapHistoryInteractor.hasActiveSwapFlow(metaAccountId).onStart { emit(false) } }
 
     private val swapFlowScope = viewModelScope
 
@@ -634,6 +641,10 @@ class SwapMainSettingsViewModel(
                 requestId = requestId
             )
         )
+    }
+
+    fun historyClicked() {
+        swapRouter.openSwapHistory()
     }
 
     fun backClicked() {

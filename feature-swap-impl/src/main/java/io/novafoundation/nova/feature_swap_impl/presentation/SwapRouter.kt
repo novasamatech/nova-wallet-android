@@ -8,7 +8,13 @@ import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationPayload
 
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
+
 interface SwapRouter : ReturnableRouter {
+
+    fun openSwapHistory()
+
+    fun openSwapHistoryDetails(id: SwapHistoryItemId)
 
     fun openSwapConfirmation(payload: SwapConfirmationPayload)
 

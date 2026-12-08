@@ -7,6 +7,8 @@ import dagger.Module
 import dagger.Provides
 import io.novafoundation.nova.common.data.network.NetworkApiCreator
 import io.novafoundation.nova.common.di.scope.FeatureScope
+import io.novafoundation.nova.feature_swap_api.presentation.history.SwapHistoryDetailsProvider
+import io.novafoundation.nova.feature_swap_impl.presentation.history.details.RealSwapHistoryDetailsProvider
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapExecutionTracking
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecutionTracker
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAApi
@@ -21,6 +23,9 @@ import io.novafoundation.nova.infrastructure.di.Attested
 
 @Module
 class ExchangerAModule {
+
+    @Provides
+    internal fun provideSwapHistoryDetailsProvider(provider: RealSwapHistoryDetailsProvider): SwapHistoryDetailsProvider = provider
 
     @Provides
     @FeatureScope

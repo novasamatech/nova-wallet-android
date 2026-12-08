@@ -133,9 +133,12 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
     private fun setupHeader() {
         val isTab = display == SwapFormDisplay.TAB
         binder.swapMainSettingsToolbar.setVisible(!isTab)
-        binder.swapTabHeader.setVisible(isTab)
-        binder.swapMainSettingsToolbar.setRightActionClickListener { openSettings() }
-        binder.swapTabSettings.setOnClickListener { openSettings() }
+        binder.swapTabTitle.setVisible(isTab)
+        binder.swapFormSettings.setOnClickListener { openSettings() }
+        binder.swapHistory.setOnClickListener {
+            hideKeyboard()
+            viewModel.historyClicked()
+        }
     }
 
     private fun openSettings() {
@@ -280,6 +283,12 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
     }
 
     override fun subscribe(viewModel: SwapMainSettingsViewModel) {
+        viewModel.hasActiveSwap.observe { active ->
+            binder.swapHistoryDot.setVisible(active)
+            val description = if (active) R.string.swap_history_active_description else R.string.history_v1_9_0
+            binder.swapHistory.contentDescription = getString(description)
+        }
+
         observeChart(viewModel)
         observeDescription(viewModel)
         observeValidations(viewModel)

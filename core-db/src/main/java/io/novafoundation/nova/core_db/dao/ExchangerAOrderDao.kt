@@ -39,6 +39,15 @@ abstract class ExchangerAOrderDao {
     @Query(FIND_ATTEMPT)
     abstract suspend fun findWithStatus(metaId: Long, reviewId: String): ExchangerAOrderWithStatusLocal?
 
+    @Transaction
+    @Query(
+        """SELECT o.* FROM exchanger_a_orders AS o
+            LEFT JOIN exchanger_a_order_statuses AS s ON o.created_orderId = s.orderId
+            WHERE o.metaId = :metaId AND o.created_orderId IS NOT NULL
+            ORDER BY COALESCE(o.createdAt, s.createdAt, o.reviewed_confirmedAt) DESC, o.reviewId DESC"""
+    )
+    abstract fun observeHistory(metaId: Long): Flow<List<ExchangerAOrderWithStatusLocal>>
+
     @Query(
         """SELECT o.metaId, o.reviewId FROM exchanger_a_orders AS o
             LEFT JOIN exchanger_a_order_statuses AS s ON o.created_orderId = s.orderId

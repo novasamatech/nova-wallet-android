@@ -5,6 +5,8 @@ import android.util.AttributeSet
 import androidx.annotation.ColorRes
 import androidx.constraintlayout.widget.ConstraintLayout
 import io.novafoundation.nova.common.utils.inflater
+import io.novafoundation.nova.common.utils.letOrHide
+import io.novafoundation.nova.common.utils.setVisible
 import io.novafoundation.nova.common.utils.setBackgroundTintRes
 import io.novafoundation.nova.feature_wallet_api.databinding.ViewSwapAssetsBinding
 
@@ -21,8 +23,13 @@ class SwapAssetsView @JvmOverloads constructor(
     }
 
     fun setModel(model: Model) {
-        setAssetIn(model.assetIn)
-        setAssetOut(model.assetOut)
+        setAssets(model.assetIn, model.assetOut)
+    }
+
+    fun setAssets(assetIn: SwapAssetView.Model?, assetOut: SwapAssetView.Model?) {
+        binder.viewSwapAssetsIn.letOrHide(assetIn, ::setAssetIn)
+        binder.viewSwapAssetsOut.letOrHide(assetOut, ::setAssetOut)
+        binder.viewSwapAssetsArrow.setVisible(assetIn != null && assetOut != null)
     }
 
     fun setAssetIn(model: SwapAssetView.Model) {

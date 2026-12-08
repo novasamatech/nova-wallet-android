@@ -13,7 +13,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
@@ -27,15 +26,22 @@ class ExternalSwapExecutionTracker @Inject constructor(
     private val depositReconciler: ExternalSwapDepositReconciler,
 ) : SwapExecutionTracking {
 
-    // Each visible collector owns one entry, including two screens showing the same order.
-    private val visibleOrders = MutableStateFlow<List<OrderAttemptKey>>(emptyList())
+    // A list and a detail screen may both observe the same order during a navigation transition.
+    private val visibleOrders = MutableStateFlow<Map<Any, Set<OrderAttemptKey>>>(emptyMap())
 
-    fun observeVisible(key: OrderAttemptKey): Flow<ExternalSwapExecution?> = flow {
-        visibleOrders.update { it + key }
+    fun observeVisible(key: OrderAttemptKey): Flow<ExternalSwapExecution?> =
+        trackWhileVisible(orderRepository.observeExecution(key)) { setOf(key) }
+
+    internal fun <T> trackWhileVisible(source: Flow<T>, orderKeys: (T) -> Set<OrderAttemptKey>): Flow<T> = flow {
+        val observer = Any()
         try {
-            emitAll(orderRepository.observeExecution(key))
+            source.collect { value ->
+                val keys = orderKeys(value)
+                visibleOrders.update { it + (observer to keys) }
+                emit(value)
+            }
         } finally {
-            visibleOrders.update { it - key }
+            visibleOrders.update { it - observer }
         }
     }
 
@@ -53,7 +59,7 @@ class ExternalSwapExecutionTracker @Inject constructor(
             Log.w("Swaps", "Could not load unfinished external orders", failure)
         }
 
-        visibleOrders.collect { keys -> keys.forEach(::track) }
+        visibleOrders.collect { observers -> observers.values.forEach { it.forEach(::track) } }
     }
 
     private suspend fun trackOrder(key: OrderAttemptKey) {
@@ -77,7 +83,7 @@ class ExternalSwapExecutionTracker @Inject constructor(
             }
 
             delay(interval)
-            visibleOrders.first { key in it }
+            visibleOrders.first { observers -> observers.values.any { key in it } }
         }
     }
 

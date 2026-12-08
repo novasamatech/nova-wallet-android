@@ -29,6 +29,7 @@ data class ExchangerAOrderLocal(
     @Embedded(prefix = "created_") val created: Created? = null,
     @Embedded(prefix = "reviewed_") val reviewedDeposit: ReviewedDeposit? = null,
     @Embedded(prefix = "submission_") val submission: Submission? = null,
+    val createdAt: Long? = null,
 ) {
     data class Created(
         val orderId: String,

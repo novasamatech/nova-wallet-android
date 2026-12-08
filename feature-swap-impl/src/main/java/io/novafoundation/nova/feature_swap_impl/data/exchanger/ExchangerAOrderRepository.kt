@@ -13,6 +13,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryEntry
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrder
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
@@ -37,6 +38,9 @@ class ExchangerAOrderRepository @Inject constructor(
 
     fun observeExecution(key: OrderAttemptKey): Flow<ExternalSwapExecution?> =
         orderDao.observeWithStatus(key.metaAccountId, key.attemptId.value).map { it?.toExecution() }
+
+    fun observeHistory(metaAccountId: Long): Flow<List<SwapHistoryEntry>> =
+        orderDao.observeHistory(metaAccountId).map { orders -> orders.mapNotNull { it.toHistoryEntry() } }
 
     suspend fun getExecution(key: OrderAttemptKey): ExternalSwapExecution? =
         orderDao.findWithStatus(key.metaAccountId, key.attemptId.value)?.toExecution()
@@ -98,7 +102,7 @@ class ExchangerAOrderRepository @Inject constructor(
         val saved = checkNotNull(orderDao.findWithStatus(key.metaAccountId, key.attemptId.value))
         val existing = saved.order
         if (existing.created != null) {
-            check(existing.copy(created = null, reviewedDeposit = null, submission = null) == attempt) {
+            check(existing.copy(created = null, reviewedDeposit = null, submission = null, createdAt = null) == attempt) {
                 "The existing order belongs to different reviewed amounts or addresses"
             }
             return saved.toReviewOrder()
@@ -109,8 +113,14 @@ class ExchangerAOrderRepository @Inject constructor(
 
     @Throws(IllegalStateException::class)
     suspend fun saveCreatedOrder(key: OrderAttemptKey, order: ExternalSwapOrder.Created) {
-        val attempt = requireAttempt(key)
-        orderDao.update(attempt.copy(created = order.toLocal(), submission = null))
+        val saved = checkNotNull(orderDao.findWithStatus(key.metaAccountId, key.attemptId.value)) { "External swap attempt no longer exists" }
+        val attempt = saved.order
+        val createdAt = when {
+            attempt.createdAt != null -> attempt.createdAt
+            attempt.created != null -> saved.status?.createdAt ?: attempt.reviewedDeposit?.confirmedAt
+            else -> System.currentTimeMillis()
+        }
+        orderDao.update(attempt.copy(created = order.toLocal(), submission = null, createdAt = createdAt))
     }
 
     suspend fun deletePendingAttempt(key: OrderAttemptKey) = orderDao.deletePendingAttempt(key.metaAccountId, key.attemptId.value)

@@ -2,7 +2,7 @@
 
 ## Confirmation, fees and submission
 
-Operation confirmation does not support switching wallets from another screen. Preserve the explicit-wallet operation contract without introducing UI for that unsupported scenario.
+Start operations for the [selected account](ui.md#navigation); capture it with confirmation terms. Confirmation does not support switching wallets from another screen. Do not introduce UI for that unsupported scenario.
 
 Use `FeeLoaderMixinV2` for transaction fee loading, presentation, and retry handling, following existing `createDefault`/`createDefaultBy` and `connectWith` usages. Do not build a parallel fee-loading state machine in a feature ViewModel. Keep estimates associated with their operation inputs, and use the same loaded fee for display and validation. Retrying a fee estimate must not silently replace a confirmed quote, amount, or price limit.
 

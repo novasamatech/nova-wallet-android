@@ -1,6 +1,7 @@
 package io.novafoundation.nova.app.root.navigation.navigators.swap
 
 import androidx.lifecycle.asFlow
+import io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap.SwapDetailPayload
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.onEach
 
@@ -19,10 +20,21 @@ import io.novafoundation.nova.app.root.navigation.navigators.Navigator
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
+
 class SwapNavigator(
     navigationHoldersRegistry: NavigationHoldersRegistry,
     private val commonDelegate: Navigator
 ) : BaseNavigator(navigationHoldersRegistry), SwapRouter {
+
+    override fun openSwapHistory() {
+        navigationBuilder().action(R.id.action_open_swap_history)
+            .navigateInFirstAttachedContext()
+    }
+
+    override fun openSwapHistoryDetails(id: SwapHistoryItemId) {
+        commonDelegate.openSwapDetail(SwapDetailPayload.Saved(id.metaAccountId, id.operationId))
+    }
 
     override fun openSwapRoute(payload: SwapOperationPayload) {
         navigationBuilder().action(R.id.action_open_swapRouteFragment)

@@ -182,8 +182,8 @@ import io.novafoundation.nova.core_db.model.operation.SwapTypeLocal
 import io.novafoundation.nova.core_db.model.operation.TransferTypeLocal
 
 @Database(
-    version = 77,
-    autoMigrations = [AutoMigration(from = 75, to = 76), AutoMigration(from = 76, to = 77)],
+    version = 78,
+    autoMigrations = [AutoMigration(from = 75, to = 76), AutoMigration(from = 76, to = 77), AutoMigration(from = 77, to = 78)],
     entities = [
         AccountLocal::class,
         NodeLocal::class,
