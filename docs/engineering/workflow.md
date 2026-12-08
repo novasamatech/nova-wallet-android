@@ -1,58 +1,33 @@
 # Delivery workflow
 
-Use these passes within one task; do not ask the user to request a separate refactoring round.
-Scale effort to risk. A label change does not need a design document; financial changes do need invariant tests.
-Implementation/refactoring applies only to authorized change tasks. For review-only, diagnosis or explanation,
-read and check the relevant code, then report findings and proposed fixes; do not edit files.
-Feedback-driven instruction maintenance follows the same boundary: propose it during read-only work.
+## Author checks
 
-## Before implementation
+**Scope.** Identify the deliverable and the decisions approved for this step. A request to present a plan ends with that plan. Inspection and read-only research can inform it. Give implementation agents work only after the user authorizes implementation. An implementation request with an explicitly requested plan checkpoint has the same boundary.
 
-1. Confirm scope, checkout and uncommitted work; read routed instructions.
-2. Inspect a comparable master implementation and the shared APIs/components it actually uses.
-   Consult [reference patterns](reference-patterns.md); an example is not blanket approval of every line.
-3. Identify ownership and data flow: input/payload → domain operation → repository/source → presentation.
-   Specify where state lives, how it resets, and how errors/cancellation propagate.
-   For nontrivial classes, outline responsibilities and the main method steps before implementation.
-   Name the relevant existing rules and the behavior that must survive decomposition; keep this brief in the task.
-4. Write a short acceptance/checklist plan for nontrivial work: desired behavior, invariants, boundaries,
-   verification and non-goals. Keep it in the task unless a reusable design record is needed.
-5. Resolve conflicting rules or missing product choices before encoding them as new conventions.
+**Before editing.** Find an existing implementation by behavior, trace its real caller, owner and registration, and inspect the shared contract. Use current master for project-wide architecture, the same module for declaration style, and the [pinned screen reference](reference-patterns.md#historical-screen-references) for screen contracts. Before the first edit of a nontrivial change, briefly name the example in the task conversation, the specific decision it settles and what will be reused. When a suitable owner is missing, give the search and the concrete reason for a new one. Opening an example alone leaves the placement decision open.
 
-## Implementation and verification
+Sketch the proposed call, including inputs, return type and side effects. Trace who produces, reads, changes and resets each new state. For a claimed race or retry, identify a reachable writer and a sequence of events. Mark hypotheses and synthetic tests as such. Keep one owner for each decision. Split independent decisions into reviewable increments. Keep changes that protect one invariant together, such as recording a signed hash before broadcast. A user request for several steps together sets the scope of that increment.
 
-Implement an end-to-end slice using existing contracts. Add regression tests for bugs and appropriate
-tests for new behavior. See [testing](testing.md). Preserve unrelated work.
-Prefer the established solution over a novel framework; avoid both duplicated logic and unnecessary layers.
-
-Review the final changed files and callers, not only the newly added lines, in separate passes in this order:
-
-- **Correctness:** inputs, financial units/rounding, boundary cases, same operation at quote/sign time.
-- **State/lifecycle:** one owner, explicit wallet/request identity, stale results, cancellation, retries,
-  loading vs empty vs unavailable, screen recreation and navigation where applicable.
-- **Architecture/reuse:** each responsibility in the correct layer; DI; existing component/mixin;
-  no transport in UI, business rules in mappers, or hidden state mutation in getters.
-- **Simplicity/readability:** read entry methods as a sequence of named domain steps. Identify mixed
-  responsibilities, nested transformations, business rules hidden in lambdas, and names reused for different
-  concepts. Apply [code style](code-style.md) and [flow decomposition](data-and-state.md) with focused methods;
-  preserve subscription lifetime, cancellation and ordering. Check for speculative abstractions, redundant
-  state, needless wrappers, copied formatters, or checks already owned by a type. Build, test and lint success
-  do not replace this pass.
-
-For each finding, name the concrete problem, fix and verification. Refactor within scope before handoff;
-separate behavior changes from behavior-preserving edits. Rerun affected checks after the last fix.
-Stop when acceptance and review checks pass; do not churn working code to satisfy personal taste.
+**Before handoff.** Inspect the full task diff, including new files, and read changed calls in context. Check behavior, financial units and operation identity, state transitions, cancellation and retry, layer ownership, reuse, names and local style. Apply a correction to other affected callers in scope. Check the relevant failure and normal paths. Use the [testing guide](testing.md#evidence-by-risk) for verification and distinguish tests, build, device and live evidence. Each delegated block gets the same author checks before integration.
 
 ## Independent review
 
-For substantial or high-risk work, seek a separate review before merge/release. If delegation is authorized,
-give the reviewer the task, full diff, relevant rules and test results; ask for correctness AND ownership,
-reuse and simplification findings. The reviewer must not treat author's explanations as proof.
-Without authorization or another reviewer, perform the passes above and explicitly report that independent
-review remains pending. Do not label another pass by the same agent “independent”.
+Every user task that changes code gets a fresh, read-only reviewer who did not author the work. Tests, hooks and executable configuration count as code. Pure prose or documentation updates use focused verification. An independent read can be requested or added for significant risk. A task can contain many edits. Review the complete task before the final handoff. Both Codex and Claude use this contract. A task-specific explicit user instruction about review takes precedence.
 
-Human review is still needed for financial, signing, security, migrations and changed public contracts.
-No instruction file can guarantee that generated code is correct.
+**Review assignment.** Supply the user’s request, accepted decisions, base revision, exact final snapshot or patch, affected files including new files, relevant conventions and actual check results. In a dirty checkout identify which edits belong to this task and preserve unrelated work. Include enough context to read affected callers and the nearest comparable implementation. The reviewer independently inspects those sources and the diff. An author self-check, an implementation worker, lint, document validation and a hook exit status each provide a different kind of evidence.
+
+**Reviewer’s remit.** Assess local code style, reuse of existing contracts and architectural ownership. Read a changed signature as a caller would. For Kotlin, check changed declarations and each injected dependency name against the [local style rules](code-style.md#kotlin-declarations). Locate the concrete analogue, show what decision its owner makes, and trace new state through its real writers and consumers. Use the [absence rule](data-and-state.md#absence-and-state) when an outcome or mode hides behind a nullable value. For financial, signing, authentication, migration or complex concurrency changes, add a specialist pass over the risky paths and their invariants. The style, reuse and architecture reviewer still covers the complete task diff. Keep proposals inside the task and preserve intentional user decisions. Omit stylistic preferences without a project rule or comparable caller, speculative abstractions and races without a reachable writer. For a clean result, name the concrete callers or comparisons checked.
+
+**Findings and closure.** Give severity, file and line, actual caller or triggering scenario, consequence, applicable rule or analogous code and a minimal correction. Distinguish a confirmed defect, an evidence gap and a preference requiring a product or convention decision. Return the reviewed snapshot and scope even if clean. The author fixes confirmed issues within scope, reruns affected checks and returns the new diff to the reviewer for verification. Record the reason for dismissing an unsupported finding or deferring a decision. Later changes to reviewed code need verification on the resulting snapshot. A blocked review leaves the task pending. Report the specific blocker. Financial, signing, security, migration and public contract changes still require the appropriate human review before release.
+
+## Handoff
+
+Summarize the result and checks actually run, including remaining verification gaps. End the report on a task subject to independent review with two short blocks in the user’s language. Use the following headings in Russian:
+
+- **Проверка валидатора** — name the independent reviewer and the reviewed scope or snapshot. Keep the reviewer’s finding IDs through rechecks. Give one brief problem → correction and recheck per finding, including any still open. Report a clean pass plainly. Distinguish unresolved findings and a blocked or skipped review.
+- **Что решили закрепить в инструкциях** — list the reusable findings selected for instructions and their status: added (link the owning rule), already covered (say where the existing check was missed), or proposed for approval. When there is no reusable finding, say so in one line.
+
+Follow [instruction maintenance](instruction-maintenance.md) to decide which findings justify a rule change.
 
 ## Commits and Jira tasks
 
@@ -81,20 +56,3 @@ different bug or feature.
 - No key and no question for merge commits, localization pulls, version or dependency bumps and CI-only changes.
 - A new task branch carries the key after the prefix (`fix/nw-2516-amount-comma`). A pull request names every
   task it covers: in the title for one task, as a list in the description for several.
-
-## Handoff
-
-State what changed, what was reused, checks actually run (and their outcome), and anything not verified.
-Separate JVM/static/build evidence from device, live API, process restoration and on-chain evidence.
-Do not say “all tested” when only compilation passed; do not install or submit merely to complete a checklist.
-For nontrivial changes, include a short, concrete result of the structural review: which responsibilities
-were separated and why, or what was reviewed with no remaining findings. Do not substitute a generic
-claim that instructions were followed for this evidence.
-If the user corrected a convention, follow [instruction maintenance](instruction-maintenance.md).
-
-## Pilot / acceptance of these instructions
-
-For a small next feature, choose its routes and reference aspects before editing. Evaluate the complete
-diff with the review checklist and count concrete remaining findings, not how confidently an agent answered.
-Repeat in Codex and Claude when available. Record which instructions were missed or ambiguous, improve the
-owning topic, and rerun. A documentation checker alone cannot prove real agent compliance.

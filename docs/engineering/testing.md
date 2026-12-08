@@ -82,8 +82,11 @@ overwrite real values, print secrets, or claim integrations work because a mock-
 The new agent-instructions workflow runs without Android SDK or secrets: it validates instruction links,
 entry-point size, the Claude bridge, literal feature-to-implementation Gradle dependencies and checker tests.
 The dependency check is not a Gradle parser: dynamic dependencies and ownership still need review/compilation.
-Route/link checks cover inline Markdown prose links in AGENTS, engineering topics and the feature/commission
-guides, excluding comments and code. They do not validate Markdown anchors, remote URLs or every Markdown dialect.
+Route/link checks cover inline Markdown prose links in AGENTS, engineering topics and routed guides,
+excluding comments and code. The reading-budget check measures the shared core and a transaction screen by the
+linked sections in AGENTS. It counts whitespace-separated words and counts overlapping sections once. The budgets
+cover instruction text and exclude referenced source files. Outside those reading routes, Markdown anchors and
+remote URLs require a separate check. Use `--verify-reference-revision` to check pinned screen sources locally.
 These checks do not prove UI quality.
 Making a check required on protected branches needs separate approval.
 Pinned-master object verification is local/optional because shallow CI may not contain that historical object.

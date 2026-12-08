@@ -2,13 +2,9 @@
 
 ## Absence and state
 
-Use `null` only for genuinely absent values, such as an unset selection or an omitted optional field.
-Represent meaningful alternatives such as loading, failure, stale data, an unavailable calculation, or a
-different validation mode with an explicit sealed class or interface. Reuse an existing sealed type when
-it fits. Keep each case and its associated data together so callers can handle the cases exhaustively.
+Trace each changed nullable value from its producer to the actual caller. Name the data that can be absent. An optional callback, an unselected value or an omitted API field can remain nullable. Map nullable storage and wire fields at the boundary when absence affects an operation or UI state.
 
-Keep nullable API fields and database columns where their contracts allow absence. Map them to explicit
-states at the boundary when their meaning affects business logic or presentation.
+Model meaningful states, operation outcomes, retry decisions and validation modes as explicit sealed cases with their required data. Handle the cases with an exhaustive `when`. For example, a conditional write returns either the updated record or a stale-snapshot outcome. Unlimited input and bounded input are distinct modes. If a provider field identifies an external exchange, give the exchange its own case. Reuse an established state type when its cases fit.
 
 ## Independent loading
 

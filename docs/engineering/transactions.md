@@ -23,6 +23,10 @@ A warning acknowledgement is not permission to change the reviewed amount silent
 For bugs, add a regression that fails on the previous behavior and checks the resulting call/decision,
 not only formatted text. Include zero, exact boundary, below/above boundary and wallet/input changes.
 Test uncertainty after handoff separately from proven non-submission; never blindly retry an unknown transaction.
+For a provider swap, trace exchange-order creation and the on-chain deposit separately. Identify who records
+the provider order ID and the signed deposit hash, and what evidence would make each operation safe to retry.
+After broadcast, a lookup returning “not found” leaves the deposit outcome unknown. Reconcile the original
+transaction before offering another deposit.
 Use existing Validation, ValidationSystem/DSL and ValidationExecutor rather than ad-hoc dialog branches.
 
 Human review remains required before releasing financial/signing/auth-sensitive changes. Agent self-review,

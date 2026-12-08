@@ -1,71 +1,39 @@
 # Nova Wallet Android
 
-Shared instructions for Codex and Claude. Keep this entry point under 100 lines.
-Read linked documents explicitly; links are routing, not automatic imports.
-
-## Scope and sources
-
-- Work in this repository only unless the user expands scope. Respect workspace instructions.
-- Before editing, inspect the branch, status, relevant diff and any nested instructions. Preserve user changes.
-- Do not commit, push, switch branches, install builds or submit transactions without authorization.
-- For this convention baseline, inspect code on `master` with `git show` / `git grep`; do not switch the working checkout.
-- Current rules were migrated from RC. Bittensor is a domain constraint, not an architectural reference.
-- Explicit current user requirements take precedence over these project conventions.
-- Written rules take precedence over conflicting legacy examples. Surface unresolved conflicts instead of guessing.
+Shared entry point for Codex and Claude. Verify the active repository, branch, worktree, status and relevant diff. Preserve the user’s changes. Workspace instructions and the user’s explicit scope apply. Obtain authorization before switching branches, committing, pushing, installing builds or submitting transactions.
 
 ## Required reading
 
-Always read [architecture](docs/engineering/architecture.md), [code style](docs/engineering/code-style.md),
-and [delivery workflow](docs/engineering/workflow.md) before implementation or review.
-Then read every topic touched by the task; do not load unrelated topic files.
+For implementation or review, read [Author checks](docs/engineering/workflow.md#author-checks) and [Independent review](docs/engineering/workflow.md#independent-review). Before returning a changed task, apply [Handoff](docs/engineering/workflow.md#handoff). A plan or read-only request permits inspection and reporting. Code and instruction edits require authorization.
 
-| Task | Additional instructions |
+## Task routes
+
+Read the sections relevant to the decision being made. Follow specialist rules when the task touches that domain. A routed section can be read on its own. Use the full topic when the change spans its responsibilities.
+
+| Work | Guidance |
 |---|---|
-| Screens, layouts, navigation, widgets, formatting, strings | [UI](docs/engineering/ui.md) |
-| Flows, repositories, API, cache, runtime decoding | [Data and state](docs/engineering/data-and-state.md) |
-| Amounts, Max, fees, validation, signing, submission | [Transactions](docs/engineering/transactions.md) |
-| Analytics events, consent | [Analytics](docs/engineering/analytics.md) |
-| Infrastructure authentication, attestation, tokens | [Infrastructure auth](docs/engineering/infrastructure-auth.md) |
-| Any Bittensor behavior or presentation | [Bittensor constraints](docs/engineering/bittensor.md), plus the applicable general topics |
-| Build, tests, CI, verification | [Testing](docs/engineering/testing.md) |
-| New module or screen wiring | [Feature checklist](docs/adding-a-feature-module.md), architecture and UI |
-| Swap commission/amounts | [Commission design](docs/swap-service-commission.md), transactions |
-| Select an implementation reference | [Reference patterns](docs/engineering/reference-patterns.md) |
-| User corrects a convention; edit instructions | [Instruction maintenance](docs/engineering/instruction-maintenance.md) |
-| Audit this migration | [Migration record](docs/engineering/migration.md) |
+| Ownership | [Layer responsibilities](docs/engineering/architecture.md#module-boundaries), [repository models](docs/engineering/architecture.md#repository-models), [ownership review](docs/engineering/architecture.md#ownership-review) |
+| Dependency injection | [Wiring and process lifecycle](docs/engineering/architecture.md#dependency-injection) |
+| Kotlin | [Declarations and local style](docs/engineering/code-style.md#kotlin-declarations), [expected failures](docs/engineering/code-style.md#exception-contracts) |
+| Screen | [Pinned screen contracts](docs/engineering/reference-patterns.md#historical-screen-references), [navigation and payload](docs/engineering/ui.md#navigation), [screen binding](docs/engineering/ui.md#screen-and-state-binding) |
+| Views and formatting | [UI components and resources](docs/engineering/ui.md) |
+| State | [Nullable outcomes](docs/engineering/data-and-state.md#absence-and-state), [writers and cancellation](docs/engineering/data-and-state.md#cancellation-and-state-transitions) |
+| API, cache or runtime | [Data sources, mapping and subscriptions](docs/engineering/data-and-state.md) |
+| Transactions | [Amounts, fees, signing and submission](docs/engineering/transactions.md) |
+| Verification | [Checks by risk](docs/engineering/testing.md#evidence-by-risk), [project commands](docs/engineering/testing.md#commands) |
+| Build or CI | [Testing and setup](docs/engineering/testing.md) |
+| Commission | [Swap commission design](docs/swap-service-commission.md) |
+| New module or screen wiring | [Feature checklist](docs/adding-a-feature-module.md) |
+| Analytics | [Events and consent](docs/engineering/analytics.md) |
+| Infrastructure authentication | [Attestation and tokens](docs/engineering/infrastructure-auth.md) |
+| Bittensor | [Bittensor domain constraints](docs/engineering/bittensor.md) |
+| Configure or troubleshoot the review hook | [Review hooks](docs/task-review-hooks.md) |
+| Commit or pull request | [Jira and commit policy](docs/engineering/workflow.md#commits-and-jira-tasks) |
+| Correct a convention | [Instruction maintenance](docs/engineering/instruction-maintenance.md) |
+| Audit the original migration | [Migration record](docs/engineering/migration.md) |
 
-## Work contract
+## Project invariants
 
-Apply implementation/refactoring steps only when changes are authorized. For review, diagnosis or explanation,
-inspect and report findings without editing code or instructions unless the user also asks for changes.
+Use existing DI, UI, validation, navigation and submission infrastructure. Keep cross-feature dependencies in API modules. Keep business decisions with their domain owner, and capture wallet identity and transaction terms explicitly. Preserve cancellation and unknown-outcome safety. English source strings are shared centrally, translations follow the localization pipeline.
 
-1. Identify the requested behavior, affected layers, invariants and verification before editing.
-2. Inspect analogous master code and the actual shared component/contract. State what will be reused.
-3. Implement the smallest complete vertical change. Keep business decisions out of UI and transport.
-4. Run relevant checks; then review correctness, ownership/state, reuse, and readability separately.
-5. Refactor concrete issues within scope, rerun affected checks, and inspect the entire final diff.
-6. Report the outcome, checks actually run, and remaining device/live-system gaps. Do not stop at “compiles”.
-
-For a small change these are short passes, not separate user approvals. Stop for missing authority,
-a product decision or a material scope expansion. Do not silently implement speculative redesigns.
-Separate self-review passes are not an independent review; only claim the latter when another reviewer ran.
-Delegate only when the user or other applicable instructions explicitly authorize delegation.
-
-## Non-negotiables
-
-- Constructor-inject named dependencies; assemble them in DI, not in consumers (including test fixtures).
-- One authoritative state owner; derive dependent values and invalidate stale asynchronous results.
-- Reuse existing widgets, mixins, validation, navigation and submission infrastructure.
-- Loading, unavailable, empty, zero and error are different states.
-- Preserve coroutine cancellation, explicit wallet identity, transaction terms and unknown-outcome safety.
-- Cross-feature dependencies use API modules; application composition wires implementations.
-- No invented live data, swallowed financial failures, hidden mutation in reads, or speculative common abstractions.
-- Add English source strings centrally; translations belong to the localization pipeline.
-- Do not treat static checks, a build or agent review as proof of device or on-chain correctness.
-
-## Keep instructions sustainable
-
-When a user corrects a reusable convention, update its owning topic in the same task and mention it.
-Keep one source of truth; `CLAUDE.md` imports this file and contains no parallel rules.
-Record one-off requirements locally, not as universal policy. Ask when the intended scope is ambiguous.
-Use the maintenance guide for conflicts, examples, size limits and verification.
+Use `git show` or `git grep` to inspect master without switching branches. Written project rules override quirks in examples. Bittensor examples describe domain constraints. Ask about an unresolved product or authorization decision. Routine placement, naming and verification are the author’s responsibility.
