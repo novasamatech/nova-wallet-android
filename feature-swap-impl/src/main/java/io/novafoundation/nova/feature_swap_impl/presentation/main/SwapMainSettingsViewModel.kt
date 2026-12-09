@@ -401,9 +401,11 @@ class SwapMainSettingsViewModel(
             visitTracker.onEntry(retry.source)
             entryPayload.value = retry
         }.launchIn(viewModelScope)
-        swapRouter.observeSwapCompletions()
-            .onEach { visitTracker.onSwapCompleted() }
-            .launchIn(viewModelScope)
+        if (display == SwapFormDisplay.TAB) {
+            swapRouter.observeSwapCompletions()
+                .onEach { visitTracker.onSwapCompleted() }
+                .launchIn(viewModelScope)
+        }
 
         launch { swapInteractor.warmUpSwapCommonlyUsedChains(swapFlowScope) }
 
@@ -532,11 +534,10 @@ class SwapMainSettingsViewModel(
             _validationProgress.value = false
 
             // The checks can finish after the user switched to another tab: confirmation must not open there.
-            val visitSource = visitTracker.visitSource ?: return@requireValid
+            val leftTheTab = display == SwapFormDisplay.TAB && !swapRouter.isSwapsTabSelected()
+            if (leftTheTab) return@requireValid
 
-            visitTracker.onProceededToConfirmation()
-
-            trackSwapInitiated(visitSource)
+            visitTracker.onProceededToConfirmation()?.let(::trackSwapInitiated)
             openSwapConfirmation(validPayload)
         }
     }

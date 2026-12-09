@@ -1,12 +1,10 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
-import io.novafoundation.nova.analytics.AnalyticsEvent
-import io.novafoundation.nova.analytics.AnalyticsFlushReason
-import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.analytics.FeatureId
 import io.novafoundation.nova.analytics.RealFeatureOpenedTracker
 import io.novafoundation.nova.analytics.SwapSource
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapEntryPoint
+import io.novafoundation.nova.test_shared.RecordingAnalyticsService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -24,7 +22,7 @@ class SwapFormVisitTrackerTest {
         tracker.onFormCreated(SwapFormDisplay.STANDALONE, SwapEntryPoint.ASSET_DETAILS)
 
         assertEvents(screenOpened("asset_details"), swapFeatureOpened())
-        assertEquals(SwapSource.ASSET_DETAILS, tracker.visitSource)
+        assertEquals(SwapSource.ASSET_DETAILS, tracker.onProceededToConfirmation())
     }
 
     @Test
@@ -32,7 +30,7 @@ class SwapFormVisitTrackerTest {
         tracker.onFormCreated(SwapFormDisplay.TAB, SwapEntryPoint.MAIN_SCREEN)
 
         assertEvents()
-        assertNull(tracker.visitSource)
+        assertNull(tracker.onProceededToConfirmation())
     }
 
     @Test
@@ -40,7 +38,7 @@ class SwapFormVisitTrackerTest {
         tracker.onTabShown()
 
         assertEvents(screenOpened("swaps_tab"), swapFeatureOpened())
-        assertEquals(SwapSource.SWAPS_TAB, tracker.visitSource)
+        assertEquals(SwapSource.SWAPS_TAB, tracker.onProceededToConfirmation())
     }
 
     @Test
@@ -49,7 +47,7 @@ class SwapFormVisitTrackerTest {
         tracker.onTabShown()
 
         assertEvents(screenOpened("operation_details"), swapFeatureOpened())
-        assertEquals(SwapSource.OPERATION_DETAILS, tracker.visitSource)
+        assertEquals(SwapSource.OPERATION_DETAILS, tracker.onProceededToConfirmation())
     }
 
     @Test
@@ -69,7 +67,18 @@ class SwapFormVisitTrackerTest {
         tracker.onTabHidden(tabStillSelected = false)
 
         assertEvents(screenOpened("swaps_tab"), swapFeatureOpened(), setupAbandoned())
-        assertNull(tracker.visitSource)
+    }
+
+    @Test
+    fun `continue that finishes after leaving the tab is not attributed and keeps the abandonment`() {
+        tracker.onTabShown()
+        tracker.onTabHidden(tabStillSelected = false)
+
+        val source = tracker.onProceededToConfirmation()
+        tracker.onFormCleared()
+
+        assertNull(source)
+        assertEvents(screenOpened("swaps_tab"), swapFeatureOpened(), setupAbandoned())
     }
 
     @Test
@@ -83,10 +92,11 @@ class SwapFormVisitTrackerTest {
     }
 
     @Test
-    fun `feature opened is sent again only after another feature`() {
+    fun `feature opened is sent again after leaving for another section tab`() {
         tracker.onTabShown()
+        // What MainViewModel does when the bottom bar switches to the Vote tab.
         tracker.onTabHidden(tabStillSelected = false)
-        featureOpenedTracker.onFeatureOpened(FeatureId.STAKING)
+        featureOpenedTracker.onFeatureLeft(FeatureId.SWAP)
 
         tracker.onTabShown()
 
@@ -94,7 +104,6 @@ class SwapFormVisitTrackerTest {
             screenOpened("swaps_tab"),
             swapFeatureOpened(),
             setupAbandoned(),
-            featureOpened("staking"),
             screenOpened("swaps_tab"),
             swapFeatureOpened()
         )
@@ -130,7 +139,7 @@ class SwapFormVisitTrackerTest {
         tracker.onEntry(SwapEntryPoint.RETRY)
 
         assertEvents(screenOpened("swaps_tab"), swapFeatureOpened(), screenOpened("retry"))
-        assertEquals(SwapSource.RETRY, tracker.visitSource)
+        assertEquals(SwapSource.RETRY, tracker.onProceededToConfirmation())
     }
 
     @Test
@@ -142,7 +151,7 @@ class SwapFormVisitTrackerTest {
         tracker.onTabShown()
 
         assertEvents(screenOpened("asset_details"), swapFeatureOpened(), screenOpened("swaps_tab"))
-        assertEquals(SwapSource.SWAPS_TAB, tracker.visitSource)
+        assertEquals(SwapSource.SWAPS_TAB, tracker.onProceededToConfirmation())
     }
 
     @Test
@@ -182,30 +191,13 @@ class SwapFormVisitTrackerTest {
         assertEvents()
     }
 
-    private fun assertEvents(vararg expected: TrackedEvent) {
-        assertEquals(expected.toList(), analyticsService.events.map { TrackedEvent(it.name, it.properties) })
+    private fun assertEvents(vararg expected: Pair<String, Map<String, Any>>) {
+        assertEquals(expected.toList(), analyticsService.sentEvents)
     }
 
-    private fun screenOpened(source: String) = TrackedEvent("swap_screen_opened", mapOf("source" to source))
+    private fun screenOpened(source: String) = "swap_screen_opened" to mapOf<String, Any>("source" to source)
 
-    private fun swapFeatureOpened() = featureOpened("swap")
+    private fun swapFeatureOpened() = "feature_opened" to mapOf<String, Any>("feature_id" to "swap")
 
-    private fun featureOpened(featureId: String) = TrackedEvent("feature_opened", mapOf("feature_id" to featureId))
-
-    private fun setupAbandoned() = TrackedEvent("swap_abandoned", mapOf("stage" to "setup"))
-
-    private data class TrackedEvent(val name: String, val properties: Map<String, Any>)
-
-    private class RecordingAnalyticsService : AnalyticsService {
-
-        override var isEnabled = true
-
-        val events = mutableListOf<AnalyticsEvent>()
-
-        override fun track(event: AnalyticsEvent) {
-            events += event
-        }
-
-        override suspend fun flush(reason: AnalyticsFlushReason) = Unit
-    }
+    private fun setupAbandoned() = "swap_abandoned" to mapOf<String, Any>("stage" to "setup")
 }

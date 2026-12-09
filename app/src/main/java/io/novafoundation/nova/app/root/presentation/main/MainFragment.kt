@@ -73,10 +73,10 @@ class MainFragment : BaseFragment<MainViewModel, FragmentMainBinding>() {
         moreNavigationPopup?.dismiss()
         moreNavigationPopup = null
         navController?.removeOnDestinationChangedListener(destinationChangedListener)
+        navController?.let(swapTabNavigator::detach)
         navController = null
         backCallback.isEnabled = false
         stakingDashboardNavigator.clearStakingTabNavController()
-        swapTabNavigator.detach()
 
         super.onDestroyView()
     }

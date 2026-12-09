@@ -9,6 +9,13 @@ package io.novafoundation.nova.analytics
 interface FeatureOpenedTracker {
 
     fun onFeatureOpened(feature: FeatureId)
+
+    /**
+     * The user left [feature] for a place no section reports, such as a bottom tab of a section that does not
+     * track its entries yet. The next entry to [feature] is reported again. Sends nothing, and keeps the current
+     * section when it is a different one.
+     */
+    fun onFeatureLeft(feature: FeatureId)
 }
 
 class RealFeatureOpenedTracker(
@@ -23,5 +30,12 @@ class RealFeatureOpenedTracker(
 
         currentFeature = feature
         analyticsService.track(AnalyticsEvent.FeatureOpened(feature))
+    }
+
+    @Synchronized
+    override fun onFeatureLeft(feature: FeatureId) {
+        if (feature == currentFeature) {
+            currentFeature = null
+        }
     }
 }

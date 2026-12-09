@@ -99,7 +99,7 @@ class SwapTabNavigatorTest {
             navigator.openSwaps(settings)
             verifyNoInteractions(tabController)
             navigator.attach(tabController)
-            navigator.detach()
+            navigator.detach(tabController)
             navigator.attach(tabController)
 
             val saved = ArgumentCaptor.forClass(SwapSettingsPayload::class.java)
@@ -160,12 +160,32 @@ class SwapTabNavigatorTest {
     }
 
     @Test
+    fun `detaching an old tab controller keeps the attached one`() {
+        `when`(tabDestination.id).thenReturn(R.id.swapsTabFragment)
+        navigator.attach(tabController)
+
+        navigator.detach(mock(NavController::class.java))
+
+        assertTrue(navigator.isSwapsTabSelected())
+    }
+
+    @Test
+    fun `detaching the attached tab controller clears it`() {
+        `when`(tabDestination.id).thenReturn(R.id.swapsTabFragment)
+        navigator.attach(tabController)
+
+        navigator.detach(tabController)
+
+        assertFalse(navigator.isSwapsTabSelected())
+    }
+
+    @Test
     fun `opening swaps without a token is queued until the tabs are attached`() {
         mockConstruction(Bundle::class.java).use { bundles ->
             navigator.openSwaps()
             verifyNoInteractions(tabController)
             navigator.attach(tabController)
-            navigator.detach()
+            navigator.detach(tabController)
             navigator.attach(tabController)
 
             val bundle = bundles.constructed().single()

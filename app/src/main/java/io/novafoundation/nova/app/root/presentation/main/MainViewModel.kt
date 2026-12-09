@@ -5,6 +5,8 @@ import io.novafoundation.nova.app.root.presentation.RootRouter
 import io.novafoundation.nova.common.base.BaseViewModel
 import io.novafoundation.nova.analytics.AnalyticsEvent
 import io.novafoundation.nova.analytics.AnalyticsService
+import io.novafoundation.nova.analytics.FeatureId
+import io.novafoundation.nova.analytics.FeatureOpenedTracker
 import io.novafoundation.nova.common.data.legal.LegalConsentRepository
 import io.novafoundation.nova.common.utils.sequrity.AutomaticInteractionGate
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
@@ -21,7 +23,8 @@ class MainViewModel(
     private val accountRepository: AccountRepository,
     private val rootRouter: RootRouter,
     private val chainMigrationDetailsSelectToShowUseCase: ChainMigrationDetailsSelectToShowUseCase,
-    private val analyticsService: AnalyticsService
+    private val analyticsService: AnalyticsService,
+    private val featureOpenedTracker: FeatureOpenedTracker
 ) : BaseViewModel() {
 
     init {
@@ -52,17 +55,24 @@ class MainViewModel(
         val tab = tabNameFor(destinationId) ?: return
         if (tab == currentTab) return
 
-        val hadPreviousTab = currentTab != null
+        val previousTab = currentTab
         currentTab = tab
 
-        if (hadPreviousTab) {
+        if (previousTab != null) {
             analyticsService.track(AnalyticsEvent.TabSwitched(tab))
+        }
+
+        // The Swaps tab reports its own feature_opened; the other section tabs do not report theirs yet, so opening
+        // one of them must let the next swap entry count again (iOS reports those tabs as features). Assets belongs
+        // to no section, so a round trip through it leaves swap as the current feature, as on iOS.
+        if (tab != TAB_SWAPS && tab != TAB_ASSETS) {
+            featureOpenedTracker.onFeatureLeft(FeatureId.SWAP)
         }
     }
 
     private fun tabNameFor(destinationId: Int): String? = when (destinationId) {
-        R.id.walletFragment -> "assets"
-        R.id.swapsTabFragment -> "swaps"
+        R.id.walletFragment -> TAB_ASSETS
+        R.id.swapsTabFragment -> TAB_SWAPS
         R.id.voteFragment -> "vote"
         R.id.dAppsFragment -> "dapps"
         R.id.stakingDashboardFragment -> "staking"
@@ -76,5 +86,11 @@ class MainViewModel(
         if (legalConsentRepository.isConsentRequired()) {
             rootRouter.openLegalConsent()
         }
+    }
+
+    private companion object {
+        const val TAB_ASSETS = "assets"
+
+        const val TAB_SWAPS = "swaps"
     }
 }

@@ -22,8 +22,11 @@ class SwapTabNavigator(registry: NavigationHoldersRegistry) : BaseNavigator(regi
         }
     }
 
-    fun detach() {
-        tabNavController = null
+    /** Ignores a controller that is no longer the attached one, so a late detach of an old view keeps the new one. */
+    fun detach(navController: NavController) {
+        if (tabNavController == navController) {
+            tabNavController = null
+        }
     }
 
     fun openSwaps(payload: SwapSettingsPayload? = null) {

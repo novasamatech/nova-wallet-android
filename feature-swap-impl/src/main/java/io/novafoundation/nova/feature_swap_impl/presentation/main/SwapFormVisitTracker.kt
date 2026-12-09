@@ -10,8 +10,9 @@ import io.novafoundation.nova.feature_swap_api.presentation.model.SwapEntryPoint
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.toAnalyticsSource
 
 /**
- * Reports the user's visits to the swap form: `swap_screen_opened` and `feature_opened {swap}` when a visit
- * starts, `swap_abandoned {setup}` when it ends without Continue.
+ * Reports the user's visits to the swap form. It sends `swap_screen_opened` when a visit starts and reports the
+ * entry to [FeatureOpenedTracker], which sends `feature_opened {swap}` only when the section changes. A visit that
+ * ends without Continue sends `swap_abandoned {setup}`.
  *
  * Visits follow what the user sees, not the ViewModel lifetime: the Swaps tab keeps one ViewModel for the
  * whole session, so its `init` and `onCleared` no longer mark an entry and an exit.
@@ -21,9 +22,8 @@ class SwapFormVisitTracker(
     private val featureOpenedTracker: FeatureOpenedTracker
 ) {
 
-    /** Source of the visit in progress, null while the user is not on the form; `swap_initiated` is attributed to it. */
-    var visitSource: SwapSource? = null
-        private set
+    /** Source of the visit in progress, null while the user is not on the form. */
+    private var visitSource: SwapSource? = null
 
     private var proceededToConfirmation = false
 
@@ -61,8 +61,15 @@ class SwapFormVisitTracker(
         startVisit(SwapSource.SWAPS_TAB)
     }
 
-    fun onProceededToConfirmation() {
+    /**
+     * Continue passed the checks. Returns the source to attribute `swap_initiated` to, or null when the visit
+     * already ended: its abandonment is sent and stays as it is.
+     */
+    fun onProceededToConfirmation(): SwapSource? {
+        val source = visitSource ?: return null
         proceededToConfirmation = true
+
+        return source
     }
 
     fun onFormCleared() {

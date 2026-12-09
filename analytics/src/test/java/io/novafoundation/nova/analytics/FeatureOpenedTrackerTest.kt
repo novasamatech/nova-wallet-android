@@ -1,5 +1,6 @@
 package io.novafoundation.nova.analytics
 
+import io.novafoundation.nova.test_shared.RecordingAnalyticsService
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -33,23 +34,39 @@ class FeatureOpenedTrackerTest {
         assertEquals(listOf("staking", "swap", "staking"), reportedFeatures())
     }
 
+    @Test
+    fun `leaving the current feature lets its next entry be reported`() {
+        tracker.onFeatureOpened(FeatureId.SWAP)
+
+        tracker.onFeatureLeft(FeatureId.SWAP)
+        tracker.onFeatureOpened(FeatureId.SWAP)
+
+        assertEquals(listOf("swap", "swap"), reportedFeatures())
+    }
+
+    @Test
+    fun `leaving another feature keeps the current one`() {
+        tracker.onFeatureOpened(FeatureId.STAKING)
+
+        tracker.onFeatureLeft(FeatureId.SWAP)
+        tracker.onFeatureOpened(FeatureId.STAKING)
+
+        assertEquals(listOf("staking"), reportedFeatures())
+    }
+
+    @Test
+    fun `leaving a feature sends nothing`() {
+        tracker.onFeatureOpened(FeatureId.SWAP)
+
+        tracker.onFeatureLeft(FeatureId.SWAP)
+
+        assertEquals(listOf("swap"), reportedFeatures())
+    }
+
     private fun reportedFeatures(): List<Any?> {
         return analyticsService.events.map { event ->
             assertEquals("feature_opened", event.name)
             event.properties["feature_id"]
         }
-    }
-
-    private class RecordingAnalyticsService : AnalyticsService {
-
-        override var isEnabled = true
-
-        val events = mutableListOf<AnalyticsEvent>()
-
-        override fun track(event: AnalyticsEvent) {
-            events += event
-        }
-
-        override suspend fun flush(reason: AnalyticsFlushReason) = Unit
     }
 }
