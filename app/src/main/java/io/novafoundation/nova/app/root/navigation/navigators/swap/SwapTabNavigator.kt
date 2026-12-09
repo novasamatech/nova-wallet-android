@@ -38,11 +38,11 @@ class SwapTabNavigator(registry: NavigationHoldersRegistry) : BaseNavigator(regi
     }
 
     fun isSwapsTabSelected(): Boolean {
-        return tabNavController?.currentDestination?.id == R.id.swapsTabFragment
+        return tabNavController?.isOnSwapsTab() == true
     }
 
     private fun navigateToTab(controller: NavController, navigation: PendingNavigation) {
-        if (controller.currentDestination?.id == R.id.swapsTabFragment && navigation.payload == null) return
+        if (controller.isOnSwapsTab() && navigation.payload == null) return
 
         val options = NavOptions.Builder()
             .setLaunchSingleTop(true)
@@ -50,6 +50,8 @@ class SwapTabNavigator(registry: NavigationHoldersRegistry) : BaseNavigator(regi
             .build()
         controller.navigate(R.id.swapsTabFragment, SwapTabFragment.getBundle(navigation.payload), options)
     }
+
+    private fun NavController.isOnSwapsTab(): Boolean = currentDestination?.id == R.id.swapsTabFragment
 
     private class PendingNavigation(val payload: SwapSettingsPayload?)
 }

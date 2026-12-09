@@ -7,6 +7,8 @@ import dagger.Module
 import dagger.Provides
 import io.novafoundation.nova.analytics.AnalyticsOptOutManager
 import io.novafoundation.nova.analytics.AnalyticsService
+import io.novafoundation.nova.analytics.FeatureOpenedTracker
+import io.novafoundation.nova.analytics.RealFeatureOpenedTracker
 import io.novafoundation.nova.analytics.RealAnalyticsOptOutManager
 import io.novafoundation.nova.analytics.analyticsLog
 import io.novafoundation.nova.analytics.transport.AnalyticsApi
@@ -89,6 +91,12 @@ class AnalyticsFeatureModule {
         analyticsService: AnalyticsService
     ): AnalyticsOptOutManager {
         return RealAnalyticsOptOutManager(preferences, analyticsService)
+    }
+
+    @Provides
+    @ApplicationScope
+    fun provideFeatureOpenedTracker(analyticsService: AnalyticsService): FeatureOpenedTracker {
+        return RealFeatureOpenedTracker(analyticsService)
     }
 }
 

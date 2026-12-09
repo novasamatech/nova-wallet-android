@@ -8,6 +8,7 @@ import io.novafoundation.nova.common.data.config.GlobalConfigDataSource
 import coil.ImageLoader
 import com.google.gson.Gson
 import io.novafoundation.nova.analytics.AnalyticsService
+import io.novafoundation.nova.analytics.FeatureOpenedTracker
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.data.memory.ComputationalCache
 import io.novafoundation.nova.common.data.network.NetworkApiCreator
@@ -75,6 +76,8 @@ interface SwapFeatureDependencies {
     val currencyRepository: CurrencyRepository
 
     fun analyticsService(): AnalyticsService
+
+    fun featureOpenedTracker(): FeatureOpenedTracker
 
     fun usdRateRepository(): UsdRateRepository
 

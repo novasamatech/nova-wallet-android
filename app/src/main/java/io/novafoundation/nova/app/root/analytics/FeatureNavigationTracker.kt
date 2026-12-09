@@ -3,6 +3,7 @@ package io.novafoundation.nova.app.root.analytics
 import io.novafoundation.nova.analytics.AnalyticsEvent
 import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.analytics.FeatureId
+import io.novafoundation.nova.analytics.FeatureOpenedTracker
 import io.novafoundation.nova.app.R
 import io.novafoundation.nova.common.di.scope.FeatureScope
 import javax.inject.Inject
@@ -11,35 +12,29 @@ import javax.inject.Inject
  * Reports which product section the user opened, wherever they opened it from.
  *
  * Destinations arrive from more than one navigation host — the root graph and the
- * split screen both launch major sections — so the mapping and the de-duplication
- * live here once instead of in each host. Repeated destinations inside the same
- * section are collapsed: `feature_opened` answers "did they get to staking", not
- * "how many screens deep did they go".
+ * split screen both launch major sections — so the mapping lives here once instead of
+ * in each host. The de-duplication is shared through [FeatureOpenedTracker]: repeated
+ * entries to the current section are collapsed, whoever reports them.
  *
  * Swap is not mapped here: its form lives in a bottom tab, which these hosts do not see,
- * so the form reports `feature_opened {swap}` with each entry itself.
+ * so the form reports its entries to the same [FeatureOpenedTracker] itself.
  */
 @FeatureScope
 class FeatureNavigationTracker @Inject constructor(
-    private val analyticsService: AnalyticsService
+    private val analyticsService: AnalyticsService,
+    private val featureOpenedTracker: FeatureOpenedTracker
 ) {
-
-    @Volatile
-    private var currentFeature: FeatureId? = null
 
     fun onDestinationChanged(destinationId: Int) {
         if (destinationId == R.id.novaCardFragment) {
             analyticsService.track(AnalyticsEvent.NovaCardOpened)
         }
 
-        val feature = featureFor(destinationId)
-
         // Screens outside any tracked section leave the current one in place, so
         // returning to it from a detail screen does not re-report it.
-        if (feature == null || feature == currentFeature) return
+        val feature = featureFor(destinationId) ?: return
 
-        currentFeature = feature
-        analyticsService.track(AnalyticsEvent.FeatureOpened(feature))
+        featureOpenedTracker.onFeatureOpened(feature)
     }
 
     private fun featureFor(destinationId: Int): FeatureId? = when (destinationId) {

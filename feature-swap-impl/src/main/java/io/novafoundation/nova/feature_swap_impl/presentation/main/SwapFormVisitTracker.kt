@@ -3,8 +3,11 @@ package io.novafoundation.nova.feature_swap_impl.presentation.main
 import io.novafoundation.nova.analytics.AnalyticsEvent
 import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.analytics.FeatureId
+import io.novafoundation.nova.analytics.FeatureOpenedTracker
 import io.novafoundation.nova.analytics.SwapSource
 import io.novafoundation.nova.analytics.SwapStage
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapEntryPoint
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.toAnalyticsSource
 
 /**
  * Reports the user's visits to the swap form: `swap_screen_opened` and `feature_opened {swap}` when a visit
@@ -15,45 +18,71 @@ import io.novafoundation.nova.analytics.SwapStage
  */
 class SwapFormVisitTracker(
     private val analyticsService: AnalyticsService,
-    initialSource: SwapSource
+    private val featureOpenedTracker: FeatureOpenedTracker
 ) {
 
-    /** Where the latest entry to the form came from; `swap_initiated` is attributed to it. */
-    var entrySource: SwapSource = initialSource
+    /** Source of the visit in progress, null while the user is not on the form; `swap_initiated` is attributed to it. */
+    var visitSource: SwapSource? = null
         private set
-
-    private var visitInProgress = false
 
     private var proceededToConfirmation = false
 
-    /** A new entry with its own source: ends the visit in progress, if any, and starts a new one. */
-    fun startVisit(source: SwapSource) {
-        endVisit()
+    /** A standalone form is a pushed screen living exactly one visit; the tab reports its visits from the fragment. */
+    fun onFormCreated(display: SwapFormDisplay, entryPoint: SwapEntryPoint) {
+        if (display == SwapFormDisplay.STANDALONE) {
+            startVisit(entryPoint.toAnalyticsSource())
+        }
+    }
 
-        entrySource = source
-        visitInProgress = true
-        proceededToConfirmation = false
-
-        analyticsService.track(AnalyticsEvent.SwapScreenOpened(source))
-        analyticsService.track(AnalyticsEvent.FeatureOpened(FeatureId.SWAP))
+    /** Navigation opened the form with a payload, or Retry refilled it: a new entry even during a visit. */
+    fun onEntry(entryPoint: SwapEntryPoint) {
+        startVisit(entryPoint.toAnalyticsSource())
     }
 
     /**
-     * The form is shown without a new entry: the bottom bar selected the tab, the user came back from a screen
-     * opened over the form, or the screen was recreated. Only the first of these starts a visit.
+     * The tab form is displayed. Without a visit in progress the bottom bar opened it; with one, the user came
+     * back from a screen opened over the form or the screen was recreated.
      */
-    fun startVisitIfNone(source: SwapSource) {
-        if (!visitInProgress) startVisit(source)
+    fun onTabShown() {
+        if (visitSource == null) {
+            startVisit(SwapSource.SWAPS_TAB)
+        }
     }
 
-    fun markProceededToConfirmation() {
+    /** The tab form stopped being displayed; only a switch to another tab leaves it. */
+    fun onTabHidden(tabStillSelected: Boolean) {
+        if (!tabStillSelected) {
+            endVisit()
+        }
+    }
+
+    /** After a completed swap the tab form is ready for the next one, which is a new visit from the tab. */
+    fun onSwapCompleted() {
+        startVisit(SwapSource.SWAPS_TAB)
+    }
+
+    fun onProceededToConfirmation() {
         proceededToConfirmation = true
     }
 
-    /** The user left the form; leaving it without Continue abandons the setup stage. */
-    fun endVisit() {
-        if (!visitInProgress) return
-        visitInProgress = false
+    fun onFormCleared() {
+        endVisit()
+    }
+
+    private fun startVisit(source: SwapSource) {
+        endVisit()
+
+        visitSource = source
+        proceededToConfirmation = false
+
+        analyticsService.track(AnalyticsEvent.SwapScreenOpened(source))
+        featureOpenedTracker.onFeatureOpened(FeatureId.SWAP)
+    }
+
+    /** Leaving the form without Continue abandons the setup stage. */
+    private fun endVisit() {
+        if (visitSource == null) return
+        visitSource = null
 
         if (!proceededToConfirmation) {
             analyticsService.track(AnalyticsEvent.SwapAbandoned(SwapStage.SETUP))

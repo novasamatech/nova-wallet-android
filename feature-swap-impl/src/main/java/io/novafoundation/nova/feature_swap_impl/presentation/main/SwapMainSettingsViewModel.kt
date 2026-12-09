@@ -25,7 +25,6 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.PriceImpactThreshold
 import io.novafoundation.nova.feature_swap_impl.presentation.common.PriceImpactFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatToken
-import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.toAnalyticsSource
 import io.novafoundation.nova.analytics.AmountBucket
 import io.novafoundation.nova.analytics.AnalyticsEvent
 import io.novafoundation.nova.analytics.AnalyticsService
@@ -392,19 +391,19 @@ class SwapMainSettingsViewModel(
     private var quotingJob: Job? = null
 
     init {
-        // A standalone form is a pushed screen with one ViewModel per visit; the tab reports visits from its fragment.
-        if (display == SwapFormDisplay.STANDALONE) {
-            visitTracker.startVisit(payload.source.toAnalyticsSource())
-        }
+        visitTracker.onFormCreated(display, payload.source)
 
         observeWallet()
         observeSelections()
         swapRouter.observeSwapRetries().onEach { retry ->
             val account = selectedAccountUseCase.getSelectedMetaAccount()
             if (retry.metaAccountId != null && retry.metaAccountId != account.id) return@onEach
-            visitTracker.startVisit(retry.source.toAnalyticsSource())
+            visitTracker.onEntry(retry.source)
             entryPayload.value = retry
         }.launchIn(viewModelScope)
+        swapRouter.observeSwapCompletions()
+            .onEach { visitTracker.onSwapCompleted() }
+            .launchIn(viewModelScope)
 
         launch { swapInteractor.warmUpSwapCommonlyUsedChains(swapFlowScope) }
 
@@ -435,19 +434,15 @@ class SwapMainSettingsViewModel(
 
     /** Navigation opened the tab from [entryPoint]: a new entry even when the tab was already selected. */
     fun onTabOpened(entryPoint: SwapEntryPoint) {
-        visitTracker.startVisit(entryPoint.toAnalyticsSource())
+        visitTracker.onEntry(entryPoint)
     }
 
-    /** The tab form is displayed; without a navigation entry it is the bottom bar or a return to the tab. */
     fun onTabShown() {
-        visitTracker.startVisitIfNone(SwapSource.SWAPS_TAB)
+        visitTracker.onTabShown()
     }
 
-    /** The tab form stopped being displayed; only switching to another tab leaves the form. */
     fun onTabHidden() {
-        if (!swapRouter.isSwapsTabSelected()) {
-            visitTracker.endVisit()
-        }
+        visitTracker.onTabHidden(tabStillSelected = swapRouter.isSwapsTabSelected())
     }
 
     private fun selectToken(selectingPay: Boolean) = launchUnit {
@@ -536,9 +531,12 @@ class SwapMainSettingsViewModel(
         ) { validPayload ->
             _validationProgress.value = false
 
-            visitTracker.markProceededToConfirmation()
+            // The checks can finish after the user switched to another tab: confirmation must not open there.
+            val visitSource = visitTracker.visitSource ?: return@requireValid
 
-            trackSwapInitiated(visitTracker.entrySource)
+            visitTracker.onProceededToConfirmation()
+
+            trackSwapInitiated(visitSource)
             openSwapConfirmation(validPayload)
         }
     }
@@ -1024,7 +1022,7 @@ class SwapMainSettingsViewModel(
     private fun Flow<Asset?>.token(): Flow<Token?> = map { it?.token }
 
     override fun onCleared() {
-        visitTracker.endVisit()
+        visitTracker.onFormCleared()
 
         super.onCleared()
     }

@@ -1,6 +1,8 @@
 package io.novafoundation.nova.app.root.navigation.navigators.swap
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.navigation.NavAction
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination
 import io.novafoundation.nova.app.R
@@ -9,6 +11,7 @@ import io.novafoundation.nova.app.root.navigation.holders.SplitScreenNavigationH
 import io.novafoundation.nova.app.root.navigation.navigators.NavigationHoldersRegistry
 import io.novafoundation.nova.app.root.navigation.navigators.Navigator
 import io.novafoundation.nova.common.resources.ContextManager
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito.mock
@@ -33,6 +36,10 @@ class SwapCompletionNavigationTest {
 
     private val destination = mock(NavDestination::class.java)
 
+    private val mainEntry = mock(NavBackStackEntry::class.java)
+
+    private val mainSavedState = SavedStateHandle()
+
     private val swapTabNavigator = SwapTabNavigator(registry)
 
     private val navigator = SwapNavigator(registry, commonNavigator, swapTabNavigator)
@@ -43,6 +50,22 @@ class SwapCompletionNavigationTest {
         `when`(controller.currentDestination).thenReturn(destination)
         `when`(destination.getAction(R.id.action_finish_swap_flow)).thenReturn(NavAction(0))
         `when`(controller.popBackStack()).thenReturn(true)
+        `when`(controller.previousBackStackEntry).thenReturn(mainEntry)
+        `when`(mainEntry.savedStateHandle).thenReturn(mainSavedState)
+    }
+
+    @Test
+    fun `tab completion leaves a completion mark for the swap form`() {
+        navigator.finishSwap(returnToTab = true)
+
+        assertTrue(mainSavedState.keys().isNotEmpty())
+    }
+
+    @Test
+    fun `standalone completion leaves no completion mark`() {
+        navigator.finishSwap(returnToTab = false)
+
+        assertTrue(mainSavedState.keys().isEmpty())
     }
 
     @Test

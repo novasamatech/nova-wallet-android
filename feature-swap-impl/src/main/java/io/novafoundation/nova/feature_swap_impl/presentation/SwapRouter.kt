@@ -19,7 +19,15 @@ interface SwapRouter : ReturnableRouter {
 
     fun openRetrySwap(payload: SwapSettingsPayload.RepeatOperation)
 
+    /**
+     * Whether the main screen's bottom navigation shows the Swaps tab. The tab graph belongs to the app module,
+     * so a swap screen asks the router instead of reading the navigation state itself. False before the tabs are
+     * attached and after the main screen's view is destroyed.
+     */
     fun isSwapsTabSelected(): Boolean
+
+    /** Emits when a swap finished with [finishSwap] returned the user to the tab form. */
+    fun observeSwapCompletions(): Flow<Unit>
 
     fun finishSwap(returnToTab: Boolean)
 

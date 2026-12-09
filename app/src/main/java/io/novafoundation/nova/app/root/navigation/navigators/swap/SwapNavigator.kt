@@ -1,7 +1,10 @@
 package io.novafoundation.nova.app.root.navigation.navigators.swap
 
 import androidx.lifecycle.asFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
@@ -63,12 +66,24 @@ class SwapNavigator(
         return swapTabNavigator.isSwapsTabSelected()
     }
 
+    override fun observeSwapCompletions(): Flow<Unit> {
+        val savedState = requireNotNull(currentBackStackEntry).savedStateHandle
+        return savedState.getLiveData<Boolean?>(COMPLETION_KEY)
+            .asFlow()
+            .filter { it == true }
+            .onEach { savedState[COMPLETION_KEY] = null }
+            .map { }
+    }
+
     private companion object {
         const val RETRY_KEY = "swap.retry"
+
+        const val COMPLETION_KEY = "swap.completed"
     }
 
     override fun finishSwap(returnToTab: Boolean) {
         if (returnToTab) {
+            previousBackStackEntry?.savedStateHandle?.set(COMPLETION_KEY, true)
             back()
         } else {
             navigationBuilder().action(R.id.action_finish_swap_flow)

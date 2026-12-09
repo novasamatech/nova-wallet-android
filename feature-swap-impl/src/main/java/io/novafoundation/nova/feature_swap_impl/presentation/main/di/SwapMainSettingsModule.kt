@@ -18,6 +18,7 @@ import dagger.Module
 import dagger.Provides
 import dagger.multibindings.IntoMap
 import io.novafoundation.nova.analytics.AnalyticsService
+import io.novafoundation.nova.analytics.FeatureOpenedTracker
 import io.novafoundation.nova.common.di.scope.ScreenScope
 import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
@@ -36,7 +37,6 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidat
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapMaxActionProviderFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationPayloadMapper
-import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.toAnalyticsSource
 import io.novafoundation.nova.feature_swap_impl.presentation.main.SwapFormVisitTracker
 import io.novafoundation.nova.feature_swap_impl.presentation.main.SwapMainSettingsViewModel
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapAmountInputMixinFactory
@@ -162,9 +162,9 @@ class SwapMainSettingsModule {
     @Provides
     fun provideFormVisitTracker(
         analyticsService: AnalyticsService,
-        payload: SwapSettingsPayload
+        featureOpenedTracker: FeatureOpenedTracker
     ): SwapFormVisitTracker {
-        return SwapFormVisitTracker(analyticsService, initialSource = payload.source.toAnalyticsSource())
+        return SwapFormVisitTracker(analyticsService, featureOpenedTracker)
     }
 
     @Provides
