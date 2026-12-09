@@ -49,7 +49,7 @@ private val DEBOUNCE_DURATION = 500.milliseconds
 open class BaseAmountChooserProvider(
     coroutineScope: CoroutineScope,
     tokenFlow: Flow<Token?>,
-    private val maxActionProvider: MaxActionProvider?,
+    maxActionProvider: MaxActionProvider?,
     fiatFormatter: AmountChooserMixinBase.FiatFormatter = DefaultFiatFormatter(),
     private val fieldValidator: FieldValidator? = null,
     final override val inputState: MutableStateFlow<InputState<String>> = MutableStateFlow(InputState.empty()),
@@ -103,9 +103,25 @@ open class BaseAmountChooserProvider(
     }
         .debounce(DEBOUNCE_DURATION)
 
-    override val maxAction: AmountChooserMixinBase.MaxAction = RealMaxAction()
+    override val maxAction: AmountChooserMixinBase.MaxAction = RealMaxAction(maxAvailableBalanceSource(tokenFlow, maxActionProvider))
 
     override val requestFocusLiveData: MutableLiveData<Event<Unit>> = MutableLiveData()
+
+    /**
+     * The single source of the Max action: its display, its click, the delayed click and the auto-update of a Max input
+     * all follow it. Null means the balance is not known yet, so the Max view is hidden and a click waits for a balance.
+     *
+     * It is called from the constructor, so an override may use only its arguments, not the subclass state.
+     */
+    protected open fun maxAvailableBalanceSource(
+        tokenFlow: Flow<Token?>,
+        maxActionProvider: MaxActionProvider?
+    ): Flow<MaxAvailableBalance?> {
+        if (maxActionProvider == null) return flowOf(null)
+
+        return maxActionProvider.maxAvailableBalance
+            .onStart<MaxAvailableBalance?> { emit(null) }
+    }
 
     private fun String.parseBigDecimalOrNull(): BigDecimal? {
         if (isEmpty()) return null
@@ -117,12 +133,13 @@ open class BaseAmountChooserProvider(
         return InputState(valueTransform(value), initiatedByUser, inputKind)
     }
 
-    private inner class RealMaxAction : AmountChooserMixinBase.MaxAction {
+    private inner class RealMaxAction(
+        maxAvailableBalanceSource: Flow<MaxAvailableBalance?>
+    ) : AmountChooserMixinBase.MaxAction {
 
         private var activeDelayedClick: Job? = null
 
-        private val maxAvailableBalance = maxActionProvider.maxAvailableBalanceOrNull()
-            .shareInBackground()
+        private val maxAvailableBalance = maxAvailableBalanceSource.shareInBackground()
 
         private val maxAvailableForActionAmount = maxAvailableBalance.mapNullable { maxAvailableBalance ->
             maxAvailableBalance.actualAmount
@@ -193,13 +210,6 @@ open class BaseAmountChooserProvider(
 
         private fun maxAmountInputState(amount: BigDecimal): InputState<String> {
             return InputState(amount.toStripTrailingZerosString(), initiatedByUser = true, inputKind = InputKind.MAX_ACTION)
-        }
-
-        private fun MaxActionProvider?.maxAvailableBalanceOrNull(): Flow<MaxAvailableBalance?> {
-            if (this == null) return flowOf(null)
-
-            return maxAvailableBalance
-                .onStart<MaxAvailableBalance?> { emit(null) }
         }
 
         private fun cancelActiveDelayedClick() {

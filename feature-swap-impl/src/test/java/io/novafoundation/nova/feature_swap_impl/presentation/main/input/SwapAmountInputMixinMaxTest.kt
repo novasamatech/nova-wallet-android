@@ -19,14 +19,16 @@ import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChoose
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -35,10 +37,14 @@ import org.junit.Test
 import org.mockito.Mockito.mock
 import java.math.BigDecimal
 import java.math.BigInteger
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 // The base Max action shares its flows on Dispatchers.Default, so a broken Max click fails by this timeout.
 private val TEST_TIMEOUT = 10.seconds
+
+// Real time for a balance to pass the Max flows on Dispatchers.Default, where nothing observable marks that it was ignored.
+private val BALANCE_PROPAGATION_TIME = 500.milliseconds
 
 class SwapAmountInputMixinMaxTest {
 
@@ -101,7 +107,21 @@ class SwapAmountInputMixinMaxTest {
         selectedToken.value = null
 
         assertNull(mixin.maxAction.display.first { it == null })
-        assertNull(mixin.maxAction.maxClick.first())
+    }
+
+    @Test
+    fun `side that lost its token keeps its input when a new balance arrives`() = runTest(timeout = TEST_TIMEOUT) {
+        val mixin = createMixin(backgroundScope)
+        mixin.maxAction.display.filterNotNull().first()
+        mixin.invokeMaxClick()
+        val maxInput = inputState.first { it.inputKind == InputKind.MAX_ACTION }
+        selectedToken.value = null
+        mixin.maxAction.display.first { it == null }
+
+        providedMaxBalance.value = MaxAvailableBalance.fromSingle(assetA, BigInteger.valueOf(40))
+        withContext(Dispatchers.Default) { delay(BALANCE_PROPAGATION_TIME) }
+
+        assertEquals(maxInput, inputState.value)
     }
 
     @Test
@@ -118,22 +138,23 @@ class SwapAmountInputMixinMaxTest {
     }
 
     @Test
-    fun `switched token never shows the previous token's Max`() = runTest(timeout = TEST_TIMEOUT) {
+    fun `switched token never shows or applies the previous token's Max`() = runTest(timeout = TEST_TIMEOUT) {
         val mixin = createMixin(backgroundScope)
         mixin.maxAction.display.filterNotNull().first()
-        val displayedAfterSwitch = mutableListOf<String?>()
+        val displayed = MutableStateFlow(emptyList<String?>())
+        backgroundScope.launch { mixin.maxAction.display.collect { value -> displayed.value += value } }
+        displayed.first { it.isNotEmpty() }
 
         selectedToken.value = token(assetB)
         mixin.maxAction.display.first { it == null }
-        backgroundScope.launch { mixin.maxAction.display.toList(displayedAfterSwitch) }
-
-        assertNull(mixin.maxAction.maxClick.first())
-
         providedMaxBalance.value = maxBalanceB
+        mixin.maxAction.display.first { it == maxBalanceB.formatted() }
 
-        assertEquals(maxBalanceB.formatted(), mixin.maxAction.display.filterNotNull().first())
-        assertNotNull(mixin.maxAction.maxClick.first())
-        assertFalse(maxBalanceA.formatted() in displayedAfterSwitch)
+        mixin.invokeMaxClick()
+
+        assertEquals("5", inputState.first { it.inputKind == InputKind.MAX_ACTION }.value)
+        val displayedUntilB = displayed.first { it.lastOrNull() == maxBalanceB.formatted() }
+        assertFalse(maxBalanceA.formatted() in displayedUntilB.dropWhile { it == maxBalanceA.formatted() })
     }
 
     private fun createMixin(scope: CoroutineScope) = factory.create(
@@ -149,7 +170,16 @@ class SwapAmountInputMixinMaxTest {
     private fun MaxAvailableBalance.formatted() = displayedBalance.formatPlanks(chainAsset)
 
     private fun token(asset: Chain.Asset) = Token(
-        currency = Currency("USD", "USD", "$", Currency.Category.FIAT, true, 0, "usd", true),
+        currency = Currency(
+            code = "USD",
+            name = "USD",
+            symbol = "$",
+            category = Currency.Category.FIAT,
+            popular = true,
+            id = 0,
+            coingeckoId = "usd",
+            selected = true
+        ),
         coinRate = null,
         configuration = asset
     )

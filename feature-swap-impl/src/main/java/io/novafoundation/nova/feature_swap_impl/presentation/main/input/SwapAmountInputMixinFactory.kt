@@ -9,12 +9,10 @@ import io.novafoundation.nova.feature_account_api.presenatation.chain.iconOrFall
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapAmountInputMixin.SwapInputAssetModel
 import io.novafoundation.nova.feature_wallet_api.domain.model.Token
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.formatPlanks
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.AmountChooserMixinBase
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.AmountChooserMixinBase.InputState
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.BaseAmountChooserProvider
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.DefaultFiatFormatter
-import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.MaxClick
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.maxAction.MaxActionProvider
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.maxAction.MaxAvailableBalance
 import io.novafoundation.nova.runtime.ext.fullId
@@ -23,14 +21,9 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.flow.stateIn
 
 class SwapAmountInputMixinFactory(
     private val chainRegistry: ChainRegistry,
@@ -83,17 +76,20 @@ private class RealSwapAmountInputMixin(
 ),
     SwapAmountInputMixin.Presentation {
 
-    // The provider keeps the balance of the previous token after a flip or a token switch, so Max is shown only
-    // while that balance belongs to the token of this side. Hot, so a new subscriber gets the settled state
-    // rather than the null that the token flow emits on start.
-    private val maxBalanceOfToken: StateFlow<MaxAvailableBalance?> = combine(
-        tokenFlow.map { it?.configuration?.fullId }.distinctUntilChanged(),
-        maxActionProvider?.maxAvailableBalance?.onStart<MaxAvailableBalance?> { emit(null) } ?: flowOf(null)
-    ) { tokenAssetId, maxBalance ->
-        maxBalance?.takeIf { it.chainAsset.fullId == tokenAssetId }
-    }.stateIn(coroutineScope, SharingStarted.Eagerly, initialValue = null)
-
-    override val maxAction: AmountChooserMixinBase.MaxAction = TokenBalanceMaxAction(super.maxAction, maxBalanceOfToken)
+    // The provider keeps the previous token's balance after a flip or a token switch until the next one loads, so Max
+    // follows only a balance of this side's token. Until there is one, the Max view is hidden and "Swap max" from a
+    // validation dialog becomes the base delayed click: it applies the max of this token once it loads, never another's.
+    override fun maxAvailableBalanceSource(
+        tokenFlow: Flow<Token?>,
+        maxActionProvider: MaxActionProvider?
+    ): Flow<MaxAvailableBalance?> {
+        return combine(
+            tokenFlow.map { it?.configuration?.fullId }.distinctUntilChanged(),
+            super.maxAvailableBalanceSource(tokenFlow, maxActionProvider)
+        ) { tokenAssetId, maxBalance ->
+            maxBalance?.takeIf { it.chainAsset.fullId == tokenAssetId }
+        }
+    }
 
     override val assetModel: Flow<SwapInputAssetModel> = tokenFlow.map {
         val chainAsset = it?.configuration
@@ -125,23 +121,5 @@ private class RealSwapAmountInputMixin(
             subtitle = resourceManager.getString(R.string.fragment_swap_main_settings_select_token),
             showInput = false,
         )
-    }
-}
-
-private class TokenBalanceMaxAction(
-    baseMaxAction: AmountChooserMixinBase.MaxAction,
-    maxBalanceOfToken: Flow<MaxAvailableBalance?>
-) : AmountChooserMixinBase.MaxAction {
-
-    // Formatted from the gated balance itself: the base display can still hold the previous token's text for a moment.
-    override val display: Flow<String?> = maxBalanceOfToken.map { maxBalance ->
-        maxBalance?.let { it.displayedBalance.formatPlanks(it.chainAsset) }
-    }
-
-    override val maxClick: Flow<MaxClick?> = combine(
-        maxBalanceOfToken,
-        baseMaxAction.maxClick
-    ) { maxBalance, baseMaxClick ->
-        baseMaxClick.takeIf { maxBalance != null }
     }
 }
