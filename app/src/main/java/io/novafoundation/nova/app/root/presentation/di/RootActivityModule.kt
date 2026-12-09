@@ -12,6 +12,7 @@ import io.novafoundation.nova.app.root.domain.RootInteractor
 import io.novafoundation.nova.app.root.presentation.RootRouter
 import io.novafoundation.nova.app.root.presentation.RootViewModel
 import io.novafoundation.nova.app.root.presentation.requestBusHandler.CompoundRequestBusHandler
+import io.novafoundation.nova.common.data.repository.AssetsViewModeRepository
 import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
 import io.novafoundation.nova.common.interfaces.ExternalServiceInitializer
@@ -69,7 +70,8 @@ class RootActivityModule {
         multisigPushNotificationsAlertMixinFactory: MultisigPushNotificationsAlertMixinFactory,
         deviceNetworkStateObserver: DeviceNetworkStateObserver,
         analyticsService: AnalyticsService,
-        featureNavigationTracker: FeatureNavigationTracker
+        featureNavigationTracker: FeatureNavigationTracker,
+        assetsViewModeRepository: AssetsViewModeRepository
     ): ViewModel {
         return RootViewModel(
             interactor,
@@ -95,7 +97,8 @@ class RootActivityModule {
             multisigPushNotificationsAlertMixinFactory,
             deviceNetworkStateObserver,
             analyticsService,
-            featureNavigationTracker
+            featureNavigationTracker,
+            assetsViewModeRepository
         )
     }
 
