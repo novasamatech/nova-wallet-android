@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -157,6 +158,7 @@ open class BaseAmountChooserProvider(
             setupAutoUpdates()
 
             cancelDelayedInputOnInputChange()
+            cancelDelayedInputOnTokenChange()
         }
 
         private fun createImmediateMaxClicked(amount: BigDecimal): MaxClick {
@@ -206,6 +208,15 @@ open class BaseAmountChooserProvider(
             amountState.onEach {
                 if (it.inputKind != InputKind.MAX_ACTION) cancelActiveDelayedClick()
             }.launchIn(this@BaseAmountChooserProvider)
+        }
+
+        // A click that waits for a balance belongs to the token it was made for. Only a different asset cancels it:
+        // losing the token and getting the same one back keeps it, and so does the first token, which a dialog click
+        // made at start-up waits for.
+        private fun cancelDelayedInputOnTokenChange() {
+            chainAssetFlow.drop(1)
+                .onEach { cancelActiveDelayedClick() }
+                .launchIn(this@BaseAmountChooserProvider)
         }
 
         private fun maxAmountInputState(amount: BigDecimal): InputState<String> {

@@ -13,6 +13,7 @@ import io.novafoundation.nova.feature_wallet_api.presentation.formatters.formatP
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.AmountChooserMixinBase
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.AmountChooserMixinBase.InputState
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.AmountChooserMixinBase.InputState.InputKind
+import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.MaxClick
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.invokeMaxClick
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.maxAction.MaxActionProvider
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.maxAction.MaxAvailableBalance
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
@@ -43,8 +45,9 @@ import kotlin.time.Duration.Companion.seconds
 // The base Max action shares its flows on Dispatchers.Default, so a broken Max click fails by this timeout.
 private val TEST_TIMEOUT = 10.seconds
 
-// Real time for a balance to pass the Max flows on Dispatchers.Default, where nothing observable marks that it was ignored.
-private val BALANCE_PROPAGATION_TIME = 500.milliseconds
+// Real time for a change to pass the Max flows on Dispatchers.Default where nothing observable marks that it was handled
+// (an ignored balance, a cancelled click). A documented exception: the tests that prove the fix wait on observable values.
+private val PROPAGATION_TIME = 500.milliseconds
 
 class SwapAmountInputMixinMaxTest {
 
@@ -55,9 +58,11 @@ class SwapAmountInputMixinMaxTest {
 
     private val assetA = chainAsset(id = 0, symbol = "KSM")
     private val assetB = chainAsset(id = 1, symbol = "USDT")
+    private val assetC = chainAsset(id = 2, symbol = "DOT")
 
     private val maxBalanceA = MaxAvailableBalance.fromSingle(assetA, BigInteger.valueOf(28))
     private val maxBalanceB = MaxAvailableBalance.fromSingle(assetB, BigInteger.valueOf(5))
+    private val maxBalanceC = MaxAvailableBalance.fromSingle(assetC, BigInteger.valueOf(7))
 
     private val selectedToken = MutableStateFlow<Token?>(token(assetA))
 
@@ -100,6 +105,68 @@ class SwapAmountInputMixinMaxTest {
     }
 
     @Test
+    fun `Swap max from a dialog right at start-up sets the max amount`() = runTest(timeout = TEST_TIMEOUT) {
+        val mixin = createMixin(backgroundScope)
+        // Only lets the mixin's own collectors subscribe, without waiting for any balance: the base cancels a waiting
+        // click on its first input emission, which a real dialog click, made after validation, always comes after.
+        testScheduler.runCurrent()
+
+        mixin.invokeMaxClick()
+
+        assertEquals("28", inputState.first { it.inputKind == InputKind.MAX_ACTION }.value)
+    }
+
+    @Test
+    fun `Max clicked between a token switch and its balance applies the new token's max`() = runTest(timeout = TEST_TIMEOUT) {
+        val mixin = createMixin(backgroundScope)
+        val maxClickOfA = mixin.awaitSettledMaxClick()
+        val recordedInputs = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { inputState.collect { recordedInputs += it.value } }
+
+        selectedToken.value = token(assetB)
+        mixin.maxAction.display.first { it == null }
+        mixin.awaitMaxClickReplacing(maxClickOfA)
+        mixin.invokeMaxClick()
+
+        assertEquals(InputState.empty(), inputState.value)
+
+        providedMaxBalance.value = maxBalanceB
+
+        assertEquals("5", inputState.first { it.inputKind == InputKind.MAX_ACTION }.value)
+        assertFalse("28" in recordedInputs)
+    }
+
+    @Test
+    fun `Max clicked without a token applies once the same token is back`() = runTest(timeout = TEST_TIMEOUT) {
+        val mixin = createMixin(backgroundScope)
+        val maxClickOfA = mixin.awaitSettledMaxClick()
+        selectedToken.value = null
+        mixin.awaitMaxClickReplacing(maxClickOfA)
+        mixin.invokeMaxClick()
+
+        selectedToken.value = token(assetA)
+
+        assertEquals("28", inputState.first { it.inputKind == InputKind.MAX_ACTION }.value)
+    }
+
+    @Test
+    fun `Max clicked without a token is dropped when another token is chosen`() = runTest(timeout = TEST_TIMEOUT) {
+        val mixin = createMixin(backgroundScope)
+        val maxClickOfA = mixin.awaitSettledMaxClick()
+        selectedToken.value = null
+        mixin.awaitMaxClickReplacing(maxClickOfA)
+        mixin.invokeMaxClick()
+
+        selectedToken.value = token(assetC)
+        withContext(Dispatchers.Default) { delay(PROPAGATION_TIME) }
+        providedMaxBalance.value = maxBalanceC
+        mixin.maxAction.display.first { it == maxBalanceC.formatted() }
+        withContext(Dispatchers.Default) { delay(PROPAGATION_TIME) }
+
+        assertEquals(InputState.empty(), inputState.value)
+    }
+
+    @Test
     fun `side that lost its token shows no Max`() = runTest(timeout = TEST_TIMEOUT) {
         val mixin = createMixin(backgroundScope)
         mixin.maxAction.display.filterNotNull().first()
@@ -119,7 +186,7 @@ class SwapAmountInputMixinMaxTest {
         mixin.maxAction.display.first { it == null }
 
         providedMaxBalance.value = MaxAvailableBalance.fromSingle(assetA, BigInteger.valueOf(40))
-        withContext(Dispatchers.Default) { delay(BALANCE_PROPAGATION_TIME) }
+        withContext(Dispatchers.Default) { delay(PROPAGATION_TIME) }
 
         assertEquals(maxInput, inputState.value)
     }
@@ -166,6 +233,19 @@ class SwapAmountInputMixinMaxTest {
         fieldValidator = fieldValidator,
         inputState = inputState
     )
+
+    // The click is rebuilt on Dispatchers.Default a few hops after the display. Once the start-up balances have passed,
+    // the current click is the one built for the shown balance, and the next instance is the one for the next change.
+    private suspend fun SwapAmountInputMixin.Presentation.awaitSettledMaxClick(): MaxClick? {
+        maxAction.display.filterNotNull().first()
+        withContext(Dispatchers.Default) { delay(PROPAGATION_TIME) }
+
+        return maxAction.maxClick.first()
+    }
+
+    private suspend fun SwapAmountInputMixin.Presentation.awaitMaxClickReplacing(previous: MaxClick?) {
+        maxAction.maxClick.first { it !== previous }
+    }
 
     private fun MaxAvailableBalance.formatted() = displayedBalance.formatPlanks(chainAsset)
 

@@ -76,6 +76,16 @@ private class RealSwapAmountInputMixin(
 ),
     SwapAmountInputMixin.Presentation {
 
+    override val assetModel: Flow<SwapInputAssetModel> = tokenFlow.map {
+        val chainAsset = it?.configuration
+
+        if (chainAsset != null) {
+            formatInputAsset(chainAsset)
+        } else {
+            defaultInputModel()
+        }
+    }
+
     // The provider keeps the previous token's balance after a flip or a token switch until the next one loads, so Max
     // follows only a balance of this side's token. Until there is one, the Max view is hidden and "Swap max" from a
     // validation dialog becomes the base delayed click: it applies the max of this token once it loads, never another's.
@@ -88,16 +98,6 @@ private class RealSwapAmountInputMixin(
             super.maxAvailableBalanceSource(tokenFlow, maxActionProvider)
         ) { tokenAssetId, maxBalance ->
             maxBalance?.takeIf { it.chainAsset.fullId == tokenAssetId }
-        }
-    }
-
-    override val assetModel: Flow<SwapInputAssetModel> = tokenFlow.map {
-        val chainAsset = it?.configuration
-
-        if (chainAsset != null) {
-            formatInputAsset(chainAsset)
-        } else {
-            defaultInputModel()
         }
     }
 
