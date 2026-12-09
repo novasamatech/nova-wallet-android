@@ -3,8 +3,7 @@ package io.novafoundation.nova.feature_swap_impl.domain.validation.utils
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapService
-import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlin.coroutines.coroutineContext
@@ -12,24 +11,24 @@ import kotlin.coroutines.coroutineContext
 class SharedQuoteValidationRetriever(
     private val swapService: SwapService,
     private val assetsValidationContext: AssetsValidationContext,
-    private val metaAccountId: Long? = null,
+    private val metaAccountId: Long,
 ) {
 
     private var result: Result<SwapQuote>? = null
 
-    suspend fun retrieveQuote(value: SwapValidationPayload): Result<SwapQuote> {
+    suspend fun retrieveQuote(value: SwapPayload): Result<SwapQuote> {
         if (result == null) {
             val assetIn = assetsValidationContext.getAsset(value.amountIn.chainAsset)
             val assetOut = assetsValidationContext.getAsset(value.amountOut.chainAsset)
 
-            val direction = value.swapQuote.direction
-            // Re-quote by the amount the user actually entered — NOT quotedPath.quotedAmount.
-            val amount = when (direction) {
-                SwapDirection.SPECIFIED_IN -> value.amountIn.amount
-                SwapDirection.SPECIFIED_OUT -> value.amountOut.amount
-            }
-
-            val quoteArgs = SwapQuoteArgs(assetIn.token, assetOut.token, amount, direction, metaAccountId)
+            val quoteArgs = SwapQuoteArgs(
+                tokenIn = assetIn.token,
+                tokenOut = assetOut.token,
+                amount = value.swapQuote.requestedAmount,
+                swapDirection = value.swapQuote.direction,
+                metaAccountId = metaAccountId,
+                route = value.fee.route,
+            )
 
             result = swapService.quote(quoteArgs, CoroutineScope(coroutineContext))
         }

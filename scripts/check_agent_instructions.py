@@ -8,13 +8,18 @@ import sys
 LINK = re.compile(r"(?<!!)\[[^\]\n]+\]\(([^)\n]+)\)")
 REFERENCE_FILE = re.compile(r"<!-- reference-file: ([^\n]+) -->")
 REFERENCE_REVISION = re.compile(r"<!-- reference-revision: ([0-9a-f]{40}) -->")
+SOURCE_LINK = re.compile(r"https://github\.com/novasamatech/nova-wallet-android/blob/([^/]+)/([^#]+)(?:#.*)?")
 PROJECT = re.compile(r"""project\(\s*(?:path\s*[:=]\s*)?["'](:[^"']+)["']""")
 REQUIRED_TOPICS = {
     "architecture", "code-style", "workflow", "ui", "data-and-state",
     "transactions", "analytics", "infrastructure-auth", "bittensor",
     "testing", "instruction-maintenance", "reference-patterns", "migration",
 }
-ADDITIONAL_GUIDES = ("docs/adding-a-feature-module.md", "docs/swap-service-commission.md")
+ADDITIONAL_GUIDES = ("docs/adding-a-feature-module.md", "docs/swap-service-commission.md", "docs/task-review-hooks.md")
+CORE_BUDGET = 1400
+SCREEN_BUDGET = 5500
+WORKFLOW_SECTIONS = ("author-checks", "independent-review", "handoff")
+SCREEN_ROUTES = ("Ownership", "Dependency injection", "Kotlin", "Screen", "State", "Transactions", "Verification")
 
 
 def without_fenced_code(content):
@@ -43,6 +48,64 @@ def document_links(content):
     return LINK.findall(prose)
 
 
+def section_text(content, anchor):
+    """Reading routes target level-two headings in the project guides."""
+    sections = re.split(r"^## (.+)$", content, flags=re.M)
+    for title, body in zip(sections[1::2], sections[2::2]):
+        if title.strip().lower().replace(" ", "-") == anchor:
+            return body
+    return None
+
+
+def reading_budgets(root, entry_text):
+    """Measure the common route and a cross-layer screen using the entry's actual links."""
+    errors = []
+    required = section_text(entry_text, "required-reading")
+    table = section_text(entry_text, "task-routes")
+    if required is None or table is None:
+        return {}, ["AGENTS.md needs Required reading and Task routes sections"]
+    rows = {}
+    for line in table.splitlines():
+        fields = line.strip().strip("|").split("|")
+        if len(fields) == 2:
+            rows[fields[0].strip()] = document_links(fields[1])
+    core = document_links(required)
+    for section in WORKFLOW_SECTIONS:
+        link = f"docs/engineering/workflow.md#{section}"
+        if link not in core:
+            errors.append(f"Missing shared workflow route: {link}")
+    screen = list(core)
+    for name in SCREEN_ROUTES:
+        if not rows.get(name):
+            errors.append(f"Missing transaction-screen route: {name}")
+        screen.extend(rows.get(name, []))
+
+    sizes = {}
+    for name, links, limit in (("Core", core, CORE_BUDGET), ("Transaction screen", screen, SCREEN_BUDGET)):
+        files = {}
+        for link in links:
+            path, _, anchor = link.partition("#")
+            files.setdefault(path, set()).add(anchor)
+        words = len(entry_text.split())
+        for relative, anchors in files.items():
+            path = (root / relative).resolve()
+            if not path.is_relative_to(root.resolve()) or not path.is_file():
+                continue  # Reported by the general link check.
+            content = path.read_text(encoding="utf-8")
+            if "" in anchors:
+                words += len(content.split())
+            for anchor in sorted(anchors - {""}):
+                section = section_text(content, anchor)
+                if section is None:
+                    errors.append(f"Missing reading section: {relative}#{anchor}")
+                elif "" not in anchors:
+                    words += len(section.split())
+        sizes[name] = (words, limit)
+        if words > limit:
+            errors.append(f"{name} reading route exceeds {limit} words: {words}")
+    return sizes, errors
+
+
 def check(root, verify_reference_revision=False):
     errors = []
     entry = root / "AGENTS.md"
@@ -59,6 +122,8 @@ def check(root, verify_reference_revision=False):
         errors.append("AGENTS.md exceeds the 100-line / 8 KiB routing budget")
     if bridge.read_text(encoding="utf-8").strip() != "@AGENTS.md":
         errors.append("CLAUDE.md must contain only @AGENTS.md")
+    _, budget_errors = reading_budgets(root, entry_text)
+    errors.extend(budget_errors)
 
     routes = {link.split("#", 1)[0] for link in document_links(entry_text)}
     discovered_topics = {path.stem for path in topics.glob("*.md")}
@@ -99,13 +164,22 @@ def check(root, verify_reference_revision=False):
         if not revision or not paths:
             errors.append("Reference catalog needs a pinned revision and reference-file markers")
         elif verify_reference_revision:
-            for path in paths:
+            sources = [(revision[1], path) for path in paths]
+            for link in document_links(content):
+                match = SOURCE_LINK.fullmatch(link)
+                if match:
+                    commit, source = match.groups()
+                    if re.fullmatch(r"[0-9a-f]{40}", commit):
+                        sources.append((commit, source))
+                    else:
+                        errors.append(f"Reference must pin the full commit SHA: {link}")
+            for commit, path in sources:
                 result = subprocess.run(
-                    ["git", "-C", str(root), "cat-file", "-t", f"{revision[1]}:{path}"],
+                    ["git", "-C", str(root), "cat-file", "-t", f"{commit}:{path}"],
                     capture_output=True, text=True, check=False,
                 )
                 if result.returncode or result.stdout.strip() != "blob":
-                    errors.append(f"Pinned reference unavailable: {path} at {revision[1]}")
+                    errors.append(f"Pinned reference unavailable: {path} at {commit}")
 
     # Deliberately limited to literal project(...) dependencies. Dynamic Gradle
     # expressions and source-level ownership still require compilation and review.
@@ -130,6 +204,9 @@ def main():
         print("\n".join(errors), file=sys.stderr)
         return 1
     print("PASS: instruction routing, local links, budgets, Claude bridge and literal feature boundaries")
+    sizes, _ = reading_budgets(root, (root / "AGENTS.md").read_text(encoding="utf-8"))
+    for name, (words, limit) in sizes.items():
+        print(f"{name} reading route: {words}/{limit} words")
     if args.verify_reference_revision:
         print("PASS: pinned reference objects exist locally")
     return 0

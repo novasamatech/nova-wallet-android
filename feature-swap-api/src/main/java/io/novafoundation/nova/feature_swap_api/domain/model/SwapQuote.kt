@@ -14,9 +14,14 @@ data class SwapQuote(
     val amountOut: ChainAssetWithAmount,
     val priceImpact: Fraction,
     val quotedPath: QuotedPath<SwapGraphEdge>,
-    val executionEstimate: SwapExecutionEstimate,
+    val executionEstimate: SwapExecutionEstimate?,
     val direction: SwapDirection,
+    /** The amount entered on Pay or Receive. A floating-rate quote can estimate a different Receive amount. */
+    val requestedAmount: Balance,
 ) {
+
+    val hasExternalStep: Boolean
+        get() = quotedPath.path.any { it.edge !is OnChainSwapEdge }
 
     val assetIn: Chain.Asset
         get() = amountIn.chainAsset

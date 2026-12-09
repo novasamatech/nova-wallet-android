@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main.input
 
+import io.novafoundation.nova.feature_swap_impl.domain.roundMaxDown
+import io.novafoundation.nova.common.view.input.DecimalInputConstraints
 import io.novafoundation.nova.common.utils.shareInBackground
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
@@ -71,7 +73,8 @@ class SwapMaxActionProviderFactory @Inject constructor(
         outputAssets: Flow<Chain.Asset?>,
         maxActive: Flow<Boolean>,
         feeLoaderMixin: FeeLoaderMixinV2<SwapFee, *>,
-        feeResetVersion: Flow<Int> = flowOf(0)
+        feeResetVersion: Flow<Int> = flowOf(0),
+        payConstraints: (Chain.Asset, Chain.Asset?) -> Flow<DecimalInputConstraints> = { _, _ -> flowOf(DecimalInputConstraints.Unlimited) },
     ): SwapMaxActionProvider {
         val swapAssets = combine(
             assets.map { it.token.configuration },
@@ -81,7 +84,16 @@ class SwapMaxActionProviderFactory @Inject constructor(
 
         val balances = with(scope) {
             feeResetVersion.flatMapLatest {
-                swapAssets.flatMapLatest { pair -> balancesForAssets(pair, assets, feeLoaderMixin, maxActive) }
+                swapAssets.flatMapLatest { pair ->
+                    combine(
+                        balancesForAssets(pair, assets, feeLoaderMixin, maxActive),
+                        payConstraints(pair.input, pair.output)
+                    ) { balances, constraints ->
+                        val estimate = balances.maximum
+                        val rounded = constraints.roundMaxDown(estimate.balance.actualBalance, pair.input)
+                        balances.copy(maximum = estimate.copy(balance = MaxAvailableBalance.fromSingle(pair.input, rounded)))
+                    }
+                }
             }.shareInBackground()
         }
 

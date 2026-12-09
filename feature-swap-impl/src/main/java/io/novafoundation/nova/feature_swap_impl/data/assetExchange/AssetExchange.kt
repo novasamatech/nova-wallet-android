@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.assetExchange
 
+import io.novafoundation.nova.common.view.input.DecimalInputConstraints
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentProvider
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
@@ -9,10 +10,21 @@ import io.novafoundation.nova.feature_swap_core_api.data.primitive.SwapQuoting.Q
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 
 interface AssetExchange {
+
+    /** Optional remote catalogue. The picker can show other exchanges while this one loads. */
+    interface External : AssetExchange {
+
+        val exchangeId: String
+
+        fun supportsDestination(asset: FullChainAssetId): Boolean
+
+        fun amountInputConstraints(asset: Chain.Asset): DecimalInputConstraints
+    }
 
     interface SingleChainFactory {
 

@@ -109,7 +109,7 @@ dependencies {
 
     implementation coroutinesDep
     api liveDataKtxDep
-    implementation lifeCycleKtxDep
+    implementation "androidx.lifecycle:lifecycle-runtime-ktx:2.4.1"
 
     implementation viewModelKtxDep
 

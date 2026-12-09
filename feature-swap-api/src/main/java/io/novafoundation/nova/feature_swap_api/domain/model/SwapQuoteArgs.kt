@@ -15,6 +15,8 @@ data class SwapQuoteArgs(
     val amount: Balance,
     val swapDirection: SwapDirection,
     val metaAccountId: Long? = null,
+    /** When supplied, quote this exact route in its original order. */
+    val route: List<SwapRouteEdgeId>? = null,
 )
 
 open class SwapFeeArgs(

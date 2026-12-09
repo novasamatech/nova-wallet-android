@@ -15,8 +15,8 @@ import io.novafoundation.nova.common.utils.dp
 import io.novafoundation.nova.common.utils.setImageTintRes
 import io.novafoundation.nova.common.utils.setTextColorRes
 import io.novafoundation.nova.common.utils.useAttributes
-import io.novafoundation.nova.feature_account_api.presenatation.chain.ChainUi
-import io.novafoundation.nova.feature_account_api.presenatation.chain.loadChainIcon
+import io.novafoundation.nova.common.utils.images.Icon
+import io.novafoundation.nova.common.utils.images.setIcon
 import io.novafoundation.nova.feature_swap_impl.R
 
 private const val SHOW_CHAIN_NAMES_DEFAULT = false
@@ -51,12 +51,13 @@ class SwapRouteView @JvmOverloads constructor(
     }
 
     private fun addViewsFor(model: SwapRouteModel) {
-        model.chains.forEachIndexed { index, chainUi ->
-            val hasNext = index < model.chains.size - 1
+        model.stops.forEachIndexed { index, stop ->
+            val hasNext = index < model.stops.size - 1
 
-            addChainIcon(chainUi)
-            if (shouldShowChainNames) {
-                addChainName(chainUi)
+            val icon = stop.icon
+            if (icon != null) addStopIcon(icon, stop.name)
+            if (icon == null || shouldShowChainNames) {
+                addStopName(stop.name, hasIcon = icon != null)
             }
 
             if (hasNext) {
@@ -65,25 +66,29 @@ class SwapRouteView @JvmOverloads constructor(
         }
     }
 
-    private fun addChainIcon(chainUi: ChainUi) {
+    private fun addStopIcon(icon: Icon, name: String) {
         ImageView(context).apply {
             layoutParams = LayoutParams(16.dp, 16.dp)
 
-            loadChainIcon(chainUi.icon, imageLoader)
+            contentDescription = if (shouldShowChainNames) null else name
+            setIcon(icon, imageLoader) {
+                placeholder(R.drawable.bg_chain_placeholder)
+                error(R.drawable.bg_chain_placeholder)
+            }
         }.also(::addView)
     }
 
-    private fun addChainName(chainUi: ChainUi) {
+    private fun addStopName(name: String, hasIcon: Boolean) {
         TextView(context).apply {
             layoutParams = LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-                updateMargins(left = 8.dp)
+                if (hasIcon) updateMargins(left = 8.dp)
             }
 
             ellipsize = TextUtils.TruncateAt.END
             setTextAppearance(R.style.TextAppearance_NovaFoundation_Regular_Footnote)
             setTextColorRes(R.color.text_primary)
 
-            text = chainUi.name
+            text = name
         }.also(::addView)
     }
 

@@ -1,15 +1,17 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.confirmation
 
-import android.os.Bundle
-import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.common.utils.FragmentPayloadCreator
+import io.novafoundation.nova.common.utils.PayloadCreator
+import io.novafoundation.nova.common.utils.payload
 import io.novafoundation.nova.common.mixin.impl.observeRetries
 import io.novafoundation.nova.common.base.BaseFragment
 import io.novafoundation.nova.common.di.FeatureUtils
 import io.novafoundation.nova.common.mixin.impl.observeValidations
 import io.novafoundation.nova.common.view.bottomSheet.description.observeDescription
 import io.novafoundation.nova.common.utils.setVisible
+import io.novafoundation.nova.common.utils.setTextOrHide
+import io.novafoundation.nova.common.view.showValueOrHide
 import io.novafoundation.nova.common.view.setMessageOrHide
-import io.novafoundation.nova.common.view.setProgressState
 import io.novafoundation.nova.feature_account_api.view.showWallet
 import io.novafoundation.nova.feature_account_api.presenatation.actions.setupExternalActions
 import io.novafoundation.nova.feature_account_api.view.showAddress
@@ -21,12 +23,7 @@ import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.setup
 
 class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, FragmentSwapConfirmationBinding>() {
 
-    companion object {
-
-        private const val KEY_PAYLOAD = "swap_operation"
-
-        fun getBundle(payload: SwapOperationPayload) = Bundle().apply { putParcelable(KEY_PAYLOAD, payload) }
-    }
+    companion object : PayloadCreator<SwapConfirmationPayload> by FragmentPayloadCreator()
 
     override fun createBinding() = FragmentSwapConfirmationBinding.inflate(layoutInflater)
 
@@ -51,7 +48,7 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
             SwapFeatureApi::class.java
         )
             .swapConfirmation()
-            .create(this, argument(KEY_PAYLOAD))
+            .create(this, payload())
             .inject(this)
     }
 
@@ -69,18 +66,38 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
             binder.swapConfirmationRate.showValue(it.rate)
             binder.swapConfirmationSlippage.showValue(it.slippage)
             binder.swapConfirmationRoute.setSwapRouteModel(it.swapRouteModel)
-            binder.swapConfirmationExecutionTime.showValue(it.estimatedExecutionTime)
+            binder.swapConfirmationExecutionTime.showValueOrHide(it.estimatedExecutionTime)
         }
 
         viewModel.wallet.observe { binder.swapConfirmationWallet.showWallet(it) }
         viewModel.addressFlow.observe { binder.swapConfirmationAccount.showAddress(it) }
 
+        viewModel.recipient.observe { recipient ->
+            when (recipient) {
+                SwapReviewRecipientModel.Hidden -> binder.swapConfirmationRecipientAddress.setVisible(false)
+                is SwapReviewRecipientModel.Available -> showRecipient(recipient.networkName, recipient.address)
+                is SwapReviewRecipientModel.MissingAccount -> {
+                    val message = getString(R.string.account_chain_not_found, recipient.networkName)
+                    showRecipient(recipient.networkName, message)
+                }
+            }
+            binder.swapConfirmationRecipientCard.invalidateChildrenVisibility()
+        }
+
         viewModel.slippageAlertMixin.slippageAlertMessage.observe { binder.swapConfirmationAlert.setMessageOrHide(it) }
 
-        viewModel.readyToConfirm.observe { binder.swapConfirmationButton.isEnabled = it }
+        viewModel.executionToOpen.observeWhenVisible(viewModel::openExternalExecution)
+        viewModel.confirmButtonState.observe(binder.swapConfirmationButton::setState)
+        viewModel.orderMessage.observe { binder.swapConfirmationOrderMessage.setTextOrHide(it) }
 
-        viewModel.validationInProgress.observe(binder.swapConfirmationButton::setProgressState)
+        viewModel.showTermsEvent.observeEvent { SwapTermsBottomSheet.show(childFragmentManager) }
 
         viewModel.showNovaFeeDisclaimer.observe { binder.swapNovaFeeDisclaimer.setVisible(it) }
+    }
+
+    private fun showRecipient(networkName: String, text: String) {
+        binder.swapConfirmationRecipientCard.setTitle(getString(R.string.swap_receive_on_network, networkName))
+        binder.swapConfirmationRecipientAddress.text = text
+        binder.swapConfirmationRecipientAddress.setVisible(true)
     }
 }

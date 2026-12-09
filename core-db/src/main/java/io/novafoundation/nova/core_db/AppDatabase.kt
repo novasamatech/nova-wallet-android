@@ -2,6 +2,9 @@ package io.novafoundation.nova.core_db
 
 import android.content.Context
 import androidx.room.AutoMigration
+import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
+import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -11,6 +14,7 @@ import io.novafoundation.nova.core_db.converters.AssetConverters
 import io.novafoundation.nova.core_db.converters.ChainConverters
 import io.novafoundation.nova.core_db.converters.CryptoTypeConverters
 import io.novafoundation.nova.core_db.converters.CurrencyConverters
+import io.novafoundation.nova.core_db.converters.ExchangerAOrderStateConverters
 import io.novafoundation.nova.core_db.converters.ExternalApiConverters
 import io.novafoundation.nova.core_db.converters.ExternalBalanceTypeConverters
 import io.novafoundation.nova.core_db.converters.LongMathConverters
@@ -178,8 +182,8 @@ import io.novafoundation.nova.core_db.model.operation.SwapTypeLocal
 import io.novafoundation.nova.core_db.model.operation.TransferTypeLocal
 
 @Database(
-    version = 76,
-    autoMigrations = [AutoMigration(from = 75, to = 76)],
+    version = 78,
+    autoMigrations = [AutoMigration(from = 75, to = 76), AutoMigration(from = 76, to = 77), AutoMigration(from = 77, to = 78)],
     entities = [
         AccountLocal::class,
         NodeLocal::class,
@@ -228,6 +232,8 @@ import io.novafoundation.nova.core_db.model.operation.TransferTypeLocal
         MultisigOperationCallLocal::class,
         GiftLocal::class,
         ResponseCacheLocal::class,
+        ExchangerAOrderLocal::class,
+        ExchangerAOrderStatusLocal::class,
         AnalyticsEventLocal::class
     ],
 )
@@ -244,6 +250,7 @@ import io.novafoundation.nova.core_db.model.operation.TransferTypeLocal
     ChainConverters::class,
     ExternalBalanceTypeConverters::class,
     ProxyAccountConverters::class,
+    ExchangerAOrderStateConverters::class,
 )
 abstract class AppDatabase : RoomDatabase() {
 
@@ -354,6 +361,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun assetDao(): AssetDao
 
     abstract fun operationDao(): OperationDao
+
+    abstract fun exchangerAOrderDao(): ExchangerAOrderDao
 
     abstract fun phishingAddressesDao(): PhishingAddressDao
 

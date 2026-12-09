@@ -79,6 +79,7 @@ import io.novafoundation.nova.feature_assets.presentation.transaction.detail.ext
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.reward.direct.RewardDetailFragment
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.reward.pool.PoolRewardDetailFragment
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap.SwapDetailFragment
+import io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap.SwapDetailPayload
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.transfer.TransferDetailFragment
 import io.novafoundation.nova.feature_assets.presentation.transaction.filter.TransactionHistoryFilterFragment
 import io.novafoundation.nova.feature_assets.presentation.transaction.filter.TransactionHistoryFilterPayload
@@ -352,10 +353,12 @@ class Navigator(
     }
 
     override fun openSwapDetail(swap: OperationParcelizeModel.Swap) {
-        val bundle = SwapDetailFragment.getBundle(swap)
+        openSwapDetail(SwapDetailPayload.Indexed(swap))
+    }
 
+    fun openSwapDetail(payload: SwapDetailPayload) {
         navigationBuilder().action(R.id.open_swap_detail)
-            .setArgs(bundle)
+            .setArgs(SwapDetailFragment.createPayload(payload))
             .navigateInFirstAttachedContext()
     }
 
@@ -679,6 +682,7 @@ class Navigator(
             .addCase(R.id.assetSearchFragment, R.id.action_assetSearchFragment_to_balanceDetailFragment)
             .addCase(R.id.confirmTransferFragment, R.id.action_confirmTransferFragment_to_balanceDetailFragment)
             .addCase(R.id.tradeWebFragment, R.id.action_tradeWebFragment_to_balanceDetailFragment)
+            .addCase(R.id.swapExecutionFragment, R.id.action_swapExecutionFragment_to_balanceDetailFragment)
             .addCase(R.id.balanceDetailFragment, R.id.action_balanceDetailFragment_to_balanceDetailFragment)
             .setArgs(bundle)
             .navigateInFirstAttachedContext()

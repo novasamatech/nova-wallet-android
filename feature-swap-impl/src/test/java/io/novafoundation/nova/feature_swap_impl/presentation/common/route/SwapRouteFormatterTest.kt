@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.common.route
 
+import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_core_api.data.paths.model.PathRoughFeeEstimation
@@ -33,7 +34,20 @@ class SwapRouteFormatterTest {
         assertEquals(listOf("A", "B", "A"), route("A", "A", "B", "B", "A"))
     }
 
-    private suspend fun route(vararg chainIds: String): List<String>? {
+    @Test
+    fun `direct deposit shows the paying network provider and receiving network`() = runBlocking {
+        assertEquals(listOf("Asset Hub", "ChangeNOW", "Bittensor"), route("Asset Hub", "Bittensor", externalDeposit = true))
+    }
+
+    @Test
+    fun `a routed deposit retains the networks before the provider`() = runBlocking {
+        assertEquals(
+            listOf("Asset Hub", "Hydration", "Asset Hub", "ChangeNOW", "Bittensor"),
+            route("Asset Hub", "Hydration", "Asset Hub", "Bittensor", externalDeposit = true)
+        )
+    }
+
+    private suspend fun route(vararg chainIds: String, externalDeposit: Boolean = false): List<String>? {
         val chains = chainIds.distinct().associateWith { id ->
             mock(Chain::class.java).also {
                 `when`(it.id).thenReturn(id)
@@ -42,16 +56,19 @@ class SwapRouteFormatterTest {
         }
         `when`(registry.chainsById).thenReturn(MutableStateFlow(chains))
 
-        val edges = chainIds.toList().zipWithNext { from, to ->
+        val edges = chainIds.toList().zipWithNext().mapIndexed { index, (from, to) ->
             val edge = mock(SwapGraphEdge::class.java)
             `when`(edge.from).thenReturn(FullChainAssetId(from, 0))
             `when`(edge.to).thenReturn(FullChainAssetId(to, 1))
+            if (externalDeposit && index == chainIds.size - 2) {
+                `when`(edge.exchangeId).thenReturn(ExchangerAAssetExchange.EXCHANGE_ID)
+            }
             QuotedEdge(BigInteger.ONE, BigInteger.ONE, edge)
         }
-        val path = QuotedPath(SwapDirection.SPECIFIED_IN, edges, PathRoughFeeEstimation(BigInteger.ZERO, BigInteger.ZERO))
+        val path = QuotedPath(SwapDirection.SPECIFIED_IN, edges, PathRoughFeeEstimation.zero(), netAmountOut = BigInteger.ONE)
         val quote = mock(SwapQuote::class.java)
         `when`(quote.quotedPath).thenReturn(path)
 
-        return formatter.formatSwapRoute(quote)?.chains?.map { it.id }
+        return formatter.formatSwapRoute(quote)?.stops?.map { it.name }
     }
 }

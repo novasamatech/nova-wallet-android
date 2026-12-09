@@ -7,6 +7,8 @@ import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepos
 import io.novafoundation.nova.feature_assets.domain.assets.search.AssetSearchUseCase
 import io.novafoundation.nova.feature_currency_api.domain.model.Currency
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapService
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapSelectionAvailability
+import kotlinx.coroutines.flow.map
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.AssetVisibilityUseCase
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.feature_wallet_api.domain.model.Asset
@@ -19,7 +21,6 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.onCompletion
@@ -63,7 +64,7 @@ class SwapTokenSelectionInteractorTest {
     @Test
     fun `incompatible holdings are always in the last section`() {
         val groups = interactor.groups(data(), "", emptySet())
-        assertEquals(SwapTokenSection.entries, groups.keys.toList())
+        assertEquals(listOf(SwapTokenSection.YOUR_TOKENS, SwapTokenSection.OTHER_TOKENS, SwapTokenSection.INCOMPATIBLE), groups.keys.toList())
         assertEquals(listOf("KSM"), groups.getValue(SwapTokenSection.INCOMPATIBLE).map { it.asset.token.configuration.symbol.value })
         assertEquals("pah", groups.getValue(SwapTokenSection.YOUR_TOKENS).single().chain.id)
         assertTrue(groups.getValue(SwapTokenSection.OTHER_TOKENS).any { it.asset == dotHydra })
@@ -103,11 +104,11 @@ class SwapTokenSelectionInteractorTest {
     fun `selection rechecks ordered pair for the requested wallet`() = runBlocking<Unit> {
         `when`(pah.assetsById).thenReturn(mapOf(0 to dot.token.configuration, 1 to usdt.token.configuration))
         `when`(chainRegistry.chainsById).thenReturn(MutableStateFlow(mapOf("pah" to pah)))
-        val destinations = setOf(usdt.token.configuration.fullId)
-        `when`(swapService.availableSwapDirectionsFor(dot.token.configuration, this, 42)).thenReturn(flowOf(destinations))
+        `when`(swapService.isSelectionCompatible(dot.token.configuration.fullId, usdt.token.configuration.fullId, true, 42, this)).thenReturn(true)
         assertFalse(interactor.shouldClearOpposite(dot.token.configuration.fullId, usdt.token.configuration.fullId, true, 42, this))
+        `when`(swapService.isSelectionCompatible(usdt.token.configuration.fullId, dot.token.configuration.fullId, false, 42, this)).thenReturn(true)
         assertFalse(interactor.shouldClearOpposite(usdt.token.configuration.fullId, dot.token.configuration.fullId, false, 42, this))
-        `when`(swapService.availableSwapDirectionsFor(dot.token.configuration, this, 42)).thenReturn(flowOf(emptySet()))
+        `when`(swapService.isSelectionCompatible(dot.token.configuration.fullId, usdt.token.configuration.fullId, true, 42, this)).thenReturn(false)
         assertTrue(interactor.shouldClearOpposite(dot.token.configuration.fullId, usdt.token.configuration.fullId, true, 42, this))
     }
 
@@ -122,8 +123,7 @@ class SwapTokenSelectionInteractorTest {
         val config = dot.token.configuration
         `when`(pah.assetsById).thenReturn(mapOf(0 to config))
         `when`(chainRegistry.chainsById).thenReturn(MutableStateFlow(mapOf("pah" to pah)))
-        val failure = flow<Set<FullChainAssetId>> { throw IOException("offline") }
-        `when`(swapService.availableSwapDirectionsFor(config, this, 42)).thenReturn(failure)
+        `when`(swapService.isSelectionCompatible(config.fullId, usdt.token.configuration.fullId, true, 42, this)).thenAnswer { throw IOException("offline") }
         interactor.shouldClearOpposite(config.fullId, usdt.token.configuration.fullId, true, 42, this)
     }
 
@@ -135,7 +135,7 @@ class SwapTokenSelectionInteractorTest {
         `when`(walletRepository.supportedAssetsFlow(42, configurations)).thenReturn(flowOf(listOf(dot, usdt)))
         `when`(walletRepository.syncedAssetsFlow(42)).thenReturn(flowOf(listOf(dot)))
         val graph = configurations.map { it.fullId }.toSet()
-        `when`(swapService.assetsAvailableForSwap(this)).thenReturn(flowOf(graph))
+        `when`(swapService.selectionAvailability(null, true, 42, this)).thenReturn(flowOf(SwapSelectionAvailability(graph, emptySet(), emptySet())))
         val result = interactor.observe(42, null, true, this).first()
         assertEquals(listOf(dot, usdt), result.assets)
         verifyNoInteractions(accountRepository)
@@ -167,7 +167,7 @@ class SwapTokenSelectionInteractorTest {
         `when`(pah.assets).thenReturn(listOf(dot.token.configuration, usdt.token.configuration))
         `when`(chainRegistry.currentChains).thenReturn(MutableStateFlow(listOf(pah, hydration, relay)))
         val graph = setOf(dot.token.configuration.fullId, dotHydra.token.configuration.fullId, relayDot.token.configuration.fullId)
-        `when`(swapService.assetsAvailableForSwap(this)).thenReturn(flowOf(graph))
+        `when`(swapService.selectionAvailability(null, true, 42, this)).thenReturn(flowOf(SwapSelectionAvailability(graph, emptySet(), emptySet())))
         `when`(walletRepository.supportedAssetsFlow(42, listOf(dot.token.configuration))).thenReturn(flowOf(listOf(dot)))
         `when`(walletRepository.syncedAssetsFlow(42)).thenReturn(flowOf(listOf(dot, dotHydra, relayDot)))
         val result = interactor.observe(42, null, true, this).first()
@@ -182,16 +182,16 @@ class SwapTokenSelectionInteractorTest {
         `when`(chainRegistry.currentChains).thenReturn(MutableStateFlow(listOf(pah, hydration)))
         val configurations = listOf(dot.token.configuration, usdt.token.configuration, dotHydra.token.configuration)
         val graph = configurations.map { it.fullId }.toSet()
-        `when`(swapService.assetsAvailableForSwap(this)).thenReturn(flowOf(graph))
         val destinations = setOf(dotHydra.token.configuration.fullId)
-        `when`(swapService.availableAssetsForSelection(dot.token.configuration.fullId, true, 42, this)).thenReturn(flowOf(destinations))
+        `when`(swapService.selectionAvailability(dot.token.configuration.fullId, true, 42, this))
+            .thenReturn(flowOf(SwapSelectionAvailability(graph, destinations, emptySet())))
         `when`(walletRepository.supportedAssetsFlow(42, configurations)).thenReturn(flowOf(listOf(dot, usdt, dotHydra)))
         `when`(walletRepository.syncedAssetsFlow(42)).thenReturn(flowOf(listOf(dot)))
         val result = interactor.observe(42, dot.token.configuration.fullId, true, this).first()
         assertEquals(listOf(usdt, dotHydra), result.assets)
         assertEquals("DOT", result.oppositeSymbol)
         assertEquals(setOf(dotHydra.token.configuration.fullId), result.compatible)
-        verify(swapService).availableAssetsForSelection(dot.token.configuration.fullId, true, 42, this)
+        verify(swapService).selectionAvailability(dot.token.configuration.fullId, true, 42, this)
     }
 
     @Test
@@ -201,7 +201,7 @@ class SwapTokenSelectionInteractorTest {
         `when`(hydration.connectionState).thenReturn(Chain.ConnectionState.FULL_SYNC)
         `when`(chainRegistry.currentChains).thenReturn(MutableStateFlow(listOf(pah, hydration)))
         val graph = setOf(dot.token.configuration.fullId, dotHydra.token.configuration.fullId)
-        `when`(swapService.assetsAvailableForSwap(this)).thenReturn(flowOf(graph))
+        `when`(swapService.selectionAvailability(null, true, 42, this)).thenReturn(flowOf(SwapSelectionAvailability(graph, emptySet(), emptySet())))
         `when`(walletRepository.supportedAssetsFlow(42, listOf(dot.token.configuration))).thenReturn(flowOf(listOf(dot)))
         `when`(walletRepository.syncedAssetsFlow(42)).thenReturn(flowOf(listOf(dot, dotHydra)))
         val result = interactor.observe(42, null, true, this).first()
@@ -221,7 +221,9 @@ class SwapTokenSelectionInteractorTest {
         `when`(chainRegistry.currentChains).thenReturn(MutableStateFlow(listOf(pah)))
         `when`(walletRepository.supportedAssetsFlow(42, configurations)).thenReturn(flowOf(listOf(dot, usdt)))
         `when`(walletRepository.syncedAssetsFlow(42)).thenReturn(balancesFlow)
-        `when`(swapService.assetsAvailableForSwap(backgroundScope)).thenReturn(flowOf(swapAssetIds))
+        `when`(swapService.selectionAvailability(null, true, 42, backgroundScope)).thenReturn(
+            flowOf(SwapSelectionAvailability(swapAssetIds, emptySet(), emptySet()))
+        )
 
         val emissions = mutableListOf<SwapTokenSelectionData>()
         val observation = backgroundScope.launch {
@@ -253,7 +255,9 @@ class SwapTokenSelectionInteractorTest {
         val originalAssetsFlow = originalAssets.onCompletion { originalObservationClosed = true }
         `when`(pah.assets).thenReturn(configurations)
         `when`(chainRegistry.currentChains).thenReturn(MutableStateFlow(listOf(pah)))
-        `when`(swapService.assetsAvailableForSwap(backgroundScope)).thenReturn(swapAssetIds)
+        `when`(swapService.selectionAvailability(null, true, 42, backgroundScope)).thenReturn(
+            swapAssetIds.map { SwapSelectionAvailability(it, emptySet(), emptySet()) }
+        )
         `when`(walletRepository.supportedAssetsFlow(42, configurations)).thenReturn(originalAssetsFlow)
         `when`(walletRepository.supportedAssetsFlow(42, remainingConfigurations)).thenReturn(flowOf(listOf(usdt)))
         `when`(walletRepository.syncedAssetsFlow(42)).thenReturn(flowOf(listOf(dot)))
@@ -276,6 +280,17 @@ class SwapTokenSelectionInteractorTest {
         runCurrent()
         assertEquals(emissionCount, emissions.size)
         assertEquals(listOf(usdt), emissions.last().assets)
+    }
+
+    @Test
+    fun `region restricted token remains searchable and cannot be grouped as a compatible holding`() {
+        val blockedId = ksm.token.configuration.fullId
+        val data = SwapTokenSelectionData(all, listOf(pah, hydration, kusama), compatible, true, regionRestricted = setOf(blockedId))
+        val groups = interactor.groups(data, "", emptySet())
+        assertEquals(SwapTokenSection.UNAVAILABLE, groups.keys.last())
+        assertEquals(listOf(ksm), groups.getValue(SwapTokenSection.UNAVAILABLE).map { it.asset })
+        assertEquals(listOf(SwapTokenSection.UNAVAILABLE), interactor.groups(data, "ksm", setOf("ksm")).keys.toList())
+        assertFalse(interactor.groups(data, "", setOf("pah")).containsKey(SwapTokenSection.UNAVAILABLE))
     }
 
     private fun data(compatible: Set<FullChainAssetId> = this.compatible, hasOpposite: Boolean = true) =

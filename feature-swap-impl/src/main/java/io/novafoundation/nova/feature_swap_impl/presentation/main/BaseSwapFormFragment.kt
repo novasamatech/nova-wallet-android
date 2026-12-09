@@ -35,6 +35,7 @@ import io.novafoundation.nova.common.utils.hideKeyboard
 import io.novafoundation.nova.common.utils.postToUiThread
 import io.novafoundation.nova.common.utils.setSelectionEnd
 import io.novafoundation.nova.common.utils.setVisible
+import io.novafoundation.nova.common.view.showLoadingState
 import io.novafoundation.nova.common.view.showValueOrHide
 import io.novafoundation.nova.common.view.bottomSheet.description.observeDescription
 import io.novafoundation.nova.common.view.ExpandableViewState
@@ -107,6 +108,7 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
         binder.swapMainSettingsFlip.setOnClickListener {
             viewModel.flipAssets()
         }
+        binder.swapMainSettingsPriceImpact.setOnClickListener { viewModel.priceDifferenceClicked() }
         binder.swapMainSettingsDetailsRate.setOnClickListener { viewModel.rateDetailsClicked() }
         binder.swapMainSettingsDetailsNetworkFee.setOnClickListener { viewModel.networkFeeClicked() }
         binder.swapMainSettingsContinue.setOnClickListener { viewModel.continueButtonClicked() }
@@ -117,12 +119,26 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
         }
     }
 
+    private fun showFormDetails(details: SwapFormDetails) {
+        binder.swapMainSettingsDetails.setVisible(details != SwapFormDetails.HIDDEN)
+        val onChain = when (details) {
+            SwapFormDetails.HIDDEN -> return
+            SwapFormDetails.ON_CHAIN -> true
+            SwapFormDetails.EXTERNAL -> false
+        }
+        binder.swapMainSettingsSlippage.setVisible(onChain)
+        binder.swapMainSettingsMinReceived.setVisible(onChain)
+    }
+
     private fun setupHeader() {
         val isTab = display == SwapFormDisplay.TAB
         binder.swapMainSettingsToolbar.setVisible(!isTab)
-        binder.swapTabHeader.setVisible(isTab)
-        binder.swapMainSettingsToolbar.setRightActionClickListener { openSettings() }
-        binder.swapTabSettings.setOnClickListener { openSettings() }
+        binder.swapTabTitle.setVisible(isTab)
+        binder.swapFormSettings.setOnClickListener { openSettings() }
+        binder.swapHistory.setOnClickListener {
+            hideKeyboard()
+            viewModel.historyClicked()
+        }
     }
 
     private fun openSettings() {
@@ -267,9 +283,20 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
     }
 
     override fun subscribe(viewModel: SwapMainSettingsViewModel) {
+        viewModel.hasActiveSwap.observe { active ->
+            binder.swapHistoryDot.setVisible(active)
+            val description = if (active) R.string.swap_history_active_description else R.string.history_v1_9_0
+            binder.swapHistory.contentDescription = getString(description)
+        }
+
         observeChart(viewModel)
         observeDescription(viewModel)
         observeValidations(viewModel)
+        viewModel.receiveAmountIsApproximate.observe(binder.swapMainSettingsReceiveInput::setApproximate)
+        viewModel.amountInputConstraints.observe { limits ->
+            binder.swapMainSettingsPayInput.setInputConstraints(limits.pay)
+            binder.swapMainSettingsReceiveInput.setInputConstraints(limits.receive)
+        }
         setupSwapAmountInput(viewModel.amountInInput, binder.swapMainSettingsPayInput, binder.swapMainSettingsMaxAmount)
         setupSwapAmountInput(viewModel.amountOutInput, binder.swapMainSettingsReceiveInput, maxAvailableView = null)
         viewModel.getAssetOptionsMixin.bindGetAsset(binder.swapMainSettingsGetAssetIn)
@@ -286,8 +313,11 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
 
         viewModel.rateDetails.observe { binder.swapMainSettingsDetailsRate.showLoadingValue(it) }
         viewModel.swapRouteState.observe(binder.swapMainSettingsRoute::setSwapRouteState)
-        viewModel.swapExecutionTime.observe(binder.swapMainSettingsExecutionTime::showLoadingValue)
-        viewModel.showDetails.observe { binder.swapMainSettingsDetails.setVisible(it) }
+        viewModel.swapExecutionTime.observe { state ->
+            val row = binder.swapMainSettingsExecutionTime
+            row.showLoadingState(state) { row.showValueOrHide(it) }
+        }
+        viewModel.formDetails.observe(::showFormDetails)
         viewModel.buttonState.observe(binder.swapMainSettingsContinue::setState)
 
         viewModel.swapDirectionFlipped.observeEvent {

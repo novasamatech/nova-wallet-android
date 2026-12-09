@@ -1,0 +1,276 @@
+package io.novafoundation.nova.feature_swap_impl.domain.swap
+
+import io.novafoundation.nova.feature_swap_impl.domain.TestComputationalCache
+import io.novafoundation.nova.feature_swap_impl.data.assetExchange.AssetExchange
+import android.util.Log
+import org.mockito.Mockito.mockStatic
+import io.novafoundation.nova.common.utils.Fraction
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
+import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
+import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency
+import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentProviderRegistry
+import io.novafoundation.nova.feature_account_api.data.model.SubstrateFee
+import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
+import io.novafoundation.nova.feature_account_api.data.signer.SignerProvider
+import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationDisplayData
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee.SwapSegment.SegmentNetFlow
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperationArgs
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperationSubmissionArgs
+import io.novafoundation.nova.feature_swap_api.domain.model.FeeWithLabel
+import io.novafoundation.nova.feature_swap_api.domain.model.OnChainSwapEdge
+import io.novafoundation.nova.feature_swap_api.domain.model.SegmentExecuteArgs
+import io.novafoundation.nova.feature_swap_api.domain.model.SubmissionFeeWithLabel
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapFeeArgs
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapMaxAdditionalAmountDeduction
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgress
+import io.novafoundation.nova.feature_swap_api.domain.model.estimatedAmountIn
+import io.novafoundation.nova.feature_swap_api.domain.model.fee.AtomicSwapOperationFee
+import io.novafoundation.nova.feature_swap_api.domain.model.fee.SubmissionOnlyAtomicSwapOperationFee
+import io.novafoundation.nova.feature_swap_api.domain.model.routeId
+import io.novafoundation.nova.feature_swap_core_api.data.paths.PathQuoter
+import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedEdge
+import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
+import io.novafoundation.nova.feature_swap_impl.data.assetExchange.assetConversion.AssetConversionExchangeFactory
+import io.novafoundation.nova.feature_swap_impl.data.assetExchange.crossChain.CrossChainTransferAssetExchangeFactory
+import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
+import io.novafoundation.nova.feature_swap_impl.data.assetExchange.hydraDx.HydraDxExchangeFactory
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAQuoteRepository
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerASource
+import io.novafoundation.nova.feature_swap_impl.domain.SwapDepositFeeEstimator
+import io.novafoundation.nova.feature_swap_impl.domain.SwapInputReserve
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerASwapPair
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerATaoCatalogue
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
+import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
+import io.novafoundation.nova.runtime.ext.fullId
+import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.runtime.repository.ChainStateRepository
+import io.novafoundation.nova.test_shared.any
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.single
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.mockito.Mockito.`when`
+import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.mock
+
+class ExternalRouteFeeTest {
+
+    private val assetConversionFactory = mock(AssetConversionExchangeFactory::class.java)
+
+    private val hydraDxExchangeFactory = mock(HydraDxExchangeFactory::class.java)
+
+    private val crossChainTransferFactory = mock(CrossChainTransferAssetExchangeFactory::class.java)
+
+    private val computationalCache = TestComputationalCache()
+
+    private val chainRegistry = mock(ChainRegistry::class.java)
+
+    private val quoterFactory = mock(PathQuoter.Factory::class.java)
+
+    private val extrinsicServiceFactory = mock(ExtrinsicService.Factory::class.java)
+
+    private val defaultFeePaymentProviderRegistry = mock(FeePaymentProviderRegistry::class.java)
+
+    private val assetSourceRegistry = mock(AssetSourceRegistry::class.java)
+
+    private val swapInputReserve = mock(SwapInputReserve::class.java)
+
+    private val depositFeeEstimator = mock(SwapDepositFeeEstimator::class.java)
+
+    private val catalogue = mock(ExchangerATaoCatalogue::class.java)
+    private val quotes = mock(ExchangerAQuoteRepository::class.java)
+    private val source = mock(ExchangerASource::class.java)
+    private val constraints = ExchangerAAmountConstraints()
+    private val externalExchange = ExchangerAAssetExchange(catalogue, quotes, constraints, source, depositFeeEstimator)
+
+    private val accountRepository = mock(AccountRepository::class.java)
+
+    private val tokenRepository = mock(TokenRepository::class.java)
+
+    private val chainStateRepository = mock(ChainStateRepository::class.java)
+
+    private val signerProvider = mock(SignerProvider::class.java)
+
+    private val service = RealSwapService(
+        assetConversionFactory = assetConversionFactory,
+        hydraDxExchangeFactory = hydraDxExchangeFactory,
+        externalExchange = externalExchange,
+        crossChainTransferFactory = crossChainTransferFactory,
+        computationalCache = computationalCache,
+        chainRegistry = chainRegistry,
+        quoterFactory = quoterFactory,
+        extrinsicServiceFactory = extrinsicServiceFactory,
+        defaultFeePaymentProviderRegistry = defaultFeePaymentProviderRegistry,
+        assetSourceRegistry = assetSourceRegistry,
+        swapInputReserve = swapInputReserve,
+        accountRepository = accountRepository,
+        tokenRepository = tokenRepository,
+        chainStateRepository = chainStateRepository,
+        signerProvider = signerProvider,
+        debug = false
+    )
+
+    private val origin = SubmissionOrigin.singleOrigin(byteArrayOf(7))
+    private val dot = asset("hub", 0)
+    private val hydraDot = asset("hydration", 2)
+    private val hydraUsdt = asset("hydration", 3)
+    private val usdt = asset("hub", 1)
+    private val tao = asset("bittensor", 0)
+
+    @Test
+    fun `deposit submit and execute return failure until order execution is implemented`() = runBlocking {
+        val limit = SwapLimit.SpecifiedIn(Balance.TEN, Balance.ONE, Balance.ONE)
+        val operation = depositEdge(dot).beginOperation(AtomicSwapOperationArgs(limit, FeePaymentCurrency.Native, 7))
+        val args = AtomicSwapOperationSubmissionArgs(limit, isServiceCommissionOperation = false)
+
+        assertTrue(operation.submit(args).exceptionOrNull() is UnsupportedOperationException)
+        assertTrue(operation.execute(args).exceptionOrNull() is UnsupportedOperationException)
+    }
+
+    @Test
+    fun `direct route details restore the quoted provider and token amounts`() = runBlocking {
+        val route = listOf(depositEdge(dot).routeId())
+        val crossChainExchange = mock(AssetExchange::class.java)
+        `when`(crossChainExchange.availableDirectSwapConnections()).thenReturn(emptyList())
+        `when`(chainRegistry.currentChains).thenReturn(MutableStateFlow(emptyList()))
+        `when`(crossChainTransferFactory.create(any())).thenReturn(crossChainExchange)
+        val restored = mockStatic(Log::class.java).use { service.resolveRoute(route, this).single() }
+        assertEquals(route.single(), restored.routeId())
+
+        val limit = SwapLimit.SpecifiedIn(Balance.TEN, Balance.ONE, Balance.ONE)
+        val operation = restored.beginOperation(AtomicSwapOperationArgs(limit, FeePaymentCurrency.Native, 7))
+        val display = operation.constructDisplayData(SegmentNetFlow(Balance.TEN, Balance.ONE, Balance.ONE)) as AtomicOperationDisplayData.Exchange
+        assertEquals("ChangeNOW", display.providerName)
+        assertEquals(dot.fullId, display.from.chainAssetId)
+        assertEquals(Balance.TEN, display.from.amount)
+        assertEquals(tao.fullId, display.to.chainAssetId)
+        assertEquals(Balance.ONE, display.to.amount)
+    }
+
+    @Test
+    fun `direct deposit uses quoted pay on sell and on buy and charges only the paying wallet in that asset`() = runBlocking {
+        prepareChains()
+        val terminal = depositEdge(dot)
+        for (direction in SwapDirection.values()) {
+            val sell = direction == SwapDirection.SPECIFIED_IN
+            val amount = 123.toBigInteger()
+            val step = SegmentExecuteArgs(QuotedEdge(if (sell) amount else Balance.TEN, if (sell) Balance.TEN else amount, terminal))
+            val args = SwapFeeArgs(dot, Fraction.ZERO, listOf(step), direction, FeePaymentCurrency.Native, 7)
+            val reserve = SwapMaxAdditionalAmountDeduction(5.toBigInteger())
+            `when`(depositFeeEstimator.minimumBalance(dot)).thenReturn(reserve)
+            `when`(swapInputReserve.requiredFor(any(), any())).thenAnswer { reserve }
+            for (actualFee in listOf(
+                SubstrateFee(Balance.TEN, origin, dot),
+                SubstrateFee(Balance.TEN, origin, usdt),
+                SubstrateFee(Balance.TEN, SubmissionOrigin(byteArrayOf(7), byteArrayOf(8)), dot)
+            )) {
+                val deposit = SubmissionOnlyAtomicSwapOperationFee(actualFee)
+                doAnswer {
+                    assertEquals(dot, it.arguments[0])
+                    val operationArgs = it.getArgument<AtomicSwapOperationArgs>(1)
+                    assertEquals(7L, operationArgs.metaAccountId)
+                    assertEquals(FeePaymentCurrency.Native, operationArgs.feePaymentCurrency)
+                    assertEquals(amount, operationArgs.estimatedSwapLimit.estimatedAmountIn)
+                    deposit
+                }.`when`(depositFeeEstimator).estimateFee(any(), any())
+                val result = service.estimateFee(args)
+                assertEquals(actualFee.maxAmountDeductionFor(dot), result.totalFeeAmount(dot))
+                assertEquals(5.toBigInteger(), result.additionalMaxAmountDeduction.fromCountedTowardsEd)
+                assertEquals(listOf(terminal.routeId()), result.route)
+            }
+        }
+    }
+
+    @Test
+    fun `Asset Hub XCM Hydration swap return XCM and external deposit are priced backwards in DOT`() = runBlocking {
+        prepareChains()
+        val outbound = onChainStep(dot, hydraDot, submission = 2)
+        val swap = onChainStep(hydraDot, hydraUsdt, submission = 3, inputPerOutput = 2)
+        val inbound = onChainStep(hydraUsdt, usdt, submission = 5, delivery = 7, fromHolding = 11)
+        val terminal = SegmentExecuteArgs(QuotedEdge(61.toBigInteger(), Balance.TEN, depositEdge(usdt)))
+        val path = listOf(outbound, swap, inbound, terminal)
+        val args = SwapFeeArgs(dot, Fraction.ZERO, path, SwapDirection.SPECIFIED_IN, FeePaymentCurrency.Native, 7)
+        val deposit = SubmissionOnlyAtomicSwapOperationFee(SubstrateFee(13.toBigInteger(), origin, usdt))
+        `when`(depositFeeEstimator.estimateFee(any(), any())).thenAnswer {
+            assertEquals(usdt, it.arguments[0])
+            val operationArgs = it.getArgument<AtomicSwapOperationArgs>(1)
+            assertEquals(61.toBigInteger(), operationArgs.estimatedSwapLimit.estimatedAmountIn)
+            deposit
+        }
+        val reserve = SwapMaxAdditionalAmountDeduction(9.toBigInteger())
+        `when`(swapInputReserve.requiredFor(any(), any())).thenAnswer {
+            assertEquals(dot, it.arguments[0])
+            reserve
+        }
+
+        val result = service.estimateFee(args)
+
+        // 2 + 3 + 2 * (5 + 7 + 11 + 13) DOT, including the last XCM and exact deposit once each.
+        assertEquals(77.toBigInteger(), result.totalFeeAmount(dot))
+        assertEquals(reserve, result.additionalMaxAmountDeduction)
+        assertEquals(path.map { it.quotedSwapEdge.edge.routeId() }, result.route)
+        assertEquals(deposit.submissionFee, result.allBasicFees().last())
+        assertTrue(service.submitFirstSwapStep(result).isFailure)
+        val failure = service.swap(result).single() as SwapProgress.Failure
+        assertEquals(3, failure.attemptedStep.index)
+    }
+
+    private suspend fun prepareChains() {
+        val hub = mock(Chain::class.java)
+        val hydration = mock(Chain::class.java)
+        `when`(hub.assetsById).thenReturn(mapOf(0 to dot, 1 to usdt))
+        `when`(hydration.assetsById).thenReturn(mapOf(2 to hydraDot, 3 to hydraUsdt))
+        `when`(chainRegistry.chainsById).thenReturn(MutableStateFlow(mapOf("hub" to hub, "hydration" to hydration)))
+    }
+
+    private fun asset(chainId: String, id: Int) = mock(Chain.Asset::class.java).also {
+        `when`(it.chainId).thenReturn(chainId)
+        `when`(it.id).thenReturn(id)
+    }
+
+    private suspend fun depositEdge(from: Chain.Asset): SwapGraphEdge {
+        `when`(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(from, tao)))
+        return externalExchange.availableDirectSwapConnections().single()
+    }
+
+    private suspend fun onChainStep(
+        from: Chain.Asset,
+        to: Chain.Asset,
+        submission: Int,
+        delivery: Int = 0,
+        fromHolding: Int = 0,
+        inputPerOutput: Int = 1,
+    ): SegmentExecuteArgs {
+        val edge = mock(OnChainSwapEdge::class.java)
+        val operation = mock(AtomicSwapOperation::class.java)
+        val fee = mock(AtomicSwapOperationFee::class.java)
+        val submissionFee = SubmissionFeeWithLabel(SubstrateFee(submission.toBigInteger(), origin, from))
+        val post = AtomicSwapOperationFee.PostSubmissionFees(
+            paidByAccount = listOf(SubmissionFeeWithLabel(SubstrateFee(delivery.toBigInteger(), origin, from))),
+            paidFromAmount = listOf(FeeWithLabel(SubstrateFeeBase(fromHolding.toBigInteger(), from), "Execution"))
+        )
+        val fromId = from.fullId
+        val toId = to.fullId
+        `when`(edge.from).thenReturn(fromId)
+        `when`(edge.to).thenReturn(toId)
+        `when`(edge.exchangeId).thenReturn("chain")
+        `when`(edge.beginOperation(any())).thenReturn(operation)
+        `when`(operation.assetIn).thenReturn(fromId)
+        `when`(operation.estimatedSwapLimit).thenReturn(SwapLimit.SpecifiedIn(Balance.TEN, Balance.TEN, Balance.TEN))
+        `when`(operation.requiredAmountInToGetAmountOut(any())).thenAnswer { it.getArgument<Balance>(0) * inputPerOutput.toBigInteger() }
+        `when`(operation.estimateFee(false)).thenReturn(fee)
+        `when`(fee.submissionFee).thenReturn(submissionFee)
+        `when`(fee.postSubmissionFees).thenReturn(post)
+        return SegmentExecuteArgs(QuotedEdge(Balance.TEN, Balance.TEN, edge))
+    }
+}

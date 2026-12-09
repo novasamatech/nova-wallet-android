@@ -1,5 +1,9 @@
 package io.novafoundation.nova.feature_assets.presentation.swap.asset
 
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapFlowSession
+import kotlinx.coroutines.plus
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapRestrictionKind
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.common.base.BaseViewModel
 import io.novafoundation.nova.common.domain.ExtendedLoadingState
@@ -50,8 +54,10 @@ class AssetSwapFlowViewModel(
 
     private var selectionJob: Job? = null
 
+    private val directionsScope = viewModelScope + SwapFlowSession(request.swapSessionId)
+
     private val data = retries.flatMapLatest {
-        interactor.observe(request.metaAccountId, request.oppositeAsset?.fullChainAssetId, request.selectingPay, viewModelScope)
+        interactor.observe(request.metaAccountId, request.oppositeAsset?.fullChainAssetId, request.selectingPay, directionsScope)
             .withSafeLoading()
             .onError { error ->
                 if (error is CancellationException) throw error
@@ -112,10 +118,6 @@ class AssetSwapFlowViewModel(
         selectedNetworks.value = networks
     }
 
-    internal fun rowClicked(row: SwapTokenRow) {
-        if (!selecting.value) select(row.id)
-    }
-
     private fun loadedScreen(
         title: String,
         data: SwapTokenSelectionData,
@@ -130,7 +132,11 @@ class AssetSwapFlowViewModel(
         val networks = (interactor.networkChips(data.chains, emptySet()) + data.chains.sortedWith(Chain.defaultComparator())).distinctBy { it.id }
         return SwapTokenSelectionModel(
             title = title,
-            items = formatter.tokens(interactor.groups(data, query, selected), data.oppositeSymbol, request.selectedAsset?.fullChainAssetId),
+            items = formatter.tokens(
+                interactor.groups(data, query, selected),
+                data,
+                request.selectedAsset?.fullChainAssetId
+            ),
             networks = networks.map { formatter.network(it, it.id in networkSelection.savedNetworkIds) },
             chips = buildList {
                 add(SwapNetworkChip.All(resourceManager.getString(R.string.common_all), selected.isEmpty()))
@@ -149,18 +155,28 @@ class AssetSwapFlowViewModel(
         )
     }
 
-    private fun select(id: FullChainAssetId) {
+    private fun showRegionUnavailable() {
+        showError(resourceManager.getString(R.string.swap_select_unavailable), resourceManager.getString(R.string.swap_region_unavailable))
+    }
+
+    fun select(id: FullChainAssetId) {
+        if (selecting.value) return
+
         selectionJob = launch {
             selecting.value = true
             try {
                 val loaded = data.firstIfLoaded() ?: return@launch
+                when (loaded.restrictionKind(id)) {
+                    SwapRestrictionKind.NONE -> Unit
+                    SwapRestrictionKind.REGION -> return@launch showRegionUnavailable()
+                }
                 val asset = interactor.asset(loaded, id) ?: return@launch
                 val clearOpposite = interactor.shouldClearOpposite(
                     id,
                     request.oppositeAsset?.fullChainAssetId,
                     request.selectingPay,
                     request.metaAccountId,
-                    viewModelScope
+                    directionsScope
                 )
                 if (accountRepository.getSelectedMetaAccount().id != request.metaAccountId) return@launch
                 communicator.respond(
@@ -174,6 +190,8 @@ class AssetSwapFlowViewModel(
                 )
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: SwapRegionUnavailableException) {
+                showRegionUnavailable()
             } catch (e: Exception) {
                 e.printStackTrace()
                 showError(resourceManager.getString(R.string.swap_select_route_error))

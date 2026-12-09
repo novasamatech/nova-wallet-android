@@ -1,6 +1,18 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
 import androidx.lifecycle.viewModelScope
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecutionTracker
+import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
+import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
+import io.novafoundation.nova.common.utils.CopyValueMixin
+import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.SwapRateDescriptionMode
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flow
+import io.novafoundation.nova.runtime.repository.ChainStateRepository
+import io.novafoundation.nova.runtime.repository.expectedBlockTime
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.canClose
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState.Status
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
@@ -41,7 +53,6 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.details.Swap
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.createForSwap
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapState
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
-import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.common.mixin.api.Retriable
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapProgressModel
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.FeeLoaderMixinV2
@@ -50,18 +61,25 @@ import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.
 import io.novafoundation.nova.feature_wallet_api.presentation.model.toAssetPayload
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.asset
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.runtime.multiNetwork.chainWithAsset
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import io.novafoundation.nova.feature_wallet_api.data.repository.UsdRateRepository
 import io.novafoundation.nova.feature_wallet_api.data.repository.planksToUsd
 
-class SwapExecutionViewModel(
+class SwapExecutionViewModel internal constructor(
     private val operationLoader: SwapOperationLoader,
-    private val operationPayload: SwapOperationPayload,
+    val payload: SwapExecutionPayload,
+    tracker: ExternalSwapExecutionTracker,
+    chainStateRepository: ChainStateRepository,
+    externalFormatter: ExternalSwapExecutionFormatter,
+    private val copyValueMixin: CopyValueMixin,
     private val savedState: SwapExecutionSavedState,
     private val externalActions: ExternalActions.Presentation,
     private val swapInteractor: SwapInteractor,
@@ -81,7 +99,32 @@ class SwapExecutionViewModel(
     DescriptionBottomSheetLauncher by descriptionBottomSheetLauncher,
     ExtrinsicNavigationWrapper by extrinsicNavigationWrapper {
 
-    private val swapStateFlow = operationLoader.state(viewModelScope).shareInBackground()
+    private val operationPayload = payload.operation
+
+    internal val externalProgress = when (payload) {
+        is SwapExecutionPayload.External -> {
+            val key = OrderAttemptKey(operationPayload.metaAccountId, OrderAttemptId.fromString(payload.orderAttemptId))
+            val transferEstimate = flow<Long?> {
+                emit(null)
+                emit(chainStateRepository.expectedBlockTime(operationPayload.quote.assetIn.chainId).inWholeMilliseconds)
+            }.catch { emit(null) }
+            combine(tracker.observeVisible(key), transferEstimate) { execution, estimate ->
+                val remaining = estimate?.let { (savedState.at + it - System.currentTimeMillis()).coerceAtLeast(0) }
+                execution?.let { externalFormatter.format(it, operationPayload, remaining) }
+            }
+        }
+        is SwapExecutionPayload.OnChain -> emptyFlow()
+    }.shareWhileSubscribed()
+
+    private val canClose = when (payload) {
+        is SwapExecutionPayload.OnChain -> flowOf(false)
+        is SwapExecutionPayload.External -> externalProgress.map { it.canClose }
+    }
+
+    private val swapStateFlow = when (payload) {
+        is SwapExecutionPayload.OnChain -> operationLoader.state(viewModelScope)
+        is SwapExecutionPayload.External -> emptyFlow()
+    }.shareInBackground()
 
     private val swapProgressFlow = MutableStateFlow<SwapProgress?>(null)
 
@@ -113,9 +156,13 @@ class SwapExecutionViewModel(
     }.shareInBackground()
 
     init {
-        setFee()
-
-        if (savedState.status == Status.NEW) executeSwap() else restoreProgress()
+        when (payload) {
+            is SwapExecutionPayload.OnChain -> {
+                setFee()
+                if (savedState.status == Status.NEW) executeSwap() else restoreProgress()
+            }
+            is SwapExecutionPayload.External -> Unit
+        }
     }
 
     private fun restoreProgress() = launchUnit {
@@ -143,8 +190,11 @@ class SwapExecutionViewModel(
     }
 
     fun rateClicked() = launchUnit {
-        val quote = swapStateFlow.first().quote
-        launchSwapRateDescription(resourceManager, quote.swapRateDescriptionMode())
+        val mode = when (payload) {
+            is SwapExecutionPayload.OnChain -> swapStateFlow.first().quote.swapRateDescriptionMode()
+            is SwapExecutionPayload.External -> SwapRateDescriptionMode.Floating(novaFeePercentDisplay = null)
+        }
+        launchSwapRateDescription(resourceManager, mode)
     }
 
     fun priceDifferenceClicked() {
@@ -163,6 +213,34 @@ class SwapExecutionViewModel(
         router.openSwapRoute(operationPayload)
     }
 
+    fun externalTransactionClicked(hash: String) = launchUnit {
+        val chain = chainRegistry.getChain(operationPayload.quote.assetIn.chainId)
+        externalActions.showExternalActions(ExternalActions.Type.Extrinsic(hash), chain)
+    }
+
+    fun copyExchangeId(id: String) = copyValueMixin.copyValue(id)
+
+    internal fun externalResultClicked(action: ExternalSwapExecutionModel.Action) {
+        when (action) {
+            is ExternalSwapExecutionModel.Action.ViewToken -> router.openAssetDetails(operationPayload.quote.assetOut)
+            ExternalSwapExecutionModel.Action.ContactSupport -> externalActions.showBrowser("https://support.changenow.io/hc/en-us/requests/new")
+            ExternalSwapExecutionModel.Action.Retry -> {
+                val quote = operationPayload.quote
+                router.openRetrySwap(
+                    SwapSettingsPayload.RepeatOperation(
+                        assetIn = quote.assetIn,
+                        assetOut = quote.assetOut,
+                        amount = quote.requestedAmount,
+                        direction = quote.direction,
+                        source = SwapEntryPoint.RETRY,
+                        metaAccountId = operationPayload.metaAccountId,
+                        slippage = operationPayload.slippage,
+                    )
+                )
+            }
+        }
+    }
+
     fun retryClicked() = launchUnit {
         val swapFailure = swapProgressFlow.first() as? SwapProgress.Failure ?: return@launchUnit
         if (checkpoint.status != Status.FAILED) return@launchUnit
@@ -171,6 +249,10 @@ class SwapExecutionViewModel(
         val retrySwapPayload = retrySwapPayload(failedStep)
 
         router.openRetrySwap(retrySwapPayload)
+    }
+
+    fun backClicked() = launchUnit {
+        if (canClose.first()) doneClicked()
     }
 
     fun doneClicked() {
@@ -246,7 +328,7 @@ class SwapExecutionViewModel(
 
     private suspend fun SwapProgress.StepStarted.toUi(swapState: SwapState): SwapProgressModel.InProgress {
         val stepDescription = step.displayData.formatStep()
-        val remainingExecutionTime = swapState.quote.executionEstimate.remainingTimeWhenExecuting(step.index)
+        val remainingExecutionTime = swapState.quote.executionEstimate?.remainingTimeWhenExecuting(step.index)
 
         return SwapProgressModel.InProgress(
             stepDescription = stepDescription,
@@ -361,16 +443,21 @@ class SwapExecutionViewModel(
             }
 
             is AtomicOperationDisplayData.Transfer -> {
-                val (chainFrom, assetFrom) = chainRegistry.chainWithAsset(from)
-                val chainTo = chainRegistry.getChain(to.chainId)
-                val formattedAmount = tokenFormatter.formatToken(amount, assetFrom)
-
-                if (forFailureMessage) {
-                    resourceManager.getString(R.string.swap_execution_failure_transfer_label, formattedAmount, chainFrom.name, chainTo.name)
-                } else {
-                    resourceManager.getString(R.string.swap_execution_progress_transfer_label, formattedAmount, chainTo.name)
-                }
+                val destination = chainRegistry.getChain(to.chainId)
+                formatTransferStep(from, amount, destination.name, forFailureMessage)
             }
+
+            is AtomicOperationDisplayData.Exchange -> formatTransferStep(from.chainAssetId, from.amount, providerName, forFailureMessage)
+        }
+    }
+
+    private suspend fun formatTransferStep(from: FullChainAssetId, amount: Balance, destination: String, forFailureMessage: Boolean): String {
+        val (chain, asset) = chainRegistry.chainWithAsset(from)
+        val formattedAmount = tokenFormatter.formatToken(amount, asset)
+        return if (forFailureMessage) {
+            resourceManager.getString(R.string.swap_execution_failure_transfer_label, formattedAmount, chain.name, destination)
+        } else {
+            resourceManager.getString(R.string.swap_execution_progress_transfer_label, formattedAmount, destination)
         }
     }
 }

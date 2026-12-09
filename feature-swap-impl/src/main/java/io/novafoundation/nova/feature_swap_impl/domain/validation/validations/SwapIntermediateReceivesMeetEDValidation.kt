@@ -6,13 +6,13 @@ import io.novafoundation.nova.common.validation.validOrError
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationSystemBuilder
 import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
 
 class SwapIntermediateReceivesMeetEDValidation(private val assetsValidationContext: AssetsValidationContext) : SwapValidation {
 
-    override suspend fun validate(value: SwapValidationPayload): ValidationStatus<SwapValidationFailure> {
+    override suspend fun validate(value: SwapPayload): ValidationStatus<SwapValidationFailure> {
         value.fee.segments
             .dropLast(1) // Last segment destination is verified in a separate validation
             .onEach { swapSegment ->
@@ -23,7 +23,7 @@ class SwapIntermediateReceivesMeetEDValidation(private val assetsValidationConte
         return valid()
     }
 
-    private suspend fun checkSegmentDestinationMeetsEd(segment: SwapFee.SwapSegment): ValidationStatus<SwapValidationFailure>? {
+    private suspend fun checkSegmentDestinationMeetsEd(segment: SwapFee.SwapSegment): ValidationStatus<SwapValidationFailure> {
         // Worst-case output that actually lands, already net of the Nova commission carried down the route
         val netAmountOut = segment.netFlow.amountOutMin
 

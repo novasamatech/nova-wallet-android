@@ -19,11 +19,14 @@ import io.novafoundation.nova.feature_account_api.presenatation.actions.External
 import io.novafoundation.nova.feature_account_api.presenatation.navigation.ExtrinsicNavigationWrapper
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrderInteractor
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SlippageAlertMixinFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationPayloadMapper
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationViewModel
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapMaxActionProviderFactory
 import io.novafoundation.nova.feature_wallet_api.domain.ArbitraryAssetUseCase
@@ -34,6 +37,9 @@ import io.novafoundation.nova.feature_wallet_api.data.repository.UsdRateReposito
 
 @Module(includes = [ViewModelModule::class])
 class SwapConfirmationModule {
+
+    @Provides
+    fun provideOperationPayload(payload: SwapConfirmationPayload): SwapOperationPayload = payload.operation
 
     @Provides
     @IntoMap
@@ -54,13 +60,15 @@ class SwapConfirmationModule {
         assetUseCase: ArbitraryAssetUseCase,
         maxActionProviderFactory: SwapMaxActionProviderFactory,
         operationLoader: SwapOperationLoader,
-        operationPayload: SwapOperationPayload,
+        confirmationPayload: SwapConfirmationPayload,
         operationMapper: SwapOperationPayloadMapper,
         confirmationDetailsFormatter: SwapConfirmationDetailsFormatter,
         resourceManager: ResourceManager,
         extrinsicNavigationWrapper: ExtrinsicNavigationWrapper,
         analyticsService: AnalyticsService,
-        usdRateRepository: UsdRateRepository
+        usdRateRepository: UsdRateRepository,
+        termsPreferences: SwapTermsPreferences,
+        orderInteractor: ExternalSwapOrderInteractor,
     ): ViewModel {
         return SwapConfirmationViewModel(
             swapRouter = swapRouter,
@@ -74,7 +82,7 @@ class SwapConfirmationModule {
             tokenRepository = tokenRepository,
             externalActions = externalActions,
             operationLoader = operationLoader,
-            operationPayload = operationPayload,
+            confirmationPayload = confirmationPayload,
             operationMapper = operationMapper,
             feeLoaderMixinFactory = feeLoaderMixinFactory,
             descriptionBottomSheetLauncher = descriptionBottomSheetLauncher,
@@ -84,7 +92,9 @@ class SwapConfirmationModule {
             resourceManager = resourceManager,
             extrinsicNavigationWrapper = extrinsicNavigationWrapper,
             analyticsService = analyticsService,
-            usdRateRepository = usdRateRepository
+            usdRateRepository = usdRateRepository,
+            termsPreferences = termsPreferences,
+            orderInteractor = orderInteractor,
         )
     }
 

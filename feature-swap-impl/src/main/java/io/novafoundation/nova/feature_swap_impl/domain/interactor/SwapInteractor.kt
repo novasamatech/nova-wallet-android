@@ -65,6 +65,9 @@ class SwapInteractor internal constructor(
     private val showReceivedAssetUseCase: ShowReceivedAssetUseCase,
 ) {
 
+    fun amountInputConstraints(pay: Chain.Asset?, receive: Chain.Asset?, scope: CoroutineScope) =
+        swapService.amountInputConstraints(pay, receive, scope)
+
     suspend fun getAllFeeTokens(swapFee: SwapFee): Map<FullChainAssetId, Token> {
         val basicFees = swapFee.allBasicFees()
         val chainAssets = basicFees.map { it.asset }
@@ -156,7 +159,7 @@ class SwapInteractor internal constructor(
         return swapService.isDeepSwapAllowed(metaAccountId)
     }
 
-    fun validationSystem(metaAccountId: Long? = null): SwapValidationSystem {
+    fun validationSystem(metaAccountId: Long): SwapValidationSystem {
         val assetsValidationContext = assetsValidationContextFactory.create(metaAccountId)
         val sharedQuoteValidationRetriever = SharedQuoteValidationRetriever(swapService, assetsValidationContext, metaAccountId)
 

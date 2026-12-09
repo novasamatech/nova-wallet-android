@@ -17,12 +17,14 @@ import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.di.SwapConfirmationComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.di.SwapExecutionComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.fee.di.SwapFeeComponent
+import io.novafoundation.nova.feature_swap_impl.presentation.history.di.SwapHistoryComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.main.di.SwapMainSettingsComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.options.di.SwapOptionsComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.route.di.SwapRouteComponent
 import io.novafoundation.nova.feature_wallet_api.di.WalletFeatureApi
 import io.novafoundation.nova.feature_xcm_api.di.XcmFeatureApi
 import io.novafoundation.nova.runtime.di.RuntimeApi
+import io.novafoundation.nova.infrastructure.di.InfrastructureApi
 
 @Component(
     dependencies = [
@@ -30,6 +32,7 @@ import io.novafoundation.nova.runtime.di.RuntimeApi
     ],
     modules = [
         SwapFeatureModule::class,
+        ExchangerAModule::class,
     ]
 )
 @FeatureScope
@@ -44,6 +47,8 @@ interface SwapFeatureComponent : SwapFeatureApi {
     fun swapRoute(): SwapRouteComponent.Factory
 
     fun swapFee(): SwapFeeComponent.Factory
+
+    fun swapHistory(): SwapHistoryComponent.Factory
 
     fun swapExecution(): SwapExecutionComponent.Factory
 
@@ -61,6 +66,7 @@ interface SwapFeatureComponent : SwapFeatureApi {
     @Component(
         dependencies = [
             AnalyticsFeatureApi::class,
+            InfrastructureApi::class,
             CommonApi::class,
             RuntimeApi::class,
             WalletFeatureApi::class,

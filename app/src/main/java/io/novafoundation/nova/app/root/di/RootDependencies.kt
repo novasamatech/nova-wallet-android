@@ -62,6 +62,7 @@ import io.novafoundation.nova.feature_wallet_connect_api.di.deeplinks.WalletConn
 import io.novafoundation.nova.feature_wallet_connect_api.domain.sessions.WalletConnectSessionsUseCase
 import io.novafoundation.nova.feature_wallet_connect_api.presentation.WalletConnectService
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapExecutionTracking
 import io.novafoundation.nova.runtime.multiNetwork.connection.ChainConnection
 import kotlinx.coroutines.flow.MutableStateFlow
 import io.novafoundation.nova.analytics.AnalyticsOptOutManager
@@ -92,6 +93,8 @@ interface RootDependencies {
     val systemCallExecutor: SystemCallExecutor
 
     val contextManager: ContextManager
+
+    val swapExecutionTracking: SwapExecutionTracking
 
     val walletConnectService: WalletConnectService
 

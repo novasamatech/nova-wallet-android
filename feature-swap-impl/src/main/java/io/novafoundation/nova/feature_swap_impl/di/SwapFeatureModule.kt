@@ -27,6 +27,7 @@ import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateF
 import io.novafoundation.nova.feature_swap_api.presentation.navigation.SwapFlowScopeAggregator
 import io.novafoundation.nova.feature_swap_api.presentation.state.SwapSettingsStateProvider
 import io.novafoundation.nova.feature_swap_core_api.data.paths.PathQuoter
+import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.assetConversion.AssetConversionExchangeFactory
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.crossChain.CrossChainTransferAssetExchangeFactory
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.hydraDx.HydraDxExchangeFactory
@@ -48,6 +49,7 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.PriceImpactF
 import io.novafoundation.nova.feature_swap_impl.presentation.common.RealPriceImpactFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.RealSwapRateFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SlippageAlertMixinFactory
+import io.novafoundation.nova.feature_swap_impl.presentation.common.SwapExecutionTimeFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.RealSwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.navigation.RealSwapFlowScopeAggregator
@@ -80,6 +82,7 @@ class SwapFeatureModule {
     internal fun provideSwapService(
         assetConversionFactory: AssetConversionExchangeFactory,
         hydraDxExchangeFactory: HydraDxExchangeFactory,
+        exchangerA: ExchangerAAssetExchange,
         crossChainTransferAssetExchangeFactory: CrossChainTransferAssetExchangeFactory,
         computationalCache: ComputationalCache,
         chainRegistry: ChainRegistry,
@@ -96,6 +99,7 @@ class SwapFeatureModule {
         return RealSwapService(
             assetConversionFactory = assetConversionFactory,
             hydraDxExchangeFactory = hydraDxExchangeFactory,
+            externalExchange = exchangerA,
             crossChainTransferFactory = crossChainTransferAssetExchangeFactory,
             computationalCache = computationalCache,
             chainRegistry = chainRegistry,
@@ -230,7 +234,7 @@ class SwapFeatureModule {
         swapRouteFormatter: SwapRouteFormatter,
         swapRateFormatter: SwapRateFormatter,
         priceImpactFormatter: PriceImpactFormatter,
-        resourceManager: ResourceManager,
+        executionTimeFormatter: SwapExecutionTimeFormatter,
         amountFormatter: AmountFormatter
     ): SwapConfirmationDetailsFormatter {
         return RealSwapConfirmationDetailsFormatter(
@@ -240,7 +244,7 @@ class SwapFeatureModule {
             swapRouteFormatter = swapRouteFormatter,
             swapRateFormatter = swapRateFormatter,
             priceImpactFormatter = priceImpactFormatter,
-            resourceManager = resourceManager,
+            executionTimeFormatter = executionTimeFormatter,
             amountFormatter = amountFormatter
         )
     }

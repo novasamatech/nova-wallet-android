@@ -23,6 +23,12 @@ import kotlinx.coroutines.flow.Flow
 typealias FormExtrinsicWithOrigin = suspend ExtrinsicBuilder.(context: ExtrinsicBuildingContext) -> Unit
 typealias FormMultiExtrinsicWithOrigin = suspend CallBuilder.(context: ExtrinsicBuildingContext) -> Unit
 
+/** Runs after signing and before submission to the node. Throwing prevents broadcast. */
+fun interface ExtrinsicSubmissionCallbacks {
+
+    suspend fun onBeforeBroadcast(submission: ExtrinsicSubmission)
+}
+
 class ExtrinsicSubmission(
     val hash: String,
     val submissionOrigin: SubmissionOrigin,
@@ -71,6 +77,7 @@ interface ExtrinsicService {
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions = SubmissionOptions(),
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
         formExtrinsic: FormExtrinsicWithOrigin
     ): Result<ExtrinsicSubmission>
 

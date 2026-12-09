@@ -19,6 +19,7 @@ import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicServic
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService.SubmissionOptions
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSplitter
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.FormExtrinsicWithOrigin
 import io.novafoundation.nova.feature_account_api.data.extrinsic.FormMultiExtrinsicWithOrigin
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
@@ -95,12 +96,20 @@ class RealExtrinsicService(
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
         formExtrinsic: FormExtrinsicWithOrigin
     ): Result<ExtrinsicSubmission> = runCatching {
         val (extrinsic, submissionOrigin, _, callExecutionType, signingHierarchy) = buildSubmissionExtrinsic(chain, origin, formExtrinsic, submissionOptions)
-        val hash = rpcCalls.submitExtrinsic(chain.id, extrinsic)
-
-        ExtrinsicSubmission(hash, submissionOrigin, callExecutionType, signingHierarchy)
+        if (submissionCallbacks != null) {
+            val signedHash = extrinsic.extrinsicHex.extrinsicHash()
+            val submission = ExtrinsicSubmission(signedHash, submissionOrigin, callExecutionType, signingHierarchy)
+            submissionCallbacks.onBeforeBroadcast(submission)
+            rpcCalls.submitExtrinsic(chain.id, extrinsic, expectedHash = signedHash)
+            submission
+        } else {
+            val hash = rpcCalls.submitExtrinsic(chain.id, extrinsic)
+            ExtrinsicSubmission(hash, submissionOrigin, callExecutionType, signingHierarchy)
+        }
     }
 
     override suspend fun submitMultiExtrinsicAwaitingInclusion(

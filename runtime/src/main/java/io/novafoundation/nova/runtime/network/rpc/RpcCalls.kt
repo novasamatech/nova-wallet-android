@@ -38,6 +38,7 @@ import io.novasama.substrate_sdk_android.runtime.metadata.methodOrNull
 import io.novasama.substrate_sdk_android.runtime.metadata.runtimeApiOrNull
 import io.novasama.substrate_sdk_android.scale.dataType.DataType
 import io.novasama.substrate_sdk_android.wsrpc.SocketService
+import io.novasama.substrate_sdk_android.wsrpc.exception.RpcException
 import io.novasama.substrate_sdk_android.wsrpc.executeAsync
 import io.novasama.substrate_sdk_android.wsrpc.mappers.nonNull
 import io.novasama.substrate_sdk_android.wsrpc.mappers.pojo
@@ -58,6 +59,7 @@ import io.novafoundation.nova.runtime.extrinsic.ExtrinsicDryRunResult
 import io.novafoundation.nova.runtime.extrinsic.decodeExtrinsicDryRunResult
 import io.novafoundation.nova.runtime.extrinsic.requireDryRunRpcSuccess
 import kotlinx.coroutines.withTimeout
+import java.io.IOException
 
 private const val FEE_DECODE_TYPE = "RuntimeDispatchInfo"
 
@@ -101,14 +103,20 @@ class RpcCalls(
         }
     }
 
-    suspend fun submitExtrinsic(chainId: ChainId, extrinsic: SendableExtrinsic): String {
+    @Throws(IOException::class, RpcException::class)
+    suspend fun submitExtrinsic(chainId: ChainId, extrinsic: SendableExtrinsic, expectedHash: String? = null): String {
         val request = SubmitExtrinsicRequest(extrinsic.extrinsicHex)
-
-        return socketFor(chainId).executeAsync(
+        val submittedHash = socketFor(chainId).executeAsync(
             request,
             mapper = pojo<String>().nonNull(),
             deliveryType = DeliveryType.AT_MOST_ONCE
         )
+
+        if (expectedHash != null && !expectedHash.equals(submittedHash, ignoreCase = true)) {
+            throw IOException("Node did not confirm the signed extrinsic hash")
+        }
+
+        return submittedHash
     }
 
     fun submitAndWatchExtrinsic(chainId: ChainId, extrinsic: SendableExtrinsic): Flow<ExtrinsicStatus> {

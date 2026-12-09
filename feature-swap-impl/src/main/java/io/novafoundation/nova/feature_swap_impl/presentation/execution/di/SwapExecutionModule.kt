@@ -5,6 +5,11 @@ import io.novafoundation.nova.feature_account_api.presenatation.actions.External
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.ExternalSwapExecutionFormatter
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecutionTracker
+import io.novafoundation.nova.common.utils.CopyValueMixin
+import io.novafoundation.nova.runtime.repository.ChainStateRepository
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionPayload
 import dagger.Module
 import dagger.Provides
 import dagger.multibindings.IntoMap
@@ -29,11 +34,18 @@ import io.novafoundation.nova.feature_wallet_api.data.repository.UsdRateReposito
 class SwapExecutionModule {
 
     @Provides
+    fun provideOperation(payload: SwapExecutionPayload): SwapOperationPayload = payload.operation
+
+    @Provides
     @IntoMap
     @ViewModelKey(SwapExecutionViewModel::class)
-    fun provideViewModel(
+    internal fun provideViewModel(
         operationLoader: SwapOperationLoader,
-        operationPayload: SwapOperationPayload,
+        payload: SwapExecutionPayload,
+        tracker: ExternalSwapExecutionTracker,
+        chainStateRepository: ChainStateRepository,
+        externalFormatter: ExternalSwapExecutionFormatter,
+        copyValueMixin: CopyValueMixin,
         savedState: SwapExecutionSavedState,
         externalActions: ExternalActions.Presentation,
         swapInteractor: SwapInteractor,
@@ -50,7 +62,11 @@ class SwapExecutionModule {
     ): ViewModel {
         return SwapExecutionViewModel(
             operationLoader = operationLoader,
-            operationPayload = operationPayload,
+            payload = payload,
+            tracker = tracker,
+            chainStateRepository = chainStateRepository,
+            externalFormatter = externalFormatter,
+            copyValueMixin = copyValueMixin,
             savedState = savedState,
             externalActions = externalActions,
             swapInteractor = swapInteractor,

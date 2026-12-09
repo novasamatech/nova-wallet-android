@@ -16,6 +16,7 @@ sealed class SwapRouteItemModel {
 
     data class Swap(
         override val id: Int,
+        val title: String,
         val amountFrom: TokenAmountModel,
         val amountTo: TokenAmountModel,
         val fee: String,

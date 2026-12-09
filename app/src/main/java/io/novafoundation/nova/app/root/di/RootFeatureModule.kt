@@ -17,7 +17,7 @@ import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletReposit
 @Module(
     includes = [
         RequestBusHandlerModule::class,
-        ExternalServiceInitializersModule::class,
+        AppInitializersModule::class,
         DeepLinksModule::class
     ]
 )

@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.ArgumentMatchers.any
@@ -39,6 +40,8 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoMoreInteractions
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 class SwapOperationPayloadMapperTest {
@@ -66,7 +69,10 @@ class SwapOperationPayloadMapperTest {
         }
         val restored = SwapOperationPayloadMapper(registry, service).fromPayload(payload, this)
         assertEquals(state.quote.planksIn, restored.quote.planksIn)
+        assertEquals(listOf(12.seconds), restored.quote.executionEstimate?.atomicOperationsEstimates)
+        assertEquals(3.seconds, restored.quote.executionEstimate?.additionalBuffer)
         assertEquals(state.quote.planksOut, restored.quote.planksOut)
+        assertEquals(state.quote.planksOut, restored.quote.quotedPath.netAmountOut)
         assertEquals(state.slippage, restored.slippage)
         assertEquals(state.dustCheckFee, restored.dustCheckFee)
         assertEquals(BigInteger.valueOf(17), restored.fee.segments.single().fee.serviceCommission!!.amount)
@@ -106,6 +112,69 @@ class SwapOperationPayloadMapperTest {
     }
 
     @Test
+    fun `review restores terminal time and counts operation times and buffer only once`() = runBlocking {
+        prepare()
+        `when`(service.resolveRoute(listOf(edge.routeId()), this)).thenReturn(listOf(edge))
+        `when`(service.constructOperations(any() ?: unusedArgs)).thenReturn(listOf(operation))
+        val terminalTime = 1.minutes..15.minutes
+
+        suspend fun restore(operationTimes: List<Duration>, buffer: Duration): SwapQuote {
+            val state = state(
+                executionEstimate = SwapExecutionEstimate(operationTimes, buffer, terminalTime),
+                terminalTime = terminalTime
+            )
+            return mapper.fromPayload(mapper.toPayload(state, 42, true), this).quote
+        }
+
+        val direct = restore(emptyList(), Duration.ZERO)
+        assertEquals(terminalTime, direct.quotedPath.path.last().executionTime)
+        assertEquals(terminalTime, direct.executionEstimate?.totalTimeRange())
+
+        val withPrefix = restore(listOf(12.seconds), 3.seconds)
+        assertEquals(terminalTime, withPrefix.quotedPath.path.last().executionTime)
+        assertEquals(75.seconds..915.seconds, withPrefix.executionEstimate?.totalTimeRange())
+    }
+
+    @Test
+    fun `restoring a quote without a duration keeps the estimate absent`() = runBlocking {
+        prepare()
+        val original = state()
+        val withoutTime = SwapState(original.quote.copy(executionEstimate = null), original.fee, original.slippage)
+        val payload = mapper.toPayload(withoutTime, 42, true)
+        `when`(service.resolveRoute(listOf(edge.routeId()), this)).thenReturn(listOf(edge))
+        `when`(service.constructOperations(any() ?: unusedArgs)).thenReturn(listOf(operation))
+
+        assertNull(mapper.fromPayload(payload, this).quote.executionEstimate)
+    }
+
+    @Test
+    fun `restoring a floating receive quote preserves the amount entered for the next request`() = runBlocking {
+        prepare()
+        val state = state()
+        val requested = 100_000_000.toBigInteger()
+        val estimated = 99_999_997.toBigInteger()
+        val direction = SwapDirection.SPECIFIED_OUT
+        val quote = state.quote.copy(
+            direction = direction,
+            requestedAmount = requested,
+            amountOut = output.withAmount(estimated),
+            quotedPath = QuotedPath(
+                direction = direction,
+                path = listOf(QuotedEdge(estimated, state.quote.planksIn, edge)),
+                roughFeeEstimation = PathRoughFeeEstimation.zero(),
+                netAmountOut = estimated,
+            ),
+        )
+        val payload = mapper.toPayload(SwapState(quote, state.fee, state.slippage), 42, true)
+        `when`(service.resolveRoute(listOf(edge.routeId()), this)).thenReturn(listOf(edge))
+        `when`(service.constructOperations(any() ?: unusedArgs)).thenReturn(listOf(operation))
+
+        val restored = mapper.fromPayload(payload, this).quote
+        assertEquals(requested, restored.requestedAmount)
+        assertEquals(estimated, restored.planksOut)
+    }
+
+    @Test
     fun `changed operation boundaries cannot silently replace reviewed route`() = runBlocking {
         prepare()
         val payload = mapper.toPayload(state(), 42, true)
@@ -127,7 +196,11 @@ class SwapOperationPayloadMapperTest {
         `when`(operation.assetOut).thenReturn(outputId)
     }
 
-    private fun state(dustCheckFee: SwapDustCheckFee = SwapDustCheckFee.QuoteFee): SwapState {
+    private fun state(
+        dustCheckFee: SwapDustCheckFee = SwapDustCheckFee.QuoteFee,
+        executionEstimate: SwapExecutionEstimate = SwapExecutionEstimate(listOf(12.seconds), 3.seconds),
+        terminalTime: ClosedRange<Duration>? = null,
+    ): SwapState {
         val submission = SubmissionFeeWithLabel(SubstrateFee(BigInteger.valueOf(3), SubmissionOrigin(byteArrayOf(1), byteArrayOf(2)), input))
         val fee = object : AtomicSwapOperationFee {
             override val submissionFee = submission
@@ -143,11 +216,13 @@ class SwapOperationPayloadMapperTest {
             0.01.fractions,
             QuotedPath(
                 SwapDirection.SPECIFIED_IN,
-                listOf(QuotedEdge(BigInteger.valueOf(1000), BigInteger.valueOf(2000), edge)),
-                PathRoughFeeEstimation(BigInteger.valueOf(20), BigInteger.valueOf(10))
+                listOf(QuotedEdge(BigInteger.valueOf(1000), BigInteger.valueOf(2000), edge, terminalTime)),
+                PathRoughFeeEstimation(BigInteger.valueOf(20), BigInteger.valueOf(10)),
+                netAmountOut = BigInteger.valueOf(1983)
             ),
-            SwapExecutionEstimate(listOf(12.seconds), 3.seconds),
-            SwapDirection.SPECIFIED_IN
+            executionEstimate,
+            SwapDirection.SPECIFIED_IN,
+            requestedAmount = BigInteger.valueOf(1000),
         )
         return SwapState(
             quote,

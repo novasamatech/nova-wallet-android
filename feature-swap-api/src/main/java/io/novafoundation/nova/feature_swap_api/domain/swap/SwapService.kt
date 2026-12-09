@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_api.domain.swap
 
+import io.novafoundation.nova.common.view.input.DecimalInputConstraints
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapRouteEdgeId
@@ -18,6 +19,21 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 
+enum class SwapAssetRole { PAY, RECEIVE, EITHER }
+
+class SwapRegionUnavailableException : Exception()
+
+data class SwapAmountInputConstraints(
+    val pay: DecimalInputConstraints = DecimalInputConstraints.Unlimited,
+    val receive: DecimalInputConstraints = DecimalInputConstraints.Unlimited,
+)
+
+class SwapSelectionAvailability(
+    val available: Set<FullChainAssetId>,
+    val compatible: Set<FullChainAssetId>,
+    val regionRestricted: Set<FullChainAssetId>
+)
+
 interface SwapService {
 
     suspend fun resolveRoute(
@@ -31,7 +47,15 @@ interface SwapService {
 
     suspend fun sync(coroutineScope: CoroutineScope)
 
-    suspend fun assetsAvailableForSwap(computationScope: CoroutineScope): Flow<Set<FullChainAssetId>>
+    suspend fun assetsAvailableForSwap(computationScope: CoroutineScope, role: SwapAssetRole = SwapAssetRole.EITHER): Flow<Set<FullChainAssetId>>
+
+    suspend fun isSelectionCompatible(
+        selected: FullChainAssetId,
+        opposite: FullChainAssetId,
+        selectingPay: Boolean,
+        metaAccountId: Long,
+        scope: CoroutineScope
+    ): Boolean
 
     suspend fun availableSwapDirectionsFor(
         asset: Chain.Asset,
@@ -39,12 +63,14 @@ interface SwapService {
         metaAccountId: Long? = null
     ): Flow<Set<FullChainAssetId>>
 
-    suspend fun availableAssetsForSelection(
-        oppositeAsset: FullChainAssetId,
+    fun amountInputConstraints(pay: Chain.Asset?, receive: Chain.Asset?, scope: CoroutineScope): Flow<SwapAmountInputConstraints>
+
+    suspend fun selectionAvailability(
+        oppositeAsset: FullChainAssetId?,
         selectingPay: Boolean,
         metaAccountId: Long,
         computationScope: CoroutineScope
-    ): Flow<Set<FullChainAssetId>>
+    ): Flow<SwapSelectionAvailability>
 
     suspend fun hasAvailableSwapDirections(asset: Chain.Asset, computationScope: CoroutineScope): Flow<Boolean>
 

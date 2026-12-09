@@ -12,7 +12,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
 import io.novafoundation.nova.feature_swap_impl.domain.validation.enoughAssetInToPayForSwapAndFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapMaxAdditionalAmountDeduction
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.validation.validations.SwapKeepsNecessaryAmountOfAssetIn
 import io.novafoundation.nova.feature_wallet_api.domain.model.Asset
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetWithAmount
@@ -35,7 +35,7 @@ class SwapInputEdValidationTest {
     private val output = mock(Chain.Asset::class.java)
     private val asset = mock(Asset::class.java)
     private val fee = mock(SwapFee::class.java)
-    private val payload = mock(SwapValidationPayload::class.java)
+    private val payload = mock(SwapPayload::class.java)
     private val validation = SwapKeepsNecessaryAmountOfAssetIn(context)
 
     @Test
@@ -52,7 +52,7 @@ class SwapInputEdValidationTest {
         `when`(fee.additionalMaxAmountDeduction).thenReturn(deduction)
         `when`(fee.totalFeeAmount(input)).thenReturn(totalFees)
         `when`(payload.fee).thenReturn(fee)
-        val system = ValidationSystem<SwapValidationPayload, SwapValidationFailure> {
+        val system = ValidationSystem<SwapPayload, SwapValidationFailure> {
             enoughAssetInToPayForSwapAndFee(context)
         }
         val maximum = swapMaximum(transferable, transferable + locked, ed, totalFees)
@@ -94,7 +94,7 @@ class SwapInputEdValidationTest {
         `when`(fee.initialSubmissionFee).thenReturn(submissionFee)
         `when`(fee.totalFeeAmount(input)).thenReturn(totalFees)
         `when`(payload.fee).thenReturn(fee)
-        val system = ValidationSystem<SwapValidationPayload, SwapValidationFailure> {
+        val system = ValidationSystem<SwapPayload, SwapValidationFailure> {
             enoughAssetInToPayForSwapAndFee(context)
             sufficientBalanceConsideringConsumersValidation(context, reserve)
         }

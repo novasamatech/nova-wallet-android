@@ -9,5 +9,5 @@ class SwapConfirmationDetailsModel(
     val priceDifference: CharSequence?,
     val slippage: String,
     val swapRouteModel: SwapRouteModel?,
-    val estimatedExecutionTime: String,
+    val estimatedExecutionTime: String?,
 )

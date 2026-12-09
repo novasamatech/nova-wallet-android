@@ -61,6 +61,8 @@ import io.novafoundation.nova.common.interfaces.InternalFileSystemCache
 import io.novafoundation.nova.common.mixin.actionAwaitable.ActionAwaitableMixin
 import io.novafoundation.nova.common.mixin.actionAwaitable.ActionAwaitableProvider
 import io.novafoundation.nova.common.mixin.api.CustomDialogDisplayer
+import io.novafoundation.nova.common.mixin.retry.RetryMixin
+import io.novafoundation.nova.common.mixin.retry.RealRetryMixinFactory
 import io.novafoundation.nova.common.mixin.condition.ConditionMixinFactory
 import io.novafoundation.nova.common.mixin.condition.RealConditionMixinFactory
 import io.novafoundation.nova.common.mixin.copy.CopyTextLauncher
@@ -359,6 +361,10 @@ class CommonModule {
     ): SafeModeService {
         return RealSafeModeService(contextManager, preferences)
     }
+
+    @Provides
+    @ApplicationScope
+    fun provideRetryMixinFactory(resourceManager: ResourceManager): RetryMixin.Factory = RealRetryMixinFactory(resourceManager)
 
     @Provides
     @ApplicationScope
