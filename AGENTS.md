@@ -24,7 +24,7 @@ Read the sections relevant to the decision being made. Follow specialist rules w
 | Build or CI | [Testing and setup](docs/engineering/testing.md) |
 | Commission | [Swap commission design](docs/swap-service-commission.md) |
 | New module or screen wiring | [Feature checklist](docs/adding-a-feature-module.md) |
-| Analytics | [Events and consent](docs/engineering/analytics.md) |
+| Analytics; any review | [Events, consent and review](docs/engineering/analytics.md) |
 | Infrastructure authentication | [Attestation and tokens](docs/engineering/infrastructure-auth.md) |
 | Bittensor | [Bittensor domain constraints](docs/engineering/bittensor.md) |
 | Configure or troubleshoot the review hook | [Review hooks](docs/task-review-hooks.md) |
