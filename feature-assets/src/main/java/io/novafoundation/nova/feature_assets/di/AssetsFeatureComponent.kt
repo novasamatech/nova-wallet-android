@@ -16,9 +16,7 @@ import io.novafoundation.nova.feature_assets.presentation.balance.list.view.GoTo
 import io.novafoundation.nova.feature_assets.presentation.balance.search.di.AssetSearchComponent
 import io.novafoundation.nova.feature_assets.presentation.gifts.assets.di.AssetGiftsFlowComponent
 import io.novafoundation.nova.feature_assets.presentation.gifts.networks.di.NetworkGiftsFlowComponent
-import io.novafoundation.nova.feature_assets.presentation.novacard.overview.di.NovaCardComponent
 import io.novafoundation.nova.feature_assets.presentation.topup.di.TopUpAddressComponent
-import io.novafoundation.nova.feature_assets.presentation.novacard.waiting.di.WaitingNovaCardTopUpComponent
 import io.novafoundation.nova.feature_assets.presentation.trade.buy.flow.asset.di.AssetBuyFlowComponent
 import io.novafoundation.nova.feature_assets.presentation.trade.buy.flow.network.di.NetworkBuyFlowComponent
 import io.novafoundation.nova.feature_assets.presentation.receive.di.ReceiveComponent
@@ -125,10 +123,6 @@ interface AssetsFeatureComponent : AssetsFeatureApi {
     fun topUpCardComponentFactory(): TopUpAddressComponent.Factory
 
     fun networkGiftsFlowComponent(): NetworkGiftsFlowComponent.Factory
-
-    fun novaCardComponentFactory(): NovaCardComponent.Factory
-
-    fun waitingNovaCardTopUpComponentFactory(): WaitingNovaCardTopUpComponent.Factory
 
     fun inject(view: GoToNftsView)
 

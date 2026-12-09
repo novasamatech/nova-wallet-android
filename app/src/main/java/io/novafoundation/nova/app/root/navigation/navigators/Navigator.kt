@@ -483,21 +483,6 @@ class Navigator(
             .navigateInFirstAttachedContext()
     }
 
-    override fun openNovaCard() {
-        navigationBuilder().action(R.id.action_open_novaCard)
-            .navigateInFirstAttachedContext()
-    }
-
-    override fun openAwaitingCardCreation() {
-        navigationBuilder().action(R.id.action_open_awaiting_card_creation)
-            .navigateInFirstAttachedContext()
-    }
-
-    override fun closeNovaCard() {
-        navigationBuilder().action(R.id.action_close_nova_card_from_waiting_dialog)
-            .navigateInFirstAttachedContext()
-    }
-
     override fun openSendNetworks(payload: NetworkFlowPayload) {
         navigationBuilder().action(R.id.action_sendFlow_to_sendFlowNetwork)
             .setArgs(NetworkFlowFragment.createPayload(payload))
@@ -583,11 +568,6 @@ class Navigator(
 
     override fun openSwapTab(payload: SwapSettingsPayload?) {
         swapTabNavigator.openSwaps(payload)
-    }
-
-    override fun returnToMainScreen() {
-        navigationBuilder().action(R.id.action_returnToMainScreen)
-            .navigateInFirstAttachedContext()
     }
 
     override fun openNfts() {

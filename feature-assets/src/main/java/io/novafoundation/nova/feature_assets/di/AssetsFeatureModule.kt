@@ -5,7 +5,6 @@ import dagger.Provides
 import io.novafoundation.nova.common.data.memory.ComputationalCache
 import io.novafoundation.nova.common.data.model.MaskingMode
 import io.novafoundation.nova.common.data.repository.AssetsViewModeRepository
-import io.novafoundation.nova.common.data.storage.Preferences
 import io.novafoundation.nova.common.di.scope.FeatureScope
 import io.novafoundation.nova.common.mixin.actionAwaitable.ActionAwaitableMixin
 import io.novafoundation.nova.common.presentation.AssetIconProvider
@@ -19,8 +18,6 @@ import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAcco
 import io.novafoundation.nova.feature_account_api.domain.updaters.AccountUpdateScope
 import io.novafoundation.nova.feature_account_api.presenatation.account.watchOnly.WatchOnlyMissingKeysPresenter
 import io.novafoundation.nova.feature_assets.data.network.BalancesUpdateSystem
-import io.novafoundation.nova.feature_assets.data.repository.NovaCardStateRepository
-import io.novafoundation.nova.feature_assets.data.repository.RealNovaCardStateRepository
 import io.novafoundation.nova.feature_assets.data.repository.RealTransactionHistoryRepository
 import io.novafoundation.nova.feature_assets.data.repository.TransactionHistoryRepository
 import io.novafoundation.nova.feature_assets.di.modules.AddTokenModule
@@ -36,8 +33,6 @@ import io.novafoundation.nova.feature_assets.domain.assets.search.AssetSearchInt
 import io.novafoundation.nova.feature_assets.domain.assets.search.AssetSearchUseCase
 import io.novafoundation.nova.feature_assets.domain.assets.search.AssetViewModeAssetSearchInteractorFactory
 import io.novafoundation.nova.feature_assets.domain.networks.AssetNetworksInteractor
-import io.novafoundation.nova.feature_assets.domain.novaCard.NovaCardInteractor
-import io.novafoundation.nova.feature_assets.domain.novaCard.RealNovaCardInteractor
 import io.novafoundation.nova.feature_wallet_api.domain.price.ChartsInteractor
 import io.novafoundation.nova.feature_wallet_api.domain.price.RealChartsInteractor
 import io.novafoundation.nova.feature_assets.presentation.AssetsRouter
@@ -223,18 +218,6 @@ class AssetsFeatureModule {
         mythosMainPotMatcherFactory = mythosMainPotMatcherFactory,
         swapTransferFilterFactory = swapTransferFilterFactory,
     )
-
-    @Provides
-    @FeatureScope
-    fun provideNovaCardRepository(preferences: Preferences): NovaCardStateRepository {
-        return RealNovaCardStateRepository(preferences)
-    }
-
-    @Provides
-    @FeatureScope
-    fun provideNovaCardInteractor(repository: NovaCardStateRepository): NovaCardInteractor {
-        return RealNovaCardInteractor(repository)
-    }
 
     @Provides
     @FeatureScope
