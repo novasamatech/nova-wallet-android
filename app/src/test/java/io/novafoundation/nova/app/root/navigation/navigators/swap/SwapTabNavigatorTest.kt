@@ -17,6 +17,7 @@ import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPa
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
 import java.math.BigInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -134,6 +135,28 @@ class SwapTabNavigatorTest {
                 verify(tabController).navigate(eq(R.id.swapsTabFragment), same(bundle), options.capture())
             }
         }
+    }
+
+    @Test
+    fun `swaps tab is reported selected while it is the current tab`() {
+        `when`(tabDestination.id).thenReturn(R.id.swapsTabFragment)
+        navigator.attach(tabController)
+
+        assertTrue(navigator.isSwapsTabSelected())
+    }
+
+    @Test
+    fun `swaps tab is not reported selected after switching to another tab`() {
+        navigator.attach(tabController)
+
+        assertFalse(navigator.isSwapsTabSelected())
+    }
+
+    @Test
+    fun `swaps tab is not reported selected without attached tabs`() {
+        `when`(tabDestination.id).thenReturn(R.id.swapsTabFragment)
+
+        assertFalse(navigator.isSwapsTabSelected())
     }
 
     @Test

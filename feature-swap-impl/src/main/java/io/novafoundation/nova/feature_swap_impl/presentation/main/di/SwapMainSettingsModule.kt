@@ -36,6 +36,8 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidat
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapMaxActionProviderFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationPayloadMapper
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.toAnalyticsSource
+import io.novafoundation.nova.feature_swap_impl.presentation.main.SwapFormVisitTracker
 import io.novafoundation.nova.feature_swap_impl.presentation.main.SwapMainSettingsViewModel
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapAmountInputMixinFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapInputMixinPriceImpactFiatFormatterFactory
@@ -118,6 +120,7 @@ class SwapMainSettingsModule {
         enoughAmountValidatorFactory: EnoughAmountValidatorFactory,
         getAssetOptionsMixinFactory: GetAssetOptionsMixin.Factory,
         analyticsService: AnalyticsService,
+        visitTracker: SwapFormVisitTracker,
         usdRateRepository: UsdRateRepository,
     ): ViewModel {
         return SwapMainSettingsViewModel(
@@ -151,8 +154,17 @@ class SwapMainSettingsModule {
             maxActionProviderFactory = maxActionProviderFactory,
             swapRouteFormatter = swapRouteFormatter,
             analyticsService = analyticsService,
+            visitTracker = visitTracker,
             usdRateRepository = usdRateRepository
         )
+    }
+
+    @Provides
+    fun provideFormVisitTracker(
+        analyticsService: AnalyticsService,
+        payload: SwapSettingsPayload
+    ): SwapFormVisitTracker {
+        return SwapFormVisitTracker(analyticsService, initialSource = payload.source.toAnalyticsSource())
     }
 
     @Provides

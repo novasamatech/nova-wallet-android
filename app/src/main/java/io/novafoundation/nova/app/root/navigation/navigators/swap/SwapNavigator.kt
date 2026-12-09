@@ -18,7 +18,8 @@ import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 
 class SwapNavigator(
     navigationHoldersRegistry: NavigationHoldersRegistry,
-    private val commonDelegate: Navigator
+    private val commonDelegate: Navigator,
+    private val swapTabNavigator: SwapTabNavigator
 ) : BaseNavigator(navigationHoldersRegistry), SwapRouter {
 
     override fun openSwapRoute(payload: SwapOperationPayload) {
@@ -56,6 +57,10 @@ class SwapNavigator(
     override fun openRetrySwap(payload: SwapSettingsPayload.RepeatOperation) {
         requireNotNull(previousBackStackEntry).savedStateHandle[RETRY_KEY] = payload
         back()
+    }
+
+    override fun isSwapsTabSelected(): Boolean {
+        return swapTabNavigator.isSwapsTabSelected()
     }
 
     private companion object {

@@ -33,7 +33,9 @@ class SwapCompletionNavigationTest {
 
     private val destination = mock(NavDestination::class.java)
 
-    private val navigator = SwapNavigator(registry, commonNavigator)
+    private val swapTabNavigator = SwapTabNavigator(registry)
+
+    private val navigator = SwapNavigator(registry, commonNavigator, swapTabNavigator)
 
     @Before
     fun setup() {

@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
 import android.os.Bundle
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapEntryPoint
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
 
 class SwapTabFragment : BaseSwapFormFragment() {
@@ -17,7 +18,11 @@ class SwapTabFragment : BaseSwapFormFragment() {
 
     private var creationPayload: SwapSettingsPayload = SwapSettingsPayload.Restore
 
+    /** Set when navigation passed a payload; the bottom bar opens the tab without one. */
+    private var navigationEntryPoint: SwapEntryPoint? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        navigationEntryPoint = tabPayload()?.source
         if (savedInstanceState == null && tabPayload() == null) {
             arguments = getBundle(SwapSettingsPayload.Restore)
         }
@@ -36,9 +41,16 @@ class SwapTabFragment : BaseSwapFormFragment() {
     override fun initViews() {
         tabPayload()?.let { payload ->
             arguments?.remove(PAYLOAD)
+            navigationEntryPoint?.let(viewModel::onTabOpened)
             viewModel.applyTabPayload(payload)
         }
+        viewModel.onTabShown()
         super.initViews()
+    }
+
+    override fun onDestroyView() {
+        viewModel.onTabHidden()
+        super.onDestroyView()
     }
 
     private fun tabPayload(): SwapSettingsPayload? = argumentOrNull(PAYLOAD)

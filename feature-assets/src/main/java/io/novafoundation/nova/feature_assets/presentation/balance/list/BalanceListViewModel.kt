@@ -51,6 +51,7 @@ import io.novafoundation.nova.feature_currency_api.domain.model.Currency
 import io.novafoundation.nova.feature_currency_api.presentation.formatters.formatAsCurrency
 import io.novafoundation.nova.feature_nft_api.data.model.Nft
 import io.novafoundation.nova.feature_swap_api.domain.interactor.SwapAvailabilityInteractor
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.AmountFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.FiatFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.mapBalanceIdToUi
@@ -386,7 +387,8 @@ class BalanceListViewModel(
     }
 
     fun swapClicked() {
-        router.openSwapTab()
+        // An explicit payload, unlike the bottom bar, attributes the entry to the main screen.
+        router.openSwapTab(SwapSettingsPayload.Restore)
     }
 
     fun giftClicked() = launchUnit {

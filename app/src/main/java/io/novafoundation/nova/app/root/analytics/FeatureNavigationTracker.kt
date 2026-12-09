@@ -15,6 +15,9 @@ import javax.inject.Inject
  * live here once instead of in each host. Repeated destinations inside the same
  * section are collapsed: `feature_opened` answers "did they get to staking", not
  * "how many screens deep did they go".
+ *
+ * Swap is not mapped here: its form lives in a bottom tab, which these hosts do not see,
+ * so the form reports `feature_opened {swap}` with each entry itself.
  */
 @FeatureScope
 class FeatureNavigationTracker @Inject constructor(
@@ -45,7 +48,6 @@ class FeatureNavigationTracker @Inject constructor(
         R.id.userContributionsFragment, R.id.crowdloanContributeFragment -> FeatureId.CROWDLOANS
         R.id.dAppsFragment, R.id.dappBrowserFragment, R.id.dappSearchFragment, R.id.dappTabsFragment -> FeatureId.DAPPS
         R.id.nftListFragment -> FeatureId.NFT
-        R.id.swapSettingsFragment -> FeatureId.SWAP
         R.id.buyFlowFragment, R.id.buyFlowNetworkFragment -> FeatureId.BUY
         R.id.sendFlowFragment, R.id.sendFlowNetworkFragment -> FeatureId.SEND
         R.id.receiveFlowFragment, R.id.receiveFlowNetworkFragment, R.id.receiveFragment -> FeatureId.RECEIVE

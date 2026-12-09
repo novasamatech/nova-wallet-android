@@ -19,6 +19,8 @@ interface SwapRouter : ReturnableRouter {
 
     fun openRetrySwap(payload: SwapSettingsPayload.RepeatOperation)
 
+    fun isSwapsTabSelected(): Boolean
+
     fun finishSwap(returnToTab: Boolean)
 
     fun openMain()

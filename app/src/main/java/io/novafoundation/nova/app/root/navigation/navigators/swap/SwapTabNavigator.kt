@@ -37,6 +37,10 @@ class SwapTabNavigator(registry: NavigationHoldersRegistry) : BaseNavigator(regi
         }
     }
 
+    fun isSwapsTabSelected(): Boolean {
+        return tabNavController?.currentDestination?.id == R.id.swapsTabFragment
+    }
+
     private fun navigateToTab(controller: NavController, navigation: PendingNavigation) {
         if (controller.currentDestination?.id == R.id.swapsTabFragment && navigation.payload == null) return
 
