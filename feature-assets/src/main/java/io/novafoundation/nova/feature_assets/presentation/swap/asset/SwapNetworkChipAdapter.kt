@@ -5,6 +5,7 @@ import android.view.ViewGroup
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.DiffUtil
 import coil.ImageLoader
+import coil.clear
 import io.novafoundation.nova.common.list.BaseListAdapter
 import io.novafoundation.nova.common.list.BaseViewHolder
 import io.novafoundation.nova.common.utils.images.setIcon
@@ -36,6 +37,8 @@ internal class SwapNetworkChipAdapter(
                 is SwapNetworkChip.All -> model.title
                 is SwapNetworkChip.Network -> model.network.title.also { swapChipIcon.setIcon(model.network.icon, imageLoader) }
                 is SwapNetworkChip.More -> model.title.also {
+                    // A recycled network chip holder keeps its Coil request, which Coil restarts on attach over this icon.
+                    swapChipIcon.clear()
                     swapChipIcon.setImageResource(R.drawable.ic_swap_all_networks)
                     swapChipIcon.setImageTintRes(R.color.icon_primary)
                 }
