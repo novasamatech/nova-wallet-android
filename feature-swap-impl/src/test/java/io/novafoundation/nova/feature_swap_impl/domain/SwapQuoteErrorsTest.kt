@@ -312,10 +312,14 @@ class SwapQuoteErrorsTest {
             val args = call.getArgument<ExchangerAQuoteArgs>(0)
             requests += args
             ExchangerAQuoteResult.Quote(
-                args, ExchangerAPayLimits(BigInteger.ONE, null),
+                args,
+                ExchangerAPayLimits(BigInteger.ONE, null),
                 ChainAssetWithAmount(bridge, if (args.swapDirection == SwapDirection.SPECIFIED_IN) args.amount else 1000.toBigInteger()),
                 ChainAssetWithAmount(output, 21.toBigInteger()),
-                null, null, duration, null
+                null,
+                null,
+                duration,
+                null
             )
         }
         mockStatic(Log::class.java).use {
@@ -403,14 +407,21 @@ class SwapQuoteErrorsTest {
         assertEquals(2, split.outputCommission()?.index)
     }
 
-    private fun onChainEdge(from: Chain.Asset, to: Chain.Asset, operation: AtomicSwapOperationPrototype, rate: Int, appendTo: AtomicSwapOperationPrototype? = null): OnChainSwapEdge {
+    private fun onChainEdge(
+        from: Chain.Asset,
+        to: Chain.Asset,
+        operation: AtomicSwapOperationPrototype,
+        rate: Int,
+        appendTo: AtomicSwapOperationPrototype? = null
+    ): OnChainSwapEdge {
         val delegate = mock(OnChainSwapEdge::class.java)
         return object : OnChainSwapEdge by delegate {
             override val from = from.fullId
             override val to = to.fullId
             override val exchangeId = "on-chain"
             override suspend fun beginOperationPrototype() = operation
-            override suspend fun appendToOperationPrototype(currentTransaction: AtomicSwapOperationPrototype) = operation.takeIf { currentTransaction === appendTo }
+            override suspend fun appendToOperationPrototype(currentTransaction: AtomicSwapOperationPrototype) =
+                operation.takeIf { currentTransaction === appendTo }
             override suspend fun quoteAmounts(amount: BigInteger, direction: SwapDirection, isIntermediate: Boolean): QuotedAmounts {
                 val other = if (direction == SwapDirection.SPECIFIED_IN) amount * rate.toBigInteger() else amount / rate.toBigInteger()
                 return QuotedAmounts(amount, other)

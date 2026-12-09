@@ -233,10 +233,13 @@ class SwapDirectionsGraphTest {
         val provider = edge(dot, usdt)
         val offline = IOException("offline")
         var requests = 0
-        val catalogue = combineSwapDirections(listOf(flowOf(listOf(xcm))), loadExternalDirections {
-            if (++requests < 3) throw offline
-            listOf(provider)
-        })
+        val catalogue = combineSwapDirections(
+            listOf(flowOf(listOf(xcm))),
+            loadExternalDirections {
+                if (++requests < 3) throw offline
+                listOf(provider)
+            }
+        )
         val filter = EdgeVisitFilter<SwapGraphEdge> { _, _ -> true }
         assertEquals(setOf(dot), catalogue.readyForPair(hydraDot, dot, filter).first().graph.findAllPossibleDestinations(hydraDot))
         val error = runCatching { catalogue.readyForPair(dot, usdt, filter).first() }.exceptionOrNull()
@@ -264,7 +267,8 @@ class SwapDirectionsGraphTest {
         val blocked = observed.last()
         assertEquals(setOf(dot), blocked.graph.findAllPossibleDestinations(hydraDot))
         assertEquals(listOf(onChain, provider), blocked.resolveRouteOrNull(listOf(onChain.routeId(), provider.routeId())))
-        assertTrue(runCatching { blocked.graphForSelectedRouteOrNull(listOf(onChain.routeId(), provider.routeId())) }.exceptionOrNull() is SwapRegionUnavailableException)
+        val routeResult = runCatching { blocked.graphForSelectedRouteOrNull(listOf(onChain.routeId(), provider.routeId())) }
+        assertTrue(routeResult.exceptionOrNull() is SwapRegionUnavailableException)
         assertEquals(setOf(tao), blocked.selectionAvailability(null, false) { filter }.regionRestricted)
         assertTrue(runCatching { blocked.graphForPair(hydraDot, tao, filter) }.exceptionOrNull() is SwapRegionUnavailableException)
         assertTrue(runCatching { blocked.graphForPair(usdt, tao, filter) }.exceptionOrNull() is SwapRegionUnavailableException)

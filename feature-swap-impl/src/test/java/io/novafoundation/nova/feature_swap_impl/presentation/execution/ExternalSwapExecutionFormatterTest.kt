@@ -28,9 +28,14 @@ class ExternalSwapExecutionFormatterTest {
 
     private val resources = mock(ResourceManager::class.java) { call -> call.arguments.joinToString(" ") }
     private val formatter = ExternalSwapExecutionFormatter(
-        mock(ChainRegistry::class.java), mock(AssetIconProvider::class.java), mock(TokenRepository::class.java),
-        mock(AmountFormatter::class.java), mock(TokenFormatter::class.java), mock(SwapRateFormatter::class.java),
-        SwapExecutionTimeFormatter(resources), resources,
+        mock(ChainRegistry::class.java),
+        mock(AssetIconProvider::class.java),
+        mock(TokenRepository::class.java),
+        mock(AmountFormatter::class.java),
+        mock(TokenFormatter::class.java),
+        mock(SwapRateFormatter::class.java),
+        SwapExecutionTimeFormatter(resources),
+        resources,
     )
 
     private val execution = ExternalSwapExecution(

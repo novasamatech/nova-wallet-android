@@ -17,7 +17,9 @@ class DecimalInputFilterTest {
 
     private val fractionLimited = DecimalInputFilter(DecimalInputConstraints.FractionOnly(4))
 
-    private fun boundedInput(fractionDigits: Int) = DecimalInputFilter(DecimalInputConstraints.Bounded(maxFractionDigits = fractionDigits, maxIntegerDigits = 15))
+    private fun boundedInput(fractionDigits: Int) = DecimalInputFilter(
+        DecimalInputConstraints.Bounded(maxFractionDigits = fractionDigits, maxIntegerDigits = 15)
+    )
 
     @Test
     fun `typing and pasting either separator yields the same value in both modes`() {

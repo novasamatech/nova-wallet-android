@@ -263,7 +263,11 @@ class ExchangerASourceTest {
         val request = fixture.backend.requests.single()
         assertEquals("POST", request.method)
         assertTrue(request.body!!.isOneShot())
-        assertEquals("""{"from":{"chainId":"asset-hub","assetId":1},"to":{"chainId":"bittensor","assetId":0},"payAmount":"12.34","payoutAddress":"recipient","refundAddress":"refund"}""", request.bodyText())
+        assertEquals(
+            """{"from":{"chainId":"asset-hub","assetId":1},"to":{"chainId":"bittensor","assetId":0},""" +
+                """"payAmount":"12.34","payoutAddress":"recipient","refundAddress":"refund"}""",
+            request.bodyText()
+        )
     }
 
     @Test
@@ -283,7 +287,11 @@ class ExchangerASourceTest {
     @Test
     fun `order status stays readable without a region check and validates the path segment`() = runBlocking {
         val id = "0123456789abcd"
-        val fixture = Fixture("""{"orderId":"$id","state":"on_hold","pollAfterSeconds":300,"payAmount":{"expected":"12.34","actual":"12.34"},"receiveAmount":{"expected":"0.1","actual":null},"refund":{"amount":null,"txHash":null}}""")
+        val fixture = Fixture(
+            """{"orderId":"$id","state":"on_hold","pollAfterSeconds":300,""" +
+                """"payAmount":{"expected":"12.34","actual":"12.34"},"receiveAmount":{"expected":"0.1","actual":null},""" +
+                """"refund":{"amount":null,"txHash":null}}"""
+        )
         assertTrue(runCatching { fixture.source.orderStatus("../orders") }.exceptionOrNull() is IllegalArgumentException)
         val status = fixture.source.orderStatus(id)
         assertEquals("on_hold", status.state)
@@ -378,7 +386,8 @@ class ExchangerASourceTest {
 
         private const val REGION_REFUSAL = """{"error":{"code":"region_unavailable","message":"Unavailable"}}"""
 
-        private const val CREATED_ORDER = """{"orderId":"0123456789abcd","state":"awaiting_deposit","pollAfterSeconds":30,"depositAddress":"deposit","payAmount":"12.34","receiveAmount":"0.1","payoutAddress":"recipient","refundAddress":"refund"}"""
+        private const val CREATED_ORDER = """{"orderId":"0123456789abcd","state":"awaiting_deposit","pollAfterSeconds":30,""" +
+            """"depositAddress":"deposit","payAmount":"12.34","receiveAmount":"0.1","payoutAddress":"recipient","refundAddress":"refund"}"""
 
         private val QUOTE = """
             {"kind":"quote","payAmount":"100.000001","receiveAmount":"0.0421139",

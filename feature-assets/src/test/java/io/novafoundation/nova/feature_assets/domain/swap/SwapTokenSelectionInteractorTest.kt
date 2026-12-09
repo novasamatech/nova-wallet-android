@@ -21,7 +21,6 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.onCompletion
@@ -222,7 +221,9 @@ class SwapTokenSelectionInteractorTest {
         `when`(chainRegistry.currentChains).thenReturn(MutableStateFlow(listOf(pah)))
         `when`(walletRepository.supportedAssetsFlow(42, configurations)).thenReturn(flowOf(listOf(dot, usdt)))
         `when`(walletRepository.syncedAssetsFlow(42)).thenReturn(balancesFlow)
-        `when`(swapService.selectionAvailability(null, true, 42, backgroundScope)).thenReturn(flowOf(SwapSelectionAvailability(swapAssetIds, emptySet(), emptySet())))
+        `when`(swapService.selectionAvailability(null, true, 42, backgroundScope)).thenReturn(
+            flowOf(SwapSelectionAvailability(swapAssetIds, emptySet(), emptySet()))
+        )
 
         val emissions = mutableListOf<SwapTokenSelectionData>()
         val observation = backgroundScope.launch {
@@ -254,7 +255,9 @@ class SwapTokenSelectionInteractorTest {
         val originalAssetsFlow = originalAssets.onCompletion { originalObservationClosed = true }
         `when`(pah.assets).thenReturn(configurations)
         `when`(chainRegistry.currentChains).thenReturn(MutableStateFlow(listOf(pah)))
-        `when`(swapService.selectionAvailability(null, true, 42, backgroundScope)).thenReturn(swapAssetIds.map { SwapSelectionAvailability(it, emptySet(), emptySet()) })
+        `when`(swapService.selectionAvailability(null, true, 42, backgroundScope)).thenReturn(
+            swapAssetIds.map { SwapSelectionAvailability(it, emptySet(), emptySet()) }
+        )
         `when`(walletRepository.supportedAssetsFlow(42, configurations)).thenReturn(originalAssetsFlow)
         `when`(walletRepository.supportedAssetsFlow(42, remainingConfigurations)).thenReturn(flowOf(listOf(usdt)))
         `when`(walletRepository.syncedAssetsFlow(42)).thenReturn(flowOf(listOf(dot)))

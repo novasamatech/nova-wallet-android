@@ -9,7 +9,6 @@ import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.onStart
 
 internal class RealSwapHistoryDetailsProvider @Inject constructor(
     private val executionTracker: ExternalSwapExecutionTracker,
