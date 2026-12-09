@@ -13,12 +13,15 @@ import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChoose
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.AmountChooserMixinBase.InputState
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.BaseAmountChooserProvider
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.DefaultFiatFormatter
+import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.MaxClick
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.maxAction.MaxActionProvider
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 class SwapAmountInputMixinFactory(
@@ -72,6 +75,9 @@ private class RealSwapAmountInputMixin(
 ),
     SwapAmountInputMixin.Presentation {
 
+    // A side without a token shows no Max: the provider keeps the balance of the last chosen token, e.g. after a flip.
+    override val maxAction: AmountChooserMixinBase.MaxAction = TokenSelectedMaxAction(super.maxAction, tokenFlow)
+
     override val assetModel: Flow<SwapInputAssetModel> = tokenFlow.map {
         val chainAsset = it?.configuration
 
@@ -102,5 +108,21 @@ private class RealSwapAmountInputMixin(
             subtitle = resourceManager.getString(R.string.fragment_swap_main_settings_select_token),
             showInput = false,
         )
+    }
+}
+
+private class TokenSelectedMaxAction(
+    maxAction: AmountChooserMixinBase.MaxAction,
+    tokenFlow: Flow<Token?>
+) : AmountChooserMixinBase.MaxAction {
+
+    private val tokenSelected = tokenFlow.map { it != null }.distinctUntilChanged()
+
+    override val display: Flow<String?> = combine(tokenSelected, maxAction.display) { tokenSelected, display ->
+        display.takeIf { tokenSelected }
+    }
+
+    override val maxClick: Flow<MaxClick?> = combine(tokenSelected, maxAction.maxClick) { tokenSelected, maxClick ->
+        maxClick.takeIf { tokenSelected }
     }
 }
