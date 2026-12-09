@@ -30,7 +30,6 @@ android {
 dependencies {
     implementation coroutinesDep
     implementation project(":common")
-    implementation project(':core-db')
     implementation project(':runtime')
     implementation project(":feature-ahm-api")
     implementation project(":feature-banners-api")
