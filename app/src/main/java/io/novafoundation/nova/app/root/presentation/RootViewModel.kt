@@ -3,15 +3,12 @@ package io.novafoundation.nova.app.root.presentation
 import android.net.Uri
 import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.app.root.analytics.FeatureNavigationTracker
-import io.novafoundation.nova.app.root.analytics.toAnalyticsStyle
-import io.novafoundation.nova.analytics.AnalyticsEvent
-import io.novafoundation.nova.analytics.AnalyticsService
+import io.novafoundation.nova.app.root.analytics.AppOpenedTracker
 import io.novafoundation.nova.app.root.domain.RootInteractor
 import io.novafoundation.nova.feature_deep_linking.presentation.handling.common.DeepLinkHandlingException
 import io.novafoundation.nova.feature_deep_linking.presentation.handling.common.formatDeepLinkHandlingException
 import io.novafoundation.nova.app.root.presentation.requestBusHandler.CompoundRequestBusHandler
 import io.novafoundation.nova.common.base.BaseViewModel
-import io.novafoundation.nova.common.data.repository.AssetsViewModeRepository
 import io.novafoundation.nova.common.interfaces.ExternalServiceInitializer
 import io.novafoundation.nova.common.mixin.api.NetworkStateMixin
 import io.novafoundation.nova.common.mixin.api.NetworkStateUi
@@ -65,9 +62,8 @@ class RootViewModel(
     private val dialogMessageManager: DialogMessageManager,
     private val multisigPushNotificationsAlertMixinFactory: MultisigPushNotificationsAlertMixinFactory,
     private val deviceNetworkStateObserver: DeviceNetworkStateObserver,
-    private val analyticsService: AnalyticsService,
     private val featureNavigationTracker: FeatureNavigationTracker,
-    private val assetsViewModeRepository: AssetsViewModeRepository
+    private val appOpenedTracker: AppOpenedTracker
 ) : BaseViewModel(),
     NetworkStateUi by networkStateMixin,
     ActionBottomSheetLauncher by actionBottomSheetLauncher {
@@ -84,7 +80,7 @@ class RootViewModel(
     private var willBeClearedForLanguageChange = false
 
     init {
-        trackAppOpened()
+        appOpenedTracker.trackAppOpened()
 
         contributionsInteractor.runUpdate()
             .launchIn(this)
@@ -131,12 +127,6 @@ class RootViewModel(
         deviceNetworkStateObserver.observeIsNetworkAvailable()
             .onEach { interactor.loadMigrationDetailsConfigs() }
             .launchIn(this)
-    }
-
-    private fun trackAppOpened() {
-        val assetListStyle = assetsViewModeRepository.getAssetViewMode().toAnalyticsStyle()
-
-        analyticsService.track(AnalyticsEvent.AppOpened(isFirstLaunch = false, assetListStyle = assetListStyle))
     }
 
     private fun observeBusEvents() {

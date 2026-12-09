@@ -6,13 +6,12 @@ import androidx.lifecycle.ViewModelProvider
 import dagger.Module
 import dagger.Provides
 import dagger.multibindings.IntoMap
+import io.novafoundation.nova.app.root.analytics.AppOpenedTracker
 import io.novafoundation.nova.app.root.analytics.FeatureNavigationTracker
-import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.app.root.domain.RootInteractor
 import io.novafoundation.nova.app.root.presentation.RootRouter
 import io.novafoundation.nova.app.root.presentation.RootViewModel
 import io.novafoundation.nova.app.root.presentation.requestBusHandler.CompoundRequestBusHandler
-import io.novafoundation.nova.common.data.repository.AssetsViewModeRepository
 import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
 import io.novafoundation.nova.common.interfaces.ExternalServiceInitializer
@@ -69,9 +68,8 @@ class RootActivityModule {
         dialogMessageManager: DialogMessageManager,
         multisigPushNotificationsAlertMixinFactory: MultisigPushNotificationsAlertMixinFactory,
         deviceNetworkStateObserver: DeviceNetworkStateObserver,
-        analyticsService: AnalyticsService,
         featureNavigationTracker: FeatureNavigationTracker,
-        assetsViewModeRepository: AssetsViewModeRepository
+        appOpenedTracker: AppOpenedTracker
     ): ViewModel {
         return RootViewModel(
             interactor,
@@ -96,9 +94,8 @@ class RootActivityModule {
             dialogMessageManager,
             multisigPushNotificationsAlertMixinFactory,
             deviceNetworkStateObserver,
-            analyticsService,
             featureNavigationTracker,
-            assetsViewModeRepository
+            appOpenedTracker
         )
     }
 
