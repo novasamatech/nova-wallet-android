@@ -120,7 +120,7 @@ interface AssetsFeatureComponent : AssetsFeatureApi {
 
     fun networkSendFlowComponent(): NetworkSendFlowComponent.Factory
 
-    fun topUpCardComponentFactory(): TopUpAddressComponent.Factory
+    fun topUpAddressComponentFactory(): TopUpAddressComponent.Factory
 
     fun networkGiftsFlowComponent(): NetworkGiftsFlowComponent.Factory
 
