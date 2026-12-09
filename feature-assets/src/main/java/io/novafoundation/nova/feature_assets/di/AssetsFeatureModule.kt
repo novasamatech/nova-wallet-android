@@ -50,7 +50,6 @@ import io.novafoundation.nova.feature_assets.presentation.balance.common.mappers
 import io.novafoundation.nova.feature_assets.presentation.balance.common.mappers.NetworkAssetFormatterFactory
 import io.novafoundation.nova.feature_assets.presentation.balance.common.mappers.TokenAssetFormatter
 import io.novafoundation.nova.feature_assets.presentation.balance.common.mappers.TokenAssetFormatterFactory
-import io.novafoundation.nova.feature_assets.presentation.novacard.common.NovaCardRestrictionCheckMixin
 import io.novafoundation.nova.feature_assets.presentation.transaction.filter.HistoryFiltersProviderFactory
 import io.novafoundation.nova.feature_buy_api.presentation.trade.TradeTokenRegistry
 import io.novafoundation.nova.feature_currency_api.domain.CurrencyInteractor
@@ -313,22 +312,6 @@ class AssetsFeatureModule {
             accountUseCase,
             resourceManager,
             actionLauncher
-        )
-    }
-
-    @Provides
-    @FeatureScope
-    fun provideNovaCardRestrictionCheckMixin(
-        accountUseCase: SelectedAccountUseCase,
-        actionLauncher: ActionBottomSheetLauncher,
-        resourceManager: ResourceManager,
-        chainRegistry: ChainRegistry
-    ): NovaCardRestrictionCheckMixin {
-        return NovaCardRestrictionCheckMixin(
-            accountUseCase,
-            resourceManager,
-            actionLauncher,
-            chainRegistry
         )
     }
 
