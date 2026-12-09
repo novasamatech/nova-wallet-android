@@ -11,9 +11,9 @@ class RecordingAnalyticsService : AnalyticsService {
 
     val events = mutableListOf<AnalyticsEvent>()
 
-    /** Name and properties of each event, the part that reaches the backend. */
-    val sentEvents: List<Pair<String, Map<String, Any>>>
-        get() = events.map { it.name to it.properties }
+    /** The part of each event that reaches the backend. */
+    val sentEvents: List<SentEvent>
+        get() = events.map { SentEvent(it.name, it.properties) }
 
     override fun track(event: AnalyticsEvent) {
         events += event
@@ -21,3 +21,5 @@ class RecordingAnalyticsService : AnalyticsService {
 
     override suspend fun flush(reason: AnalyticsFlushReason) = Unit
 }
+
+data class SentEvent(val name: String, val properties: Map<String, Any>)

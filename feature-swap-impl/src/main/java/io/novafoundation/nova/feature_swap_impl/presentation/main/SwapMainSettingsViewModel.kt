@@ -533,9 +533,9 @@ class SwapMainSettingsViewModel(
         ) { validPayload ->
             _validationProgress.value = false
 
-            // The checks can finish after the user switched to another tab: confirmation must not open there.
-            val leftTheTab = display == SwapFormDisplay.TAB && !swapRouter.isSwapsTabSelected()
-            if (leftTheTab) return@requireValid
+            // The checks can finish after the user switched to another tab: confirmation must not open over it.
+            // A screen opened over the main screen keeps the Swaps tab selected, so Continue still proceeds there.
+            if (!display.canOpenConfirmation(swapRouter.isSwapsTabSelected())) return@requireValid
 
             visitTracker.onProceededToConfirmation()?.let(::trackSwapInitiated)
             openSwapConfirmation(validPayload)

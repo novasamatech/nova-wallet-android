@@ -29,6 +29,18 @@ fun NavController.getBackStackEntryBefore(@IdRes id: Int): NavBackStackEntry {
     return backStack[previousIndex]
 }
 
+/**
+ * The entry of [id] in the back stack, or null when it is not there. [NavController.getBackStackEntry] throws
+ * IllegalArgumentException in that case.
+ */
+fun NavController.findBackStackEntry(@IdRes id: Int): NavBackStackEntry? {
+    return try {
+        getBackStackEntry(id)
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+}
+
 fun BaseNavigator.openSplitScreenWithInstantAction(actionId: Int, nestedActionExtras: Bundle? = null) {
     val delayedNavigation = NavComponentDelayedNavigation(actionId, nestedActionExtras)
 

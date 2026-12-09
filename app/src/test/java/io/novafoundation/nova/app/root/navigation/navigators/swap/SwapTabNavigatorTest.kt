@@ -153,8 +153,29 @@ class SwapTabNavigatorTest {
     }
 
     @Test
-    fun `swaps tab is not reported selected without attached tabs`() {
+    fun `swaps tab is not reported selected when tabs were never attached`() {
         `when`(tabDestination.id).thenReturn(R.id.swapsTabFragment)
+
+        assertFalse(navigator.isSwapsTabSelected())
+    }
+
+    @Test
+    fun `swaps tab stays selected while a screen covers the main screen`() {
+        `when`(tabDestination.id).thenReturn(R.id.swapsTabFragment)
+        navigator.attach(tabController)
+
+        navigator.detach(tabController)
+
+        assertTrue(navigator.isSwapsTabSelected())
+    }
+
+    @Test
+    fun `another tab selected before the tabs were detached is remembered`() {
+        `when`(tabDestination.id).thenReturn(R.id.swapsTabFragment)
+        navigator.attach(tabController)
+        `when`(tabDestination.id).thenReturn(R.id.voteFragment)
+
+        navigator.detach(tabController)
 
         assertFalse(navigator.isSwapsTabSelected())
     }
@@ -170,11 +191,13 @@ class SwapTabNavigatorTest {
     }
 
     @Test
-    fun `detaching the attached tab controller clears it`() {
+    fun `a reattached controller answers from its own state`() {
         `when`(tabDestination.id).thenReturn(R.id.swapsTabFragment)
         navigator.attach(tabController)
-
         navigator.detach(tabController)
+        `when`(tabDestination.id).thenReturn(R.id.walletFragment)
+
+        navigator.attach(tabController)
 
         assertFalse(navigator.isSwapsTabSelected())
     }

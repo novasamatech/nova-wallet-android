@@ -11,6 +11,7 @@ import io.novafoundation.nova.feature_ahm_api.domain.ChainMigrationDetailsSelect
 import io.novafoundation.nova.feature_push_notifications.domain.interactor.WelcomePushNotificationsInteractor
 import io.novafoundation.nova.feature_versions_api.domain.UpdateNotificationsInteractor
 import io.novafoundation.nova.test_shared.RecordingAnalyticsService
+import io.novafoundation.nova.test_shared.SentEvent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -101,7 +102,7 @@ class MainViewModelTabAnalyticsTest {
         viewModel.onDestinationChanged(R.id.stakingDashboardFragment)
 
         assertEquals(
-            listOf("tab_switched" to mapOf("tab" to "swaps"), "tab_switched" to mapOf("tab" to "staking")),
+            listOf(SentEvent("tab_switched", mapOf("tab" to "swaps")), SentEvent("tab_switched", mapOf("tab" to "staking"))),
             analyticsService.sentEvents
         )
     }
@@ -114,7 +115,7 @@ class MainViewModelTabAnalyticsTest {
 
     private fun reportedFeatures(): List<Any?> {
         return analyticsService.sentEvents
-            .filter { (name, _) -> name == "feature_opened" }
-            .map { (_, properties) -> properties["feature_id"] }
+            .filter { it.name == "feature_opened" }
+            .map { it.properties["feature_id"] }
     }
 }

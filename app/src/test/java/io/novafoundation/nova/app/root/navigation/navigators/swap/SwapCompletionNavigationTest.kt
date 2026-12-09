@@ -1,7 +1,6 @@
 package io.novafoundation.nova.app.root.navigation.navigators.swap
 
 import androidx.arch.core.executor.ArchTaskExecutor
-import androidx.arch.core.executor.TaskExecutor
 import androidx.lifecycle.SavedStateHandle
 import androidx.navigation.NavAction
 import androidx.navigation.NavBackStackEntry
@@ -13,6 +12,7 @@ import io.novafoundation.nova.app.root.navigation.holders.SplitScreenNavigationH
 import io.novafoundation.nova.app.root.navigation.navigators.NavigationHoldersRegistry
 import io.novafoundation.nova.app.root.navigation.navigators.Navigator
 import io.novafoundation.nova.common.resources.ContextManager
+import io.novafoundation.nova.test_shared.ImmediateTaskExecutor
 import io.novafoundation.nova.test_shared.whenever
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.launchIn
@@ -76,8 +76,9 @@ class SwapCompletionNavigationTest {
 
     @Test
     fun `tab completion is delivered to the main screen once and then cleared`() = runTest(UnconfinedTestDispatcher()) {
+        // A swap screen is the current entry, as when execution finishes: delivery has to go through the main entry.
+        whenever(controller.currentBackStackEntry).thenReturn(mock(NavBackStackEntry::class.java))
         navigator.finishSwap(returnToTab = true)
-        whenever(controller.currentBackStackEntry).thenReturn(mainEntry)
 
         var completions = 0
         navigator.observeSwapCompletions()
@@ -122,13 +123,4 @@ class SwapCompletionNavigationTest {
     }
 
     private fun hasNoPendingMark(): Boolean = mainSavedState.keys().all { mainSavedState.get<Any?>(it) == null }
-
-    private class ImmediateTaskExecutor : TaskExecutor() {
-
-        override fun executeOnDiskIO(runnable: Runnable) = runnable.run()
-
-        override fun postToMainThread(runnable: Runnable) = runnable.run()
-
-        override fun isMainThread() = true
-    }
 }

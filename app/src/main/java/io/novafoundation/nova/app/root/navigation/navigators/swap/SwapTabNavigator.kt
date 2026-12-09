@@ -12,6 +12,9 @@ class SwapTabNavigator(registry: NavigationHoldersRegistry) : BaseNavigator(regi
 
     private var tabNavController: NavController? = null
 
+    /** The tab selected when the controller was last detached; the selection survives a screen opened over main. */
+    private var detachedTabId: Int? = null
+
     private var pendingNavigation: PendingNavigation? = null
 
     fun attach(navController: NavController) {
@@ -25,6 +28,7 @@ class SwapTabNavigator(registry: NavigationHoldersRegistry) : BaseNavigator(regi
     /** Ignores a controller that is no longer the attached one, so a late detach of an old view keeps the new one. */
     fun detach(navController: NavController) {
         if (tabNavController == navController) {
+            detachedTabId = navController.currentDestination?.id
             tabNavController = null
         }
     }
@@ -41,7 +45,9 @@ class SwapTabNavigator(registry: NavigationHoldersRegistry) : BaseNavigator(regi
     }
 
     fun isSwapsTabSelected(): Boolean {
-        return tabNavController?.isOnSwapsTab() == true
+        val controller = tabNavController ?: return detachedTabId == R.id.swapsTabFragment
+
+        return controller.isOnSwapsTab()
     }
 
     private fun navigateToTab(controller: NavController, navigation: PendingNavigation) {

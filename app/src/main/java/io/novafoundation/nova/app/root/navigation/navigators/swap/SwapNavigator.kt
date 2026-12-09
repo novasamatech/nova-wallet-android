@@ -1,7 +1,6 @@
 package io.novafoundation.nova.app.root.navigation.navigators.swap
 
 import androidx.lifecycle.asFlow
-import androidx.navigation.NavBackStackEntry
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
@@ -22,7 +21,7 @@ import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPa
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 
 class SwapNavigator(
-    private val navigationHoldersRegistry: NavigationHoldersRegistry,
+    navigationHoldersRegistry: NavigationHoldersRegistry,
     private val commonDelegate: Navigator,
     private val swapTabNavigator: SwapTabNavigator
 ) : BaseNavigator(navigationHoldersRegistry), SwapRouter {
@@ -69,21 +68,12 @@ class SwapNavigator(
     }
 
     override fun observeSwapCompletions(): Flow<Unit> {
-        val savedState = mainScreenEntry()?.savedStateHandle ?: return emptyFlow()
+        val savedState = findBackStackEntry(R.id.mainFragment)?.savedStateHandle ?: return emptyFlow()
         return savedState.getLiveData<Boolean?>(COMPLETION_KEY)
             .asFlow()
             .filter { it == true }
             .onEach { savedState[COMPLETION_KEY] = null }
             .map { }
-    }
-
-    /**
-     * The entry of the main screen, which hosts the Swaps tab form. Null when the attached graph has no main
-     * screen in its back stack, where `getBackStackEntry` throws.
-     */
-    private fun mainScreenEntry(): NavBackStackEntry? {
-        val navController = navigationHoldersRegistry.firstAttachedNavController ?: return null
-        return runCatching { navController.getBackStackEntry(R.id.mainFragment) }.getOrNull()
     }
 
     private companion object {
@@ -95,7 +85,7 @@ class SwapNavigator(
     override fun finishSwap(returnToTab: Boolean) {
         if (returnToTab) {
             // The tab form lives under the main screen whatever finished the swap (confirmation or execution).
-            mainScreenEntry()?.savedStateHandle?.set(COMPLETION_KEY, true)
+            findBackStackEntry(R.id.mainFragment)?.savedStateHandle?.set(COMPLETION_KEY, true)
             back()
         } else {
             navigationBuilder().action(R.id.action_finish_swap_flow)

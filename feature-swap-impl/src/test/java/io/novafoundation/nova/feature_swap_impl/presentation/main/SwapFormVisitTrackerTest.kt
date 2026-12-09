@@ -5,6 +5,7 @@ import io.novafoundation.nova.analytics.RealFeatureOpenedTracker
 import io.novafoundation.nova.analytics.SwapSource
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapEntryPoint
 import io.novafoundation.nova.test_shared.RecordingAnalyticsService
+import io.novafoundation.nova.test_shared.SentEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -191,13 +192,13 @@ class SwapFormVisitTrackerTest {
         assertEvents()
     }
 
-    private fun assertEvents(vararg expected: Pair<String, Map<String, Any>>) {
+    private fun assertEvents(vararg expected: SentEvent) {
         assertEquals(expected.toList(), analyticsService.sentEvents)
     }
 
-    private fun screenOpened(source: String) = "swap_screen_opened" to mapOf<String, Any>("source" to source)
+    private fun screenOpened(source: String) = SentEvent("swap_screen_opened", mapOf("source" to source))
 
-    private fun swapFeatureOpened() = "feature_opened" to mapOf<String, Any>("feature_id" to "swap")
+    private fun swapFeatureOpened() = SentEvent("feature_opened", mapOf("feature_id" to "swap"))
 
-    private fun setupAbandoned() = "swap_abandoned" to mapOf<String, Any>("stage" to "setup")
+    private fun setupAbandoned() = SentEvent("swap_abandoned", mapOf("stage" to "setup"))
 }
