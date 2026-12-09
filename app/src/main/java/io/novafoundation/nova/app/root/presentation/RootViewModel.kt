@@ -86,14 +86,9 @@ class RootViewModel(
         contributionsInteractor.runUpdate()
             .launchIn(this)
 
-        launch {
-            // Cache balances before balances sync to detect migration
-            interactor.cacheBalancesForChainMigrationDetection()
-
-            interactor.runBalancesUpdate()
-                .onEach { handleUpdatesSideEffect(it) }
-                .launchIn(viewModelScope)
-        }
+        interactor.runBalancesUpdate()
+            .onEach { handleUpdatesSideEffect(it) }
+            .launchIn(this)
 
         backgroundAccessObserver.requestAccessFlow
             .onEach { verifyUserIfNeed() }

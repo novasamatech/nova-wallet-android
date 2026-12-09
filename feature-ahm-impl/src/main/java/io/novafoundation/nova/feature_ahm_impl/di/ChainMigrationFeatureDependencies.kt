@@ -2,10 +2,8 @@ package io.novafoundation.nova.feature_ahm_impl.di
 
 import io.novafoundation.nova.common.data.network.NetworkApiCreator
 import io.novafoundation.nova.common.data.repository.ToggleFeatureRepository
-import io.novafoundation.nova.common.data.storage.Preferences
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.sequrity.AutomaticInteractionGate
-import io.novafoundation.nova.core_db.dao.AssetDao
 import io.novafoundation.nova.feature_banners_api.presentation.PromotionBannersMixinFactory
 import io.novafoundation.nova.feature_banners_api.presentation.source.BannersSourceFactory
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
@@ -22,10 +20,6 @@ interface ChainMigrationFeatureDependencies {
     val promotionBannersMixinFactory: PromotionBannersMixinFactory
 
     val bannersSourceFactory: BannersSourceFactory
-
-    val assetDao: AssetDao
-
-    val preferences: Preferences
 
     val chainRegistry: ChainRegistry
 
