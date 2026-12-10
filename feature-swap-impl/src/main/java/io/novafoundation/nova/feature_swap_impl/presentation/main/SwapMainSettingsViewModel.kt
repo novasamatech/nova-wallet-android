@@ -396,11 +396,7 @@ class SwapMainSettingsViewModel(
 
         observeWallet()
         observeSelections()
-        routerEntries.observeRetries()
-            .onEach { retry -> entryPayload.value = retry }
-            .launchIn(viewModelScope)
-        routerEntries.observeCompletions()
-            .launchIn(viewModelScope)
+        routerEntries.launchIn(viewModelScope) { retry -> entryPayload.value = retry }
 
         launch { swapInteractor.warmUpSwapCommonlyUsedChains(swapFlowScope) }
 

@@ -3,9 +3,9 @@ package io.novafoundation.nova.feature_swap_impl.presentation.main
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 
 /**
@@ -20,22 +20,36 @@ class SwapFormRouterEntries(
     private val display: SwapFormDisplay
 ) {
 
-    /** Retries to apply to the form. A retry of another wallet's swap is dropped and starts no visit. */
-    fun observeRetries(): Flow<SwapSettingsPayload.RepeatOperation> {
-        return swapRouter.observeSwapRetries()
+    /**
+     * Starts handling the entries for the lifetime of [scope]: each accepted entry starts a visit, which sends its
+     * analytics, and an accepted retry is then passed to [applyRetry] to refill the form.
+     */
+    fun launchIn(scope: CoroutineScope, applyRetry: (SwapSettingsPayload.RepeatOperation) -> Unit) {
+        launchRetries(scope, applyRetry)
+        launchCompletions(scope)
+    }
+
+    /** A retry of another wallet's swap is dropped: it starts no visit and does not reach the form. */
+    private fun launchRetries(scope: CoroutineScope, applyRetry: (SwapSettingsPayload.RepeatOperation) -> Unit) {
+        swapRouter.observeSwapRetries()
             .filter { retry -> retry.belongsToSelectedWallet() }
-            .onEach { retry -> visitTracker.onEntry(retry.source) }
+            .onEach { retry ->
+                visitTracker.onEntry(retry.source)
+                applyRetry(retry)
+            }
+            .launchIn(scope)
     }
 
     /**
-     * Completions that start a new visit from the tab. Only the tab form takes them: the completion mark is left
-     * on the main screen entry, which a standalone form opened over the main screen also reaches.
+     * Only the tab form takes completions: the completion mark is left on the main screen entry, which a standalone
+     * form opened over the main screen also reaches.
      */
-    fun observeCompletions(): Flow<Unit> {
-        if (display != SwapFormDisplay.TAB) return emptyFlow()
+    private fun launchCompletions(scope: CoroutineScope) {
+        if (display != SwapFormDisplay.TAB) return
 
-        return swapRouter.observeSwapCompletions()
+        swapRouter.observeSwapCompletions()
             .onEach { visitTracker.onSwapCompleted() }
+            .launchIn(scope)
     }
 
     private suspend fun SwapSettingsPayload.RepeatOperation.belongsToSelectedWallet(): Boolean {

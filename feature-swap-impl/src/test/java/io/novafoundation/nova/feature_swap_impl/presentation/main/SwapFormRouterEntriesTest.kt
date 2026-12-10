@@ -14,8 +14,6 @@ import io.novafoundation.nova.test_shared.SentEvent
 import io.novafoundation.nova.test_shared.whenever
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -30,8 +28,8 @@ import org.mockito.Mockito.verify
 import java.math.BigInteger
 
 /**
- * Drives the entries the swap form receives from [SwapRouter] the way [SwapMainSettingsViewModel] subscribes to
- * them, with the real visit tracker, and checks what reaches analytics.
+ * Drives the entries the swap form receives from [SwapRouter] with the real visit tracker and checks what reaches
+ * analytics and which retries reach the form.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SwapFormRouterEntriesTest {
@@ -42,7 +40,9 @@ class SwapFormRouterEntriesTest {
 
     private val analyticsService = RecordingAnalyticsService()
 
-    private val visitTracker = SwapFormVisitTracker(analyticsService, RealFeatureOpenedTracker(analyticsService))
+    private val featureOpenedTracker = RealFeatureOpenedTracker(analyticsService)
+
+    private val visitTracker = SwapFormVisitTracker(analyticsService, featureOpenedTracker)
 
     private val swapRetries = MutableSharedFlow<SwapSettingsPayload.RepeatOperation>()
 
@@ -68,7 +68,7 @@ class SwapFormRouterEntriesTest {
 
     @Test
     fun `retry after continue opens a retry visit without abandoning the earlier one`() = runTest(UnconfinedTestDispatcher()) {
-        observeEntries(SwapFormDisplay.TAB)
+        launchEntries(SwapFormDisplay.TAB)
         visitTracker.onTabShown()
         visitTracker.onProceededToConfirmation()
         val retry = retry(metaAccountId = selectedMetaAccountId)
@@ -84,7 +84,7 @@ class SwapFormRouterEntriesTest {
     fun `retry in a standalone form opens a retry visit`() = runTest(UnconfinedTestDispatcher()) {
         visitTracker.onFormCreated(SwapFormDisplay.STANDALONE, SwapEntryPoint.ASSET_DETAILS)
         visitTracker.onProceededToConfirmation()
-        observeEntries(SwapFormDisplay.STANDALONE)
+        launchEntries(SwapFormDisplay.STANDALONE)
         val retry = retry(metaAccountId = selectedMetaAccountId)
 
         deliverRetry(retry)
@@ -95,7 +95,7 @@ class SwapFormRouterEntriesTest {
 
     @Test
     fun `retry without a wallet is applied to the selected wallet`() = runTest(UnconfinedTestDispatcher()) {
-        observeEntries(SwapFormDisplay.TAB)
+        launchEntries(SwapFormDisplay.TAB)
         val retry = retry(metaAccountId = null)
 
         deliverRetry(retry)
@@ -106,7 +106,7 @@ class SwapFormRouterEntriesTest {
 
     @Test
     fun `retry of another wallet sends nothing and keeps the current visit`() = runTest(UnconfinedTestDispatcher()) {
-        observeEntries(SwapFormDisplay.TAB)
+        launchEntries(SwapFormDisplay.TAB)
         visitTracker.onTabShown()
 
         deliverRetry(retry(metaAccountId = otherMetaAccountId))
@@ -118,7 +118,7 @@ class SwapFormRouterEntriesTest {
 
     @Test
     fun `completed swap in the tab form starts a new visit from the swaps tab`() = runTest(UnconfinedTestDispatcher()) {
-        observeEntries(SwapFormDisplay.TAB)
+        launchEntries(SwapFormDisplay.TAB)
         visitTracker.onEntry(SwapEntryPoint.ASSET_DETAILS)
         visitTracker.onProceededToConfirmation()
 
@@ -131,7 +131,7 @@ class SwapFormRouterEntriesTest {
 
     @Test
     fun `standalone form does not take completions`() = runTest(UnconfinedTestDispatcher()) {
-        observeEntries(SwapFormDisplay.STANDALONE)
+        launchEntries(SwapFormDisplay.STANDALONE)
 
         swapCompletions.emit(Unit)
         runCurrent()
@@ -140,15 +140,10 @@ class SwapFormRouterEntriesTest {
         assertEvents()
     }
 
-    /** Subscribes like the ViewModel's `init`: retries refill the form, completions only restart the visit. */
-    private fun TestScope.observeEntries(display: SwapFormDisplay) {
+    private fun TestScope.launchEntries(display: SwapFormDisplay) {
         val routerEntries = SwapFormRouterEntries(swapRouter, selectedAccountUseCase, visitTracker, display)
 
-        routerEntries.observeRetries()
-            .onEach { retry -> appliedRetries += retry }
-            .launchIn(backgroundScope)
-        routerEntries.observeCompletions()
-            .launchIn(backgroundScope)
+        routerEntries.launchIn(backgroundScope) { retry -> appliedRetries += retry }
     }
 
     private suspend fun TestScope.deliverRetry(retry: SwapSettingsPayload.RepeatOperation) {
