@@ -85,6 +85,7 @@ interface ExtrinsicService {
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions = SubmissionOptions(),
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
         formExtrinsic: FormExtrinsicWithOrigin
     ): Result<Flow<ExtrinsicWatchResult<ExtrinsicStatus>>>
 
@@ -92,6 +93,7 @@ interface ExtrinsicService {
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions = SubmissionOptions(),
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
         formExtrinsic: FormExtrinsicWithOrigin
     ): Result<ExtrinsicExecutionResult>
 

@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_api.presentation.model
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import android.os.Parcelable
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
 import kotlinx.parcelize.Parcelize
@@ -45,7 +46,7 @@ data class SwapQuotePayload(
 data class SwapRouteEdgePayload(
     val assetIn: AssetPayload,
     val assetOut: AssetPayload,
-    val exchange: String,
+    val exchangeType: SwapExchangeType,
     val pool: String?,
     val quotedAmount: BigInteger,
     val quote: BigInteger,

@@ -9,10 +9,10 @@ import androidx.room.Update
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Submission
 import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal
-import io.novafoundation.nova.core_db.model.ExchangerAOrderWithStatusLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderWithStatus
 import kotlinx.coroutines.flow.Flow
 
-private const val FIND_ATTEMPT = "SELECT * FROM exchanger_a_orders WHERE metaId = :metaId AND reviewId = :reviewId"
+private const val FIND_ATTEMPT = "SELECT * FROM exchanger_a_orders WHERE metaId = :metaId AND orderAttemptId = :orderAttemptId"
 
 private const val NO_PROVIDER_DEPOSIT = """NOT EXISTS (
     SELECT 1 FROM exchanger_a_order_statuses WHERE orderId = exchanger_a_orders.created_orderId
@@ -26,48 +26,48 @@ abstract class ExchangerAOrderDao {
     open suspend fun runInTransaction(action: suspend () -> Unit) = action()
 
     @Query(FIND_ATTEMPT)
-    abstract suspend fun find(metaId: Long, reviewId: String): ExchangerAOrderLocal?
+    abstract suspend fun find(metaId: Long, orderAttemptId: String): ExchangerAOrderLocal?
 
     @Query(FIND_ATTEMPT)
-    abstract fun observe(metaId: Long, reviewId: String): Flow<ExchangerAOrderLocal?>
-
-    @Transaction
-    @Query(FIND_ATTEMPT)
-    abstract fun observeWithStatus(metaId: Long, reviewId: String): Flow<ExchangerAOrderWithStatusLocal?>
+    abstract fun observe(metaId: Long, orderAttemptId: String): Flow<ExchangerAOrderLocal?>
 
     @Transaction
     @Query(FIND_ATTEMPT)
-    abstract suspend fun findWithStatus(metaId: Long, reviewId: String): ExchangerAOrderWithStatusLocal?
+    abstract fun observeWithStatus(metaId: Long, orderAttemptId: String): Flow<ExchangerAOrderWithStatus?>
+
+    @Transaction
+    @Query(FIND_ATTEMPT)
+    abstract suspend fun findWithStatus(metaId: Long, orderAttemptId: String): ExchangerAOrderWithStatus?
 
     @Transaction
     @Query(
         """SELECT o.* FROM exchanger_a_orders AS o
             LEFT JOIN exchanger_a_order_statuses AS s ON o.created_orderId = s.orderId
             WHERE o.metaId = :metaId AND o.created_orderId IS NOT NULL
-            ORDER BY COALESCE(o.createdAt, s.createdAt, o.reviewed_confirmedAt) DESC, o.reviewId DESC"""
+            ORDER BY COALESCE(o.createdAt, s.createdAt, o.reviewed_confirmedAt) DESC, o.orderAttemptId DESC"""
     )
-    abstract fun observeHistory(metaId: Long): Flow<List<ExchangerAOrderWithStatusLocal>>
+    abstract fun observeHistory(metaId: Long): Flow<List<ExchangerAOrderWithStatus>>
 
     @Query(
-        """SELECT o.metaId, o.reviewId FROM exchanger_a_orders AS o
+        """SELECT o.metaId, o.orderAttemptId FROM exchanger_a_orders AS o
             LEFT JOIN exchanger_a_order_statuses AS s ON o.created_orderId = s.orderId
             WHERE o.created_orderId IS NOT NULL AND (s.state IS NULL OR s.state NOT IN (:finalStates))
             AND (o.submission_state IS NULL OR o.submission_state != 'REJECTED')"""
     )
     abstract suspend fun unfinishedAttempts(finalStates: List<ExchangerAOrderStatusLocal.State>): List<AttemptId>
 
-    data class AttemptId(val metaId: Long, val reviewId: String)
+    data class AttemptId(val metaId: Long, val orderAttemptId: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun saveStatus(status: ExchangerAOrderStatusLocal)
 
     @Query(
         """UPDATE exchanger_a_orders SET submission_state = :newState
-            WHERE metaId = :metaId AND reviewId = :reviewId AND submission_transactionHash = :hash
+            WHERE metaId = :metaId AND orderAttemptId = :orderAttemptId AND submission_transactionHash = :hash
             AND submission_state IN (:fromStates)
             AND $NO_PROVIDER_DEPOSIT"""
     )
-    abstract suspend fun reconcileSubmission(metaId: Long, reviewId: String, hash: String, fromStates: List<Submission.State>, newState: Submission.State)
+    abstract suspend fun reconcileSubmission(metaId: Long, orderAttemptId: String, hash: String, fromStates: List<Submission.State>, newState: Submission.State)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     protected abstract suspend fun insertRow(order: ExchangerAOrderLocal): Long
@@ -83,28 +83,28 @@ abstract class ExchangerAOrderDao {
     protected abstract suspend fun updateRow(order: ExchangerAOrderLocal): Int
 
     @Throws(IllegalStateException::class)
-    suspend fun recordSignedHash(metaId: Long, reviewId: String, signedHash: String) {
-        check(updateSignedSubmission(metaId, reviewId, signedHash, Submission.State.BROADCASTING) == 1) { "Missing external swap submission" }
+    suspend fun recordSignedHash(metaId: Long, orderAttemptId: String, signedHash: String) {
+        check(updateSignedSubmission(metaId, orderAttemptId, signedHash, Submission.State.BROADCASTING) == 1) { "Missing external swap submission" }
     }
 
     @Query(
         """UPDATE exchanger_a_orders SET submission_transactionHash = :signedHash, submission_state = :newState
-            WHERE metaId = :metaId AND reviewId = :reviewId AND submission_state IS NOT NULL AND $NO_PROVIDER_DEPOSIT"""
+            WHERE metaId = :metaId AND orderAttemptId = :orderAttemptId AND submission_state IS NOT NULL AND $NO_PROVIDER_DEPOSIT"""
     )
-    protected abstract suspend fun updateSignedSubmission(metaId: Long, reviewId: String, signedHash: String, newState: Submission.State): Int
+    protected abstract suspend fun updateSignedSubmission(metaId: Long, orderAttemptId: String, signedHash: String, newState: Submission.State): Int
 
     @Throws(IllegalStateException::class)
-    suspend fun updateSubmissionState(metaId: Long, reviewId: String, newState: Submission.State) {
-        check(updateSubmissionStateRow(metaId, reviewId, newState) == 1) { "Missing external swap submission" }
+    suspend fun updateSubmissionState(metaId: Long, orderAttemptId: String, newState: Submission.State) {
+        check(updateSubmissionStateRow(metaId, orderAttemptId, newState) == 1) { "Missing external swap submission" }
     }
 
     @Query(
         """UPDATE exchanger_a_orders SET submission_state =
             CASE WHEN submission_state IN ('SUBMITTED', 'REJECTED') THEN submission_state ELSE :newState END
-            WHERE metaId = :metaId AND reviewId = :reviewId AND submission_state IS NOT NULL"""
+            WHERE metaId = :metaId AND orderAttemptId = :orderAttemptId AND submission_state IS NOT NULL"""
     )
-    protected abstract suspend fun updateSubmissionStateRow(metaId: Long, reviewId: String, newState: Submission.State): Int
+    protected abstract suspend fun updateSubmissionStateRow(metaId: Long, orderAttemptId: String, newState: Submission.State): Int
 
-    @Query("DELETE FROM exchanger_a_orders WHERE metaId = :metaId AND reviewId = :reviewId AND created_orderId IS NULL")
-    abstract suspend fun deletePendingAttempt(metaId: Long, reviewId: String)
+    @Query("DELETE FROM exchanger_a_orders WHERE metaId = :metaId AND orderAttemptId = :orderAttemptId AND created_orderId IS NULL")
+    abstract suspend fun deletePendingAttempt(metaId: Long, orderAttemptId: String)
 }

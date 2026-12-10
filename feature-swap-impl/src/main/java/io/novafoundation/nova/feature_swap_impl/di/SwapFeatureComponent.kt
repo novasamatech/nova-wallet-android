@@ -18,6 +18,7 @@ import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.di.Swa
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.di.SwapExecutionComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.fee.di.SwapFeeComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.history.di.SwapHistoryComponent
+import io.novafoundation.nova.feature_swap_impl.presentation.history.details.di.SwapHistoryDetailsComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.main.di.SwapMainSettingsComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.options.di.SwapOptionsComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.route.di.SwapRouteComponent
@@ -49,6 +50,8 @@ interface SwapFeatureComponent : SwapFeatureApi {
     fun swapFee(): SwapFeeComponent.Factory
 
     fun swapHistory(): SwapHistoryComponent.Factory
+
+    fun swapHistoryDetails(): SwapHistoryDetailsComponent.Factory
 
     fun swapExecution(): SwapExecutionComponent.Factory
 

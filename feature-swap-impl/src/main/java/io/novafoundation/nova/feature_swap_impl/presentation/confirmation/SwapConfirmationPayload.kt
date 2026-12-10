@@ -8,4 +8,5 @@ import kotlinx.parcelize.Parcelize
 class SwapConfirmationPayload(
     val operation: SwapOperationPayload,
     val orderAttemptId: String,
+    val swapId: String,
 ) : Parcelable

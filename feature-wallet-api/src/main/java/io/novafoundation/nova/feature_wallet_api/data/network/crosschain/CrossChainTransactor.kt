@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_wallet_api.data.network.crosschain
 
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicExecutionResult
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.model.Fee
@@ -23,7 +24,8 @@ interface CrossChainTransactor {
     suspend fun performTransfer(
         configuration: CrossChainTransferConfiguration,
         transfer: AssetTransferBase,
-        crossChainFee: Balance
+        crossChainFee: Balance,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
     ): Result<ExtrinsicSubmission>
 
     suspend fun requiredRemainingAmountAfterTransfer(configuration: CrossChainTransferConfiguration): Balance
@@ -36,6 +38,7 @@ interface CrossChainTransactor {
         configuration: CrossChainTransferConfiguration,
         transfer: AssetTransferBase,
         onOriginExecuted: suspend (ExtrinsicExecutionResult) -> Unit = {},
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
     ): Result<Balance>
 
     suspend fun supportsXcmExecute(

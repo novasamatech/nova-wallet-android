@@ -1,6 +1,9 @@
 package io.novafoundation.nova.feature_swap_impl.data
 
 import io.novafoundation.nova.common.data.storage.Preferences
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.test_shared.whenever
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,12 +26,22 @@ class SwapTermsPreferencesTest {
             }
         }
         val terms = SwapTermsPreferences(storage)
-        assertFalse(terms.isAccepted("provider-a"))
+        assertFalse(terms.isAccepted(SwapExchangeType.EXCHANGER_A))
 
-        terms.markAccepted("provider-a")
+        terms.markAccepted(SwapExchangeType.EXCHANGER_A)
+        assertEquals(mapOf("swap.terms.accepted.exchanger-a" to true), values)
 
         val reopened = SwapTermsPreferences(storage)
-        assertTrue(reopened.isAccepted("provider-a"))
-        assertFalse(reopened.isAccepted("provider-b"))
+        assertTrue(reopened.isAccepted(SwapExchangeType.EXCHANGER_A))
+        assertFalse(reopened.isAccepted(SwapExchangeType.HYDRATION))
+    }
+
+    @Test
+    fun `existing ChangeNOW acceptance remains readable after typing the exchange`() {
+        val storage = mock(Preferences::class.java)
+        whenever(storage.getBoolean("swap.terms.accepted.exchanger-a", false)).thenReturn(true)
+        val terms = SwapTermsPreferences(storage)
+
+        assertTrue(terms.isAccepted(SwapExchangeType.EXCHANGER_A))
     }
 }

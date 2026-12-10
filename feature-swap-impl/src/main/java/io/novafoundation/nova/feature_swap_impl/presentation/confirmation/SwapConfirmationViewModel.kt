@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.confirmation
 
+import android.util.Log
+import io.novafoundation.nova.common.utils.LOG_TAG
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.analytics.SwapStage
@@ -56,6 +58,8 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrderInt
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrderState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.WatchOnlySwapOrderException
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapPreparationInteractor
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepReference
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapDustCheckFee
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
@@ -139,6 +143,7 @@ class SwapConfirmationViewModel(
     private val usdRateRepository: UsdRateRepository,
     private val termsPreferences: SwapTermsPreferences,
     private val orderInteractor: ExternalSwapOrderInteractor,
+    private val preparationInteractor: SwapPreparationInteractor,
 ) : BaseViewModel(),
     Retriable by operationLoader,
     ExternalActions by externalActions,
@@ -147,6 +152,8 @@ class SwapConfirmationViewModel(
     ExtrinsicNavigationWrapper by extrinsicNavigationWrapper {
 
     private val swapFlowScope = viewModelScope
+
+    private val swapId = confirmationPayload.swapId
 
     private val operationPayload = confirmationPayload.operation
 
@@ -334,11 +341,10 @@ class SwapConfirmationViewModel(
         val action = quote.confirmationAction(agreedForReview.value, termsPreferences, regionUnavailable = regionUnavailable.value)
         if (action.buttonState(operationLoader.loading.value, _validationInProgress.value || updatingQuote.value, order) != ButtonState.NORMAL) return
 
-        // TODO(NW-2529): With mixed routes, keep SHOW_TERMS and CREATE_SWAP_OPERATION here and open Swap Execution for the prepared operation.
         when (action) {
             SwapConfirmationAction.SHOW_TERMS -> showTermsEvent.sendEvent()
-            SwapConfirmationAction.SUBMIT_DEPOSIT -> validateSwap(::submitExternalDeposit)
-            SwapConfirmationAction.EXECUTE -> validateSwap(::executeSwap)
+            SwapConfirmationAction.SUBMIT_DEPOSIT -> validateSwap(::prepareAndExecute)
+            SwapConfirmationAction.EXECUTE -> validateSwap(::prepareAndExecute)
             SwapConfirmationAction.UNAVAILABLE -> Unit
         }
     }
@@ -390,7 +396,34 @@ class SwapConfirmationViewModel(
         return formattedAmount.withTokenSymbol(symbol)
     }
 
-    private fun submitExternalDeposit(validPayload: SwapPayload) = launchUnit {
+    internal fun prepareAndExecute(validPayload: SwapPayload) = launchUnit {
+        _validationInProgress.value = true
+        try {
+            // TODO(NW-2529): With mixed routes, remove prepare() and let the domain choose where to start the swap.
+            // Call startSwap() here only for a single on-chain step. For multi-step routes and all ChangeNOW swaps,
+            // open Execution with the confirmed operation without creating a history entry or submitting a deposit here.
+            preparationInteractor.prepare(
+                swapId = swapId,
+                metaAccountId = operationPayload.metaAccountId,
+                quote = validPayload.swapQuote,
+                fee = validPayload.fee,
+                slippage = validPayload.slippage
+            )
+            if (validPayload.swapQuote.hasExternalStep) submitExternalDeposit(validPayload) else executeSwap(validPayload)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (!shouldIgnore(error)) {
+                Log.e(LOG_TAG, "Failed to prepare confirmed swap", error)
+                analyticsService.track(AnalyticsEvent.SwapFailed(error.toSwapFailureReason()))
+                showError(resourceManager.getString(R.string.swap_order_submission_error))
+            }
+        } finally {
+            _validationInProgress.value = false
+        }
+    }
+
+    private suspend fun submitExternalDeposit(validPayload: SwapPayload) {
         confirmed = true
         trackSwapConfirmed()
         _validationInProgress.value = true
@@ -399,6 +432,7 @@ class SwapConfirmationViewModel(
             val result = orderInteractor.submitDeposit(
                 metaAccountId = operationPayload.metaAccountId,
                 attemptId = orderAttemptId,
+                step = SwapStepReference(swapId, validPayload.swapQuote.quotedPath.path.lastIndex.toString()),
                 quote = validPayload.swapQuote,
                 reviewedLimit = validPayload.reviewedSwapLimit(),
                 fee = validPayload.fee.initialSubmissionFee,
@@ -419,21 +453,21 @@ class SwapConfirmationViewModel(
         }
     }
 
-    private fun executeSwap(validPayload: SwapPayload) = launchUnit {
+    private suspend fun executeSwap(validPayload: SwapPayload) {
         confirmed = true
 
         trackSwapConfirmed()
 
         if (swapInteractor.isDeepSwapAvailable(operationPayload.metaAccountId)) {
             val operation = operationMapper.toPayload(validPayload.toSwapState(), operationPayload.metaAccountId, operationPayload.returnToTab)
-            swapRouter.openSwapExecution(SwapExecutionPayload.OnChain(operation))
+            swapRouter.openSwapExecution(SwapExecutionPayload.OnChain(operation = operation, swapId = swapId))
         } else {
             executeFirstSwapStep(validPayload.fee)
         }
     }
 
     private suspend fun executeFirstSwapStep(fee: SwapFee) {
-        swapInteractor.submitFirstSwapStep(fee)
+        swapInteractor.submitFirstSwapStep(swapId, operationPayload.metaAccountId, fee)
             .onSuccess {
                 _validationInProgress.value = false
 

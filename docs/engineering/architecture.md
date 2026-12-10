@@ -27,13 +27,17 @@ Check `settings.gradle` for actual module names rather than relying on old modul
 
 ## Repository models
 
-Map Room entities and remote DTOs to domain values in the repository implementation or its data-layer mapper.
-Reuse a domain model that fits the operation, or define one with the fields and states its callers need.
-Keep storage and wire types in the data layer, including types nested inside repository parameters and results.
-For a persisted API status, map the wire value to a local enum before writing to Room. Keep the database
-encoding stable when the API changes and define how an unrecognized status is handled at the boundary.
-For a write, accept the domain identity and values the caller is saving. For example,
-`GiftsRepository` reads a `GiftLocal` as a `Gift` and updates its status with the gift ID and `Gift.Status`.
+Repositories or data-layer mappers convert Room/DTO values into domain models. Reuse existing domain models;
+keep storage/wire types in data, including nested repository parameter/result types. Persist local enums,
+not API statuses, with stable encoding and explicit unknown-value handling.
+Writes accept domain identity/values; `GiftsRepository` maps `GiftLocal` to `Gift` and updates by ID/status.
+
+JSON-backed Room fields use typed local models and registered `@TypeConverter`s in `core-db`, never raw JSON strings or repository serialization.
+
+Name composite Room query/relationship models `…Join`, `Joined…` or `…With…`, without `Local`, following
+[OperationJoin](../../core-db/src/main/java/io/novafoundation/nova/core_db/model/operation/OperationJoin.kt) or
+[AssetWithToken](../../core-db/src/main/java/io/novafoundation/nova/core_db/model/AssetWithToken.kt). Stored entities retain `Local`.
+This rule does not rename other local aggregates.
 
 ## Dependency injection
 

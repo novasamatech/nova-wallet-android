@@ -65,7 +65,7 @@ class SwapOperationPayloadMapper @Inject constructor(
                     SwapRouteEdgePayload(
                         assetIn = it.edge.from.toAssetPayload(),
                         assetOut = it.edge.to.toAssetPayload(),
-                        exchange = it.edge.exchangeId,
+                        exchangeType = it.edge.exchangeType,
                         pool = it.edge.poolId?.identifier,
                         quotedAmount = it.quotedAmount,
                         quote = it.quote,
@@ -89,7 +89,7 @@ class SwapOperationPayloadMapper @Inject constructor(
     suspend fun fromPayload(payload: SwapOperationPayload, scope: CoroutineScope): SwapState {
         val snapshot = payload.quote
         val route = swapService.resolveRoute(
-            snapshot.route.map { SwapRouteEdgeId(it.assetIn.fullChainAssetId, it.assetOut.fullChainAssetId, it.exchange, it.pool) },
+            snapshot.route.map { SwapRouteEdgeId(it.assetIn.fullChainAssetId, it.assetOut.fullChainAssetId, it.exchangeType, it.pool) },
             scope
         )
         val direction = snapshot.direction.mapFromModel()

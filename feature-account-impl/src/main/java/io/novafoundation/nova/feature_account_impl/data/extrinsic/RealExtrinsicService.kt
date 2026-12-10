@@ -138,10 +138,19 @@ class RealExtrinsicService(
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
         formExtrinsic: FormExtrinsicWithOrigin
     ): Result<Flow<ExtrinsicWatchResult<ExtrinsicStatus>>> = runCatching {
         val singleSubmission = buildSubmissionExtrinsic(chain, origin, formExtrinsic, submissionOptions)
 
+        submissionCallbacks?.onBeforeBroadcast(
+            ExtrinsicSubmission(
+                singleSubmission.extrinsic.extrinsicHex.extrinsicHash(),
+                singleSubmission.submissionOrigin,
+                singleSubmission.callExecutionType,
+                singleSubmission.submissionHierarchy,
+            )
+        )
         rpcCalls.submitAndWatchExtrinsic(chain.id, singleSubmission.extrinsic)
             .map { ExtrinsicWatchResult(it, singleSubmission.submissionHierarchy) }
             .takeWhileInclusive { !it.status.terminal }
@@ -151,9 +160,10 @@ class RealExtrinsicService(
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
         formExtrinsic: FormExtrinsicWithOrigin
     ): Result<ExtrinsicExecutionResult> {
-        return submitAndWatchExtrinsic(chain, origin, submissionOptions, formExtrinsic)
+        return submitAndWatchExtrinsic(chain, origin, submissionOptions, submissionCallbacks, formExtrinsic)
             .awaitInBlock()
             .map { determineExtrinsicOutcome(it, chain) }
     }

@@ -2,6 +2,7 @@ package io.novafoundation.nova.feature_wallet_api.domain.interfaces
 
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicExecutionResult
 
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransferBase
@@ -51,7 +52,11 @@ interface CrossChainTransfersUseCase {
         cachingScope: CoroutineScope?
     ): CrossChainTransferFee
 
-    suspend fun ExtrinsicService.performTransferOfExactAmount(transfer: AssetTransferBase, computationalScope: CoroutineScope): Result<ExtrinsicSubmission>
+    suspend fun ExtrinsicService.performTransferOfExactAmount(
+        transfer: AssetTransferBase,
+        computationalScope: CoroutineScope,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
+    ): Result<ExtrinsicSubmission>
 
     /**
      * @return result of actual received balance on destination
@@ -59,7 +64,8 @@ interface CrossChainTransfersUseCase {
     suspend fun ExtrinsicService.performTransferAndTrackTransfer(
         transfer: AssetTransferBase,
         computationalScope: CoroutineScope,
-        onOriginExecuted: suspend (ExtrinsicExecutionResult) -> Unit = {}
+        onOriginExecuted: suspend (ExtrinsicExecutionResult) -> Unit = {},
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
     ): Result<Balance>
 
     suspend fun maximumExecutionTime(

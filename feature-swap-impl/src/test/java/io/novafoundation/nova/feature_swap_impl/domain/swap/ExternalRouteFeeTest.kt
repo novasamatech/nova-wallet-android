@@ -1,5 +1,24 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import io.novafoundation.nova.core_db.model.SwapLocal
+import io.novafoundation.nova.core_db.model.SwapStepLocal
+import io.novafoundation.nova.core_db.model.SwapExchangeTypeLocal
+import io.novafoundation.nova.core_db.model.SwapStepExecutionLocal
+import io.novafoundation.nova.core_db.model.SwapRouteEdgeLocal
+import io.novafoundation.nova.core_db.model.AssetAndChainId
+import io.novafoundation.nova.core_db.model.SwapWithDetails
+import io.novafoundation.nova.feature_swap_impl.data.SwapSource
+import io.novafoundation.nova.feature_swap_impl.data.repository.SwapExecutionRepository
+import io.novafoundation.nova.feature_swap_impl.data.repository.SwapTransactionHistoryMapper
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapExecutionJournalFactory
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
+import io.novafoundation.nova.feature_account_api.data.signer.CallExecutionType
+import io.novafoundation.nova.feature_account_api.data.signer.SubmissionHierarchy
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionCorrection
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
+import java.io.IOException
+import kotlinx.coroutines.flow.toList
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_impl.domain.TestComputationalCache
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.AssetExchange
 import android.util.Log
@@ -15,6 +34,7 @@ import io.novafoundation.nova.feature_account_api.data.signer.SignerProvider
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationDisplayData
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionObserver
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee.SwapSegment.SegmentNetFlow
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperationArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperationSubmissionArgs
@@ -53,6 +73,7 @@ import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.repository.ChainStateRepository
 import io.novafoundation.nova.test_shared.any
+import io.novafoundation.nova.test_shared.whenever
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.runBlocking
@@ -220,9 +241,93 @@ class ExternalRouteFeeTest {
         assertEquals(reserve, result.additionalMaxAmountDeduction)
         assertEquals(path.map { it.quotedSwapEdge.edge.routeId() }, result.route)
         assertEquals(deposit.submissionFee, result.allBasicFees().last())
-        assertTrue(service.submitFirstSwapStep(result).isFailure)
-        val failure = service.swap(result).single() as SwapProgress.Failure
+        val observer = mock(SwapExecutionObserver::class.java)
+        assertTrue(service.submitFirstSwapStep(result, observer).isFailure)
+        val failure = service.swap(result, observer).single() as SwapProgress.Failure
         assertEquals(3, failure.attemptedStep.index)
+    }
+
+    @Test
+    fun `failed signed hash persistence prevents broadcast and preserves the prepared swap`() = runBlocking {
+        verifyPersistenceFailure(hashWriteFails = true)
+    }
+
+    @Test
+    fun `error after broadcast preserves signed unknown attempt and prevents another submission`() = runBlocking {
+        verifyPersistenceFailure(hashWriteFails = false)
+    }
+
+    private suspend fun verifyPersistenceFailure(hashWriteFails: Boolean) {
+        val swapSource = mock(SwapSource::class.java)
+        val historyMapper = mock(SwapTransactionHistoryMapper::class.java)
+        val executionRepository = SwapExecutionRepository(swapSource = swapSource, transactionHistoryMapper = historyMapper)
+        val journalFactory = SwapExecutionJournalFactory(executionRepository)
+        val hierarchy = mock(SubmissionHierarchy::class.java)
+        val savedSwap = SwapLocal(
+            metaId = 7,
+            id = "swap",
+            amountIn = "10",
+            estimatedAmountOut = "10",
+            createdAt = 1,
+            requestedAmount = "10",
+            specifiedIn = true,
+            slippage = 0.01,
+            confirmedFees = emptyList(),
+        )
+        val route = listOf(
+            SwapRouteEdgeLocal(
+                exchangeType = SwapExchangeTypeLocal.HYDRATION,
+                assetIn = AssetAndChainId(chainId = "hub", assetId = 0),
+                assetOut = AssetAndChainId(chainId = "hub", assetId = 1),
+                poolId = null,
+            )
+        )
+        var savedStep = SwapStepLocal(swapId = "swap", id = "0", position = 0, type = SwapStepLocal.Type.ON_CHAIN, route = route)
+        whenever(swapSource.findSwap("swap")).thenAnswer { SwapWithDetails(swap = savedSwap, steps = listOf(savedStep), orderLinks = emptyList()) }
+        whenever(swapSource.findStepBySession(any(), any())).thenAnswer {
+            savedStep.takeIf { step -> step.execution?.sessionId == it.getArgument<String>(1) }
+        }
+        doAnswer {
+            check(savedStep == it.getArgument<SwapStepLocal>(0))
+            savedStep = it.getArgument(1)
+            null
+        }.`when`(swapSource).updateExecution(any(), any())
+        doAnswer {
+            if (hashWriteFails) throw IOException("Storage unavailable")
+            check(savedStep == it.getArgument<SwapStepLocal>(0))
+            savedStep = it.getArgument(1)
+            null
+        }.`when`(swapSource).saveSubmission(any(), any(), any())
+        whenever(historyMapper.pendingOperations(org.mockito.ArgumentMatchers.anyLong(), any(), any(), any())).thenReturn(emptyList())
+        val baseOperation = mock(AtomicSwapOperation::class.java)
+        val display = AtomicOperationDisplayData.Transfer(dot.fullId, usdt.fullId, Balance.TEN)
+        val limit = SwapLimit.SpecifiedIn(Balance.TEN, Balance.TEN, Balance.ONE)
+        val assetIn = dot.fullId
+        val assetOut = usdt.fullId
+        whenever(baseOperation.assetIn).thenReturn(assetIn)
+        whenever(baseOperation.assetOut).thenReturn(assetOut)
+        whenever(baseOperation.estimatedSwapLimit).thenReturn(limit)
+        whenever(baseOperation.constructDisplayData(any())).thenReturn(display)
+        var broadcasts = 0
+        val operation = object : AtomicSwapOperation by baseOperation {
+            override suspend fun execute(args: AtomicSwapOperationSubmissionArgs): Result<SwapExecutionCorrection> {
+                args.submissionCallbacks!!.onBeforeBroadcast(ExtrinsicSubmission("signed-hash", origin, CallExecutionType.IMMEDIATE, hierarchy))
+                broadcasts++
+                return Result.failure(IOException("Outcome unavailable"))
+            }
+        }
+        val segmentFee = SubmissionOnlyAtomicSwapOperationFee(SubstrateFee(Balance.ONE, origin, dot))
+        val segment = SwapFee.SwapSegment(segmentFee, operation, SegmentNetFlow(Balance.TEN, Balance.TEN, Balance.ONE))
+        val fee = SwapFee(listOf(segment), SubstrateFeeBase(Balance.ZERO, dot), SwapMaxAdditionalAmountDeduction(Balance.ZERO), emptyList())
+        val progress = mockStatic(Log::class.java).use { service.swap(fee, journalFactory.create("swap", 7)).toList() }
+        assertTrue(progress.last() is SwapProgress.Failure)
+        assertEquals(if (hashWriteFails) 0 else 1, broadcasts)
+        val expectedState = if (hashWriteFails) SwapStepExecutionLocal.State.NOT_SUBMITTED else SwapStepExecutionLocal.State.SUBMISSION_UNKNOWN
+        assertEquals(expectedState, savedStep.execution?.state)
+        assertEquals(if (hashWriteFails) null else "signed-hash", savedStep.execution?.signedHash)
+        if (!hashWriteFails) {
+            assertTrue(runCatching { executionRepository.start("swap", 7, 0, segment, limit) }.isFailure)
+        }
     }
 
     private suspend fun prepareChains() {
@@ -263,7 +368,7 @@ class ExternalRouteFeeTest {
         val toId = to.fullId
         `when`(edge.from).thenReturn(fromId)
         `when`(edge.to).thenReturn(toId)
-        `when`(edge.exchangeId).thenReturn("chain")
+        `when`(edge.exchangeType).thenReturn(SwapExchangeType.HYDRATION)
         `when`(edge.beginOperation(any())).thenReturn(operation)
         `when`(operation.assetIn).thenReturn(fromId)
         `when`(operation.estimatedSwapLimit).thenReturn(SwapLimit.SpecifiedIn(Balance.TEN, Balance.TEN, Balance.TEN))

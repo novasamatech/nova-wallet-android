@@ -17,6 +17,7 @@ import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepos
 import io.novafoundation.nova.feature_account_api.presenatation.account.wallet.WalletUiUseCase
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
 import io.novafoundation.nova.feature_account_api.presenatation.navigation.ExtrinsicNavigationWrapper
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapPreparationInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
@@ -69,6 +70,7 @@ class SwapConfirmationModule {
         usdRateRepository: UsdRateRepository,
         termsPreferences: SwapTermsPreferences,
         orderInteractor: ExternalSwapOrderInteractor,
+        preparationInteractor: SwapPreparationInteractor,
     ): ViewModel {
         return SwapConfirmationViewModel(
             swapRouter = swapRouter,
@@ -95,6 +97,7 @@ class SwapConfirmationModule {
             usdRateRepository = usdRateRepository,
             termsPreferences = termsPreferences,
             orderInteractor = orderInteractor,
+            preparationInteractor = preparationInteractor,
         )
     }
 

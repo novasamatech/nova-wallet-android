@@ -4,7 +4,6 @@ import io.novafoundation.nova.common.presentation.AssetIconProvider
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.feature_account_api.data.mappers.mapChainToUi
 import io.novafoundation.nova.feature_account_api.presenatation.chain.getAssetIconOrFallback
-import io.novafoundation.nova.feature_swap_api.presentation.history.SwapHistoryDetailsModel
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountModel
 import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetView
@@ -17,8 +16,8 @@ import io.novafoundation.nova.feature_swap_impl.presentation.history.SwapHistory
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.ExternalSwapExecutionFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Content
-import io.novafoundation.nova.feature_swap_api.presentation.history.SwapHistoryDetailsModel.Action
-import io.novafoundation.nova.feature_swap_api.presentation.history.SwapHistoryDetailsModel.Row
+import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsModel.Action
+import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsModel.Row
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.TokenConfig
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain

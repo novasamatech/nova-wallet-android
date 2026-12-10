@@ -1,6 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.common.route
 
-import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_core_api.data.paths.model.PathRoughFeeEstimation
@@ -61,7 +61,7 @@ class SwapRouteFormatterTest {
             `when`(edge.from).thenReturn(FullChainAssetId(from, 0))
             `when`(edge.to).thenReturn(FullChainAssetId(to, 1))
             if (externalDeposit && index == chainIds.size - 2) {
-                `when`(edge.exchangeId).thenReturn(ExchangerAAssetExchange.EXCHANGE_ID)
+                `when`(edge.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
             }
             QuotedEdge(BigInteger.ONE, BigInteger.ONE, edge)
         }

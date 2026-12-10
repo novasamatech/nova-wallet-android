@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.common.state
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.common.utils.Fraction.Companion.fractions
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFee
@@ -191,7 +192,7 @@ class SwapOperationPayloadMapperTest {
         val outputId = output.fullId
         `when`(edge.from).thenReturn(inputId)
         `when`(edge.to).thenReturn(outputId)
-        `when`(edge.exchangeId).thenReturn("asset-conversion")
+        `when`(edge.exchangeType).thenReturn(SwapExchangeType.ASSET_CONVERSION)
         `when`(operation.assetIn).thenReturn(inputId)
         `when`(operation.assetOut).thenReturn(outputId)
     }

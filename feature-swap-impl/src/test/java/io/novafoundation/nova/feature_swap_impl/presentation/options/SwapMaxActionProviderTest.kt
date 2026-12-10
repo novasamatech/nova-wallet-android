@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.options
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_impl.domain.roundMaxDown
 
 import io.novafoundation.nova.common.view.input.DecimalInputConstraints
@@ -204,7 +205,7 @@ class SwapMaxActionProviderTest {
         val edge = mock(SwapGraphEdge::class.java)
         `when`(edge.from).thenReturn(inputId)
         `when`(edge.to).thenReturn(outputId)
-        `when`(edge.exchangeId).thenReturn("swap")
+        `when`(edge.exchangeType).thenReturn(SwapExchangeType.HYDRATION)
         `when`(edge.poolId).thenReturn(poolId)
         val path = QuotedPath(
             direction = SwapDirection.SPECIFIED_IN,
@@ -280,7 +281,7 @@ class SwapMaxActionProviderTest {
 
         val submissionFee = mock(SubmissionFeeWithLabel::class.java)
         `when`(submissionFee.asset).thenReturn(feeAsset)
-        val route = listOf(SwapRouteEdgeId(inputId, outputId, "swap", pool))
+        val route = listOf(SwapRouteEdgeId(inputId, outputId, SwapExchangeType.HYDRATION, pool))
         val deduction = SwapMaxAdditionalAmountDeduction(BigInteger.valueOf(reserve))
 
         return mock(SwapFee::class.java).also {

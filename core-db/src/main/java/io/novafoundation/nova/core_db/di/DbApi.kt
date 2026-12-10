@@ -28,6 +28,7 @@ import io.novafoundation.nova.core_db.dao.MultisigOperationsDao
 import io.novafoundation.nova.core_db.dao.NftDao
 import io.novafoundation.nova.core_db.dao.NodeDao
 import io.novafoundation.nova.core_db.dao.OperationDao
+import io.novafoundation.nova.core_db.dao.SwapDao
 import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
 import io.novafoundation.nova.core_db.dao.PhishingAddressDao
 import io.novafoundation.nova.core_db.dao.PhishingSitesDao
@@ -72,6 +73,8 @@ interface DbApi {
     fun provideAssetDao(): AssetDao
 
     fun provideOperationDao(): OperationDao
+
+    fun provideSwapDao(): SwapDao
 
     fun provideExchangerAOrderDao(): ExchangerAOrderDao
 

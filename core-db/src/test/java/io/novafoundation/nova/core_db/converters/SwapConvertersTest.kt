@@ -1,0 +1,57 @@
+package io.novafoundation.nova.core_db.converters
+
+import com.google.gson.Gson
+import com.google.gson.JsonParser
+import io.novafoundation.nova.core_db.model.AssetAndChainId
+import io.novafoundation.nova.core_db.model.SwapExchangeTypeLocal
+import io.novafoundation.nova.core_db.model.SwapFeeLocal
+import io.novafoundation.nova.core_db.model.SwapRouteEdgeLocal
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SwapConvertersTest {
+
+    private val gson = Gson()
+
+    private val converters = SwapConverters(gson)
+
+    private val jsonParser = JsonParser()
+
+    @Test
+    fun `route JSON preserves ordered edges and pools without asset metadata`() {
+        val json = """[
+            {"exchangeType":"HYDRATION","assetIn":{"chainId":"hydra","assetId":0},
+             "assetOut":{"chainId":"hydra","assetId":1},"poolId":"omnipool"},
+            {"exchangeType":"CROSS_CHAIN","assetIn":{"chainId":"hydra","assetId":1},
+             "assetOut":{"chainId":"hub","assetId":0}}
+        ]"""
+        val route = converters.toRoute(json)
+
+        assertEquals(listOf(SwapExchangeTypeLocal.HYDRATION, SwapExchangeTypeLocal.CROSS_CHAIN), route.map { it.exchangeType })
+        assertEquals(AssetAndChainId(chainId = "hub", assetId = 0), route.last().assetOut)
+        assertEquals("omnipool", route.first().poolId)
+        assertEquals(jsonParser.parse(json), jsonParser.parse(converters.fromRoute(route)))
+        assertEquals(emptyList<SwapRouteEdgeLocal>(), converters.toRoute("[]"))
+    }
+
+    @Test
+    fun `fees preserve large plank values kind and signing identity`() {
+        val json = """[{"segmentIndex":2,"asset":{"chainId":"hub","assetId":0},
+            "amountInPlanks":"123456789012345678901234567890","kind":"SUBMISSION",
+            "executingAccount":"executor","signingAccount":"signer"}]"""
+        val fees = converters.toFees(json)
+
+        assertEquals("123456789012345678901234567890", fees.single().amountInPlanks)
+        assertEquals(SwapFeeLocal.Kind.SUBMISSION, fees.single().kind)
+        assertEquals("signer", fees.single().signingAccount)
+        assertEquals(jsonParser.parse(json), jsonParser.parse(converters.fromFees(fees)))
+        assertEquals(emptyList<SwapFeeLocal>(), converters.toFees("[]"))
+    }
+
+    @Test
+    fun `malformed JSON is not silently converted to an empty route or fees`() {
+        assertTrue(runCatching { converters.toRoute("{") }.isFailure)
+        assertTrue(runCatching { converters.toFees("{") }.isFailure)
+    }
+}

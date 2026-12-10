@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.assetExchange.hydraDx
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.common.data.network.runtime.binding.bindNumber
 import io.novafoundation.nova.common.utils.Modules
 import io.novafoundation.nova.common.utils.atLeastZero
@@ -265,7 +266,7 @@ internal class HydraDxAssetExchange(
         private val sourceQuotableEdge: HydraDxSourceEdge,
     ) : OnChainSwapEdge, HydraDxQuotableEdge by sourceQuotableEdge, NovaFeeChargingSwapEdge {
 
-        override val exchangeId: String = "hydration"
+        override val exchangeType: SwapExchangeType = SwapExchangeType.HYDRATION
 
         override val poolId: SwapPoolId
             get() = sourceQuotableEdge.poolId
@@ -442,6 +443,7 @@ internal class HydraDxAssetExchange(
         ): Result<ExtrinsicExecutionResult> {
             return swapHost.extrinsicService().submitExtrinsicAndAwaitExecution(
                 chain = chain,
+                submissionCallbacks = args.submissionCallbacks,
                 origin = metaAccountId?.let(TransactionOrigin::WalletWithId) ?: TransactionOrigin.SelectedWallet,
                 submissionOptions = ExtrinsicService.SubmissionOptions(
                     batchMode = BatchMode.BATCH_ALL,

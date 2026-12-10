@@ -8,15 +8,14 @@ import io.novafoundation.nova.feature_swap_api.domain.model.ReQuoteTrigger
 import io.novafoundation.nova.feature_swap_api.domain.model.SlippageConfig
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFeeArgs
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgress
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmissionResult
 import io.novafoundation.nova.feature_swap_api.domain.model.allBasicFees
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapService
 import io.novafoundation.nova.feature_swap_impl.data.network.blockhain.updaters.SwapUpdateSystemFactory
 import io.novafoundation.nova.feature_swap_impl.domain.swap.PriceImpactThresholds
 import io.novafoundation.nova.feature_swap_impl.domain.SwapInputReserve
+import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationSystem
 import io.novafoundation.nova.feature_swap_impl.domain.validation.availableSlippage
 import io.novafoundation.nova.feature_swap_impl.domain.validation.canPayAllFees
@@ -49,8 +48,6 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.onEach
-import io.novafoundation.nova.feature_wallet_api.domain.interfaces.ShowReceivedAssetUseCase
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 
@@ -62,7 +59,6 @@ class SwapInteractor internal constructor(
     private val swapInputReserve: SwapInputReserve,
     private val assetsValidationContextFactory: AssetsValidationContext.Factory,
     private val canReceiveAssetOutValidationFactory: CanReceiveAssetOutValidationFactory,
-    private val showReceivedAssetUseCase: ShowReceivedAssetUseCase,
 ) {
 
     fun amountInputConstraints(pay: Chain.Asset?, receive: Chain.Asset?, scope: CoroutineScope) =
@@ -121,24 +117,6 @@ class SwapInteractor internal constructor(
         return swapService.quote(quoteArgs, computationalScope)
     }
 
-    suspend fun executeSwap(calculatedFee: SwapFee): Flow<SwapProgress> {
-        return swapService.swap(calculatedFee)
-            .onEach { progress -> if (progress is SwapProgress.Done) showAssetOut(calculatedFee) }
-    }
-
-    suspend fun submitFirstSwapStep(calculatedFee: SwapFee): Result<SwapSubmissionResult> {
-        return swapService.submitFirstSwapStep(calculatedFee)
-            .onSuccess { showAssetOut(calculatedFee) }
-    }
-
-    /**
-     * A swap always delivers to the user's own account, so the token being bought has to be visible
-     * afterwards - including when it is one the user had hidden before deciding to buy it.
-     */
-    private suspend fun showAssetOut(calculatedFee: SwapFee) {
-        showReceivedAssetUseCase.onOwnFundsReceivedBySelectedWallet(calculatedFee.segments.last().operation.assetOut)
-    }
-
     suspend fun warmUpSwapCommonlyUsedChains(computationalScope: CoroutineScope) {
         swapService.warmUpCommonChains(computationalScope)
     }
@@ -155,11 +133,7 @@ class SwapInteractor internal constructor(
         return swapService.runSubscriptions(metaAccount)
     }
 
-    suspend fun isDeepSwapAvailable(metaAccountId: Long? = null): Boolean {
-        return swapService.isDeepSwapAllowed(metaAccountId)
-    }
-
-    fun validationSystem(metaAccountId: Long): SwapValidationSystem {
+    fun validationSystem(metaAccountId: Long, acknowledged: Set<SwapValidationFailure> = emptySet()): SwapValidationSystem {
         val assetsValidationContext = assetsValidationContextFactory.create(metaAccountId)
         val sharedQuoteValidationRetriever = SharedQuoteValidationRetriever(swapService, assetsValidationContext, metaAccountId)
 
@@ -194,11 +168,11 @@ class SwapInteractor internal constructor(
 
             sufficientBalanceConsideringConsumersValidation(assetsValidationContext, swapInputReserve)
 
-            swapSmallRemainingBalance(assetsValidationContext)
+            swapSmallRemainingBalance(assetsValidationContext, acknowledged)
 
             sufficientAmountOutToStayAboveED(assetsValidationContext)
 
-            priceImpactValidation(priceImpactThresholds)
+            priceImpactValidation(priceImpactThresholds, acknowledged)
         }
     }
 }

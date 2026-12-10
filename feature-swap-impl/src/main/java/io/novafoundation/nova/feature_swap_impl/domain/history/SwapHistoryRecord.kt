@@ -1,0 +1,74 @@
+package io.novafoundation.nova.feature_swap_impl.domain.history
+
+import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
+import java.math.BigDecimal
+
+data class SwapHistoryRecord(
+    val id: SwapHistoryItemId,
+    val amountIn: BigDecimal,
+    val estimatedAmountOut: BigDecimal,
+    val createdAt: Long?,
+    val steps: List<SwapHistoryStep>,
+) {
+
+    private val previousStepsComplete: Boolean
+        get() = steps.dropLast(1).all { it.status == Status.COMPLETED }
+
+    val assetIn: FullChainAssetId
+        get() = steps.first().assetIn.id
+
+    val assetOut: FullChainAssetId
+        get() = steps.last().assetOut.id
+
+    val status: Status
+        get() {
+            val lastStep = steps.last()
+            if (previousStepsComplete && lastStep is SwapHistoryStep.ExchangerA && lastStep.attempts.isNotEmpty()) return lastStep.status
+
+            val onChainStatuses = steps.filterIsInstance<SwapHistoryStep.OnChain>().map { it.status }
+            return when {
+                steps.all { it.status == Status.COMPLETED } -> Status.COMPLETED
+                onChainStatuses.any { it == Status.FAILED } -> Status.FAILED
+                onChainStatuses.any { it == Status.UNKNOWN } -> Status.UNKNOWN
+                onChainStatuses.all { it == Status.NOT_STARTED } -> Status.NOT_STARTED
+                else -> Status.PENDING
+            }
+        }
+
+    val isActive: Boolean
+        get() = when (status) {
+            Status.PENDING, Status.ON_HOLD, Status.UNKNOWN -> true
+            Status.NOT_STARTED, Status.COMPLETED, Status.REFUNDED, Status.FAILED, Status.EXPIRED -> false
+        }
+
+    val receive: SwapHistoryReceive
+        get() {
+            if (previousStepsComplete) return steps.last().receive(estimatedAmountOut)
+
+            return when (status) {
+                Status.FAILED, Status.EXPIRED -> SwapHistoryReceive.Unknown
+                Status.NOT_STARTED, Status.PENDING, Status.COMPLETED, Status.REFUNDED, Status.ON_HOLD, Status.UNKNOWN ->
+                    SwapHistoryReceive.Estimated(estimatedAmountOut)
+            }
+        }
+
+    val pay: SwapHistoryPay
+        get() {
+            // TODO(NW-2529): Persist actual input from correlated execution facts; quotes remain estimates, including exact-out swaps.
+            if (steps.size != 1) return SwapHistoryPay.Estimated(amountIn)
+
+            return when (val step = steps.single()) {
+                is SwapHistoryStep.ExchangerA -> step.pay(amountIn)
+                is SwapHistoryStep.OnChain -> SwapHistoryPay.Estimated(amountIn)
+            }
+        }
+
+    fun createdOrderKeys(): Set<OrderAttemptKey> = steps.filterIsInstance<SwapHistoryStep.ExchangerA>()
+        .flatMap { it.createdOrderKeys() }
+        .toSet()
+
+    enum class Status {
+        NOT_STARTED, PENDING, COMPLETED, REFUNDED, FAILED, ON_HOLD, EXPIRED, UNKNOWN
+    }
+}

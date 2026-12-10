@@ -1,0 +1,446 @@
+package io.novafoundation.nova.feature_swap_impl.presentation.confirmation
+
+import android.util.Log
+import androidx.arch.core.executor.ArchTaskExecutor
+import androidx.arch.core.executor.TaskExecutor
+import androidx.lifecycle.viewModelScope
+import io.novafoundation.nova.analytics.AnalyticsEvent
+import io.novafoundation.nova.analytics.AnalyticsService
+import io.novafoundation.nova.analytics.AmountBucket
+import io.novafoundation.nova.analytics.DurationBucket
+import io.novafoundation.nova.analytics.SlippageBucket
+import io.novafoundation.nova.analytics.SwapFailureReason
+import io.novafoundation.nova.common.address.AddressIconGenerator
+import io.novafoundation.nova.common.base.errors.SigningCancelledException
+import io.novafoundation.nova.common.resources.ResourceManager
+import io.novafoundation.nova.common.utils.Fraction.Companion.percents
+import io.novafoundation.nova.common.utils.TokenSymbol
+import io.novafoundation.nova.common.utils.asPrecision
+import io.novafoundation.nova.common.validation.ValidationExecutor
+import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
+import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
+import io.novafoundation.nova.feature_account_api.presenatation.account.wallet.WalletUiUseCase
+import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
+import io.novafoundation.nova.feature_account_api.presenatation.navigation.ExtrinsicNavigationWrapper
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
+import io.novafoundation.nova.feature_swap_api.domain.model.NovaSwapCommission
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapQuotePayload
+import io.novafoundation.nova.feature_swap_impl.R
+import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
+import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
+import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapExecutionInteractor
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress.Result.FailureStage
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmissionResult
+import io.novafoundation.nova.feature_account_api.data.signer.SubmissionHierarchy
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.SlippageAlertMixin
+import io.novafoundation.nova.feature_swap_impl.presentation.common.SlippageAlertMixinFactory
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapConfirmationDetailsFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeLoaderMixin
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationPayloadMapper
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapState
+import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapMaxActionProvider
+import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapMaxActionProviderFactory
+import io.novafoundation.nova.feature_wallet_api.data.repository.UsdRateRepository
+import io.novafoundation.nova.feature_wallet_api.domain.ArbitraryAssetUseCase
+import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
+import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
+import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.FeeLoaderMixinV2
+import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.test_shared.any
+import io.novafoundation.nova.test_shared.argThat
+import io.novafoundation.nova.test_shared.eq
+import io.novafoundation.nova.test_shared.thenThrowUnsafe
+import io.novafoundation.nova.test_shared.whenever
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.mockStatic
+import org.mockito.Mockito.inOrder
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.never
+import org.mockito.Mockito.times
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.verifyNoMoreInteractions
+import java.io.IOException
+import java.math.BigDecimal
+import java.math.BigInteger
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SwapConfirmationPreparationTest {
+
+    private val swapRouter = mock(SwapRouter::class.java)
+
+    private val swapInteractor = mock(SwapInteractor::class.java)
+
+    private val accountRepository = mock(AccountRepository::class.java)
+
+    private val chainRegistry = mock(ChainRegistry::class.java)
+
+    private val walletUiUseCase = mock(WalletUiUseCase::class.java)
+
+    private val slippageAlertMixinFactory = mock(SlippageAlertMixinFactory::class.java)
+
+    private val addressIconGenerator = mock(AddressIconGenerator::class.java)
+
+    private val validationExecutor = mock(ValidationExecutor::class.java)
+
+    private val tokenRepository = mock(TokenRepository::class.java)
+
+    private val externalActions = mock(ExternalActions.Presentation::class.java)
+
+    private val operationLoader = mock(SwapOperationLoader::class.java)
+
+    private val operationMapper = mock(SwapOperationPayloadMapper::class.java)
+
+    private val feeLoaderMixinFactory = mock(FeeLoaderMixinV2.Factory::class.java)
+
+    private val descriptionBottomSheetLauncher = mock(DescriptionBottomSheetLauncher::class.java)
+
+    private val arbitraryAssetUseCase = mock(ArbitraryAssetUseCase::class.java)
+
+    private val maxActionProviderFactory = mock(SwapMaxActionProviderFactory::class.java)
+
+    private val swapConfirmationDetailsFormatter = mock(SwapConfirmationDetailsFormatter::class.java)
+
+    private val resourceManager = mock(ResourceManager::class.java)
+
+    private val extrinsicNavigationWrapper = mock(ExtrinsicNavigationWrapper::class.java)
+
+    private val analyticsService = mock(AnalyticsService::class.java)
+
+    private val usdRateRepository = mock(UsdRateRepository::class.java)
+
+    private val termsPreferences = mock(SwapTermsPreferences::class.java)
+
+    private val executionInteractor = mock(SwapExecutionInteractor::class.java)
+
+    private val operation = mock(SwapOperationPayload::class.java)
+
+    private val quotePayload = mock(SwapQuotePayload::class.java)
+
+    private val quote = mock(SwapQuote::class.java)
+
+    private val assetIn = asset(chainId = "chain-in", symbol = "IN", precision = 2)
+
+    private val assetOut = asset(chainId = "chain-out", symbol = "OUT", precision = 3)
+
+    private val chainIn = mock(Chain::class.java)
+
+    private val chainOut = mock(Chain::class.java)
+
+    private val fee = mock(SwapFee::class.java)
+
+    private val validated = SwapPayload(fee = fee, swapQuote = quote, slippage = 2.percents, metaAccountId = 7)
+
+    private val slippageAlertMixin = mock(SlippageAlertMixin::class.java)
+
+    private val maxActionProvider = mock(SwapMaxActionProvider::class.java)
+
+    @Suppress("UNCHECKED_CAST")
+    private val feeMixin = mock(FeeLoaderMixinV2.Presentation::class.java) as SwapFeeLoaderMixin
+
+    @Before
+    fun setup() = runBlocking<Unit> {
+        ArchTaskExecutor.getInstance().setDelegate(object : TaskExecutor() {
+            override fun executeOnDiskIO(runnable: Runnable) = runnable.run()
+            override fun postToMainThread(runnable: Runnable) = runnable.run()
+            override fun isMainThread() = true
+        })
+        whenever(operation.metaAccountId).thenReturn(7)
+        whenever(operation.quote).thenReturn(quotePayload)
+        whenever(quotePayload.route).thenReturn(emptyList())
+        whenever(quote.assetIn).thenReturn(assetIn)
+        whenever(quote.assetOut).thenReturn(assetOut)
+        whenever(quote.planksIn).thenReturn(BigInteger.valueOf(12_300))
+        whenever(chainIn.name).thenReturn("Source network")
+        whenever(chainOut.name).thenReturn("Destination network")
+        whenever(chainRegistry.getChain("chain-in")).thenReturn(chainIn)
+        whenever(chainRegistry.getChain("chain-out")).thenReturn(chainOut)
+        whenever(usdRateRepository.getUsdRate(assetIn)).thenReturn(BigDecimal.valueOf(2))
+        whenever(accountRepository.metaAccountFlow(7)).thenReturn(MutableSharedFlow())
+        whenever(operationLoader.state(any())).thenReturn(MutableSharedFlow<SwapState>())
+        whenever(operationLoader.loading).thenReturn(MutableStateFlow(false))
+        whenever(walletUiUseCase.walletUiFlow(7)).thenReturn(MutableSharedFlow())
+        whenever(slippageAlertMixinFactory.create(any(), any())).thenReturn(slippageAlertMixin)
+        whenever(feeLoaderMixinFactory.create<SwapFee, FeeDisplay>(any(), any(), any(), any(), any())).thenReturn(feeMixin)
+        whenever(maxActionProviderFactory.create(any(), any(), any(), any(), any(), any(), any())).thenReturn(maxActionProvider)
+        whenever(maxActionProvider.maxAvailableBalance).thenReturn(MutableSharedFlow())
+        whenever(resourceManager.getString(R.string.swap_nova_fee_disclaimer, NovaSwapCommission.FEE_PERCENT_DISPLAY)).thenReturn("Fee")
+        whenever(resourceManager.getString(R.string.common_undefined_error_message)).thenReturn("Cannot execute swap")
+        whenever(resourceManager.getString(R.string.swap_execution_interrupted)).thenReturn("Unknown transaction outcome")
+        whenever(resourceManager.getString(R.string.common_transaction_submitted)).thenReturn("Submitted")
+    }
+
+    @After
+    fun teardown() {
+        ArchTaskExecutor.getInstance().setDelegate(null)
+    }
+
+    @Test
+    fun `domain failure emits the categorized failure once without navigation`() = runTest {
+        whenever(executionInteractor.executeSingleSwap(validated)).thenReturn(
+            SwapExecutionProgress.Result.Failed(error = IllegalStateException("Route changed"), stage = FailureStage.BEFORE_SUBMISSION)
+        )
+        withViewModel { viewModel ->
+            viewModel.startSwap(validated)
+            runCurrent()
+            verify(analyticsService).track(argThat { it is AnalyticsEvent.SwapConfirmed && it.properties == confirmedEvent().properties })
+            verify(analyticsService).track(
+                argThat { event ->
+                    event is AnalyticsEvent.SwapFailed && event.properties == AnalyticsEvent.SwapFailed(SwapFailureReason.UNKNOWN).properties
+                }
+            )
+            verifyNoMoreInteractions(analyticsService)
+            verifyNoInteractions(swapRouter)
+            assertEquals("Cannot execute swap", viewModel.errorLiveData.value?.getContentIfNotHandled())
+        }
+    }
+
+    @Test
+    fun `cancelled execution does not emit failure or navigate`() = runTest {
+        whenever(executionInteractor.executeSingleSwap(validated)).thenThrowUnsafe(CancellationException())
+        withViewModel { viewModel ->
+            viewModel.startSwap(validated)
+            runCurrent()
+            verify(analyticsService).track(argThat { it is AnalyticsEvent.SwapConfirmed && it.properties == confirmedEvent().properties })
+            verifyNoMoreInteractions(analyticsService)
+            verifyNoInteractions(swapRouter)
+            assertNull(viewModel.errorLiveData.value)
+        }
+    }
+
+    @Test
+    fun `cancelled signing leaves explicit retry available without reporting failure`() = runTest {
+        whenever(executionInteractor.executeSingleSwap(validated)).thenReturn(
+            SwapExecutionProgress.Result.Failed(error = SigningCancelledException(), stage = FailureStage.BEFORE_SUBMISSION)
+        )
+        withViewModel { viewModel ->
+            viewModel.startSwap(validated)
+            runCurrent()
+            viewModel.startSwap(validated)
+            runCurrent()
+            verify(executionInteractor, times(2)).executeSingleSwap(validated)
+            verify(analyticsService, times(2)).track(argThat { it is AnalyticsEvent.SwapConfirmed && it.properties == confirmedEvent().properties })
+            verifyNoMoreInteractions(analyticsService)
+            verifyNoInteractions(swapRouter)
+            assertNull(viewModel.errorLiveData.value)
+        }
+    }
+
+    @Test
+    fun `tracking opens once with the exact validated snapshot without starting execution`() = runTest {
+        whenever(executionInteractor.requiresTracking(validated)).thenReturn(true)
+        whenever(operationMapper.toPayload(any(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(operation)
+        withViewModel { viewModel ->
+            viewModel.startSwap(validated)
+            viewModel.startSwap(validated)
+            runCurrent()
+            val order = inOrder(analyticsService, swapRouter)
+            order.verify(analyticsService).track(argThat { it is AnalyticsEvent.SwapConfirmed && it.properties == confirmedEvent().properties })
+            order.verify(swapRouter).openSwapExecution(operation)
+            val returnToTab = operation.returnToTab
+            verify(operationMapper).toPayload(
+                argThat { it.quote === quote && it.fee === fee && it.slippage == validated.slippage && it.dustCheckFee == validated.dustCheckFee },
+                org.mockito.ArgumentMatchers.eq(validated.metaAccountId),
+                org.mockito.ArgumentMatchers.eq(returnToTab)
+            )
+            verify(executionInteractor, never()).executeSingleSwap(any())
+            verifyNoMoreInteractions(analyticsService)
+        }
+    }
+
+    @Test
+    fun `completed single step finishes on confirm and cannot run twice`() = runTest {
+        whenever(executionInteractor.executeSingleSwap(validated)).thenReturn(SwapExecutionProgress.Result.Completed)
+        withViewModel { viewModel ->
+            viewModel.startSwap(validated)
+            runCurrent()
+            viewModel.startSwap(validated)
+            runCurrent()
+            val order = inOrder(analyticsService, executionInteractor, swapRouter)
+            order.verify(analyticsService).track(argThat { it is AnalyticsEvent.SwapConfirmed && it.properties == confirmedEvent().properties })
+            order.verify(executionInteractor).executeSingleSwap(validated)
+            order.verify(analyticsService).track(argThat { it is AnalyticsEvent.SwapCompleted && it.properties == completedEvent().properties })
+            order.verify(swapRouter).finishSwap(returnToTab = false)
+            verifyNoMoreInteractions(analyticsService)
+            verify(swapRouter, never()).openSwapExecution(any())
+            assertEquals("Submitted", viewModel.toastLiveData.value?.getContentIfNotHandled())
+        }
+    }
+
+    @Test
+    fun `delayed single step keeps its submission hierarchy`() = runTest {
+        val hierarchy = mock(SubmissionHierarchy::class.java)
+        val result = SwapSubmissionResult(submissionHierarchy = hierarchy)
+        whenever(executionInteractor.executeSingleSwap(validated)).thenReturn(SwapExecutionProgress.Result.Submitted(result = result))
+        withViewModel { viewModel ->
+            viewModel.startSwap(validated)
+            runCurrent()
+            val order = inOrder(analyticsService, extrinsicNavigationWrapper)
+            order.verify(analyticsService).track(argThat { it is AnalyticsEvent.SwapConfirmed && it.properties == confirmedEvent().properties })
+            order.verify(analyticsService).track(argThat { it is AnalyticsEvent.SwapCompleted && it.properties == completedEvent().properties })
+            order.verify(extrinsicNavigationWrapper).startNavigation(eq<SubmissionHierarchy>(hierarchy), any())
+            verifyNoMoreInteractions(analyticsService)
+            verifyNoInteractions(swapRouter)
+            assertEquals("Submitted", viewModel.toastLiveData.value?.getContentIfNotHandled())
+        }
+    }
+
+    @Test
+    fun `unknown outcome blocks another confirm and reports interruption`() = runTest {
+        whenever(executionInteractor.executeSingleSwap(validated)).thenReturn(
+            SwapExecutionProgress.Result.Failed(error = java.io.IOException("RPC response lost"), stage = FailureStage.UNKNOWN)
+        )
+        withViewModel { viewModel ->
+            viewModel.startSwap(validated)
+            runCurrent()
+            viewModel.startSwap(validated)
+            runCurrent()
+            verify(executionInteractor).executeSingleSwap(validated)
+            verifyNoInteractions(swapRouter)
+            assertEquals("Unknown transaction outcome", viewModel.errorLiveData.value?.getContentIfNotHandled())
+        }
+    }
+
+    @Test
+    fun `confirmation waits for USD lookup before executing or navigating`() = runTest {
+        val rate = CompletableDeferred<BigDecimal?>()
+        val deferredUsdRateRepository = DeferredUsdRateRepository(rate = rate)
+        whenever(executionInteractor.executeSingleSwap(validated)).thenReturn(SwapExecutionProgress.Result.Completed)
+
+        withViewModel(usdRateRepository = deferredUsdRateRepository) { viewModel ->
+            viewModel.startSwap(validated)
+            runCurrent()
+            verifyNoInteractions(analyticsService, executionInteractor, swapRouter)
+
+            rate.complete(BigDecimal.valueOf(2))
+            runCurrent()
+
+            val order = inOrder(analyticsService, executionInteractor, swapRouter)
+            order.verify(analyticsService).track(argThat { it is AnalyticsEvent.SwapConfirmed && it.properties == confirmedEvent().properties })
+            order.verify(executionInteractor).executeSingleSwap(validated)
+            order.verify(analyticsService).track(argThat { it is AnalyticsEvent.SwapCompleted && it.properties == completedEvent().properties })
+            order.verify(swapRouter).finishSwap(returnToTab = false)
+        }
+    }
+
+    @Test
+    fun `USD lookup failure does not block execution or navigation`() = runTest {
+        whenever(usdRateRepository.getUsdRate(assetIn)).thenThrowUnsafe(IOException("Rate lookup failed"))
+        whenever(executionInteractor.executeSingleSwap(validated)).thenReturn(SwapExecutionProgress.Result.Completed)
+
+        mockStatic(Log::class.java).use {
+            withViewModel { viewModel ->
+                viewModel.startSwap(validated)
+                runCurrent()
+
+                verify(executionInteractor).executeSingleSwap(validated)
+                verify(swapRouter).finishSwap(returnToTab = false)
+                verify(analyticsService, never()).track(argThat { it is AnalyticsEvent.SwapFailed })
+                assertNull(viewModel.errorLiveData.value)
+            }
+        }
+    }
+
+    private fun confirmedEvent() = AnalyticsEvent.SwapConfirmed(
+        amountBucket = AmountBucket.FROM_100_TO_1K,
+        slippageBucket = SlippageBucket.HIGH,
+        assetIn = "IN",
+        assetOut = "OUT",
+        networkIn = "Source network",
+        networkOut = "Destination network",
+    )
+
+    private fun completedEvent() = AnalyticsEvent.SwapCompleted(
+        amountBucket = AmountBucket.FROM_100_TO_1K,
+        durationBucket = DurationBucket.UNDER_5S,
+        assetIn = "IN",
+        assetOut = "OUT",
+        networkIn = "Source network",
+        networkOut = "Destination network",
+    )
+
+    private suspend fun TestScope.withViewModel(
+        usdRateRepository: UsdRateRepository = this@SwapConfirmationPreparationTest.usdRateRepository,
+        test: suspend (SwapConfirmationViewModel) -> Unit,
+    ) {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = SwapConfirmationViewModel(
+            swapRouter = swapRouter,
+            swapInteractor = swapInteractor,
+            accountRepository = accountRepository,
+            chainRegistry = chainRegistry,
+            walletUiUseCase = walletUiUseCase,
+            slippageAlertMixinFactory = slippageAlertMixinFactory,
+            addressIconGenerator = addressIconGenerator,
+            validationExecutor = validationExecutor,
+            tokenRepository = tokenRepository,
+            externalActions = externalActions,
+            operationLoader = operationLoader,
+            operationMapper = operationMapper,
+            feeLoaderMixinFactory = feeLoaderMixinFactory,
+            descriptionBottomSheetLauncher = descriptionBottomSheetLauncher,
+            arbitraryAssetUseCase = arbitraryAssetUseCase,
+            maxActionProviderFactory = maxActionProviderFactory,
+            swapConfirmationDetailsFormatter = swapConfirmationDetailsFormatter,
+            resourceManager = resourceManager,
+            extrinsicNavigationWrapper = extrinsicNavigationWrapper,
+            analyticsService = analyticsService,
+            usdRateRepository = usdRateRepository,
+            termsPreferences = termsPreferences,
+            executionInteractor = executionInteractor,
+            operationPayload = operation,
+        )
+        try {
+            test(viewModel)
+        } finally {
+            viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+            Dispatchers.resetMain()
+        }
+    }
+
+    private fun asset(chainId: String, symbol: String, precision: Int) = Chain.Asset(
+        icon = null,
+        id = 0,
+        priceId = null,
+        chainId = chainId,
+        symbol = TokenSymbol(symbol),
+        precision = precision.asPrecision(),
+        buyProviders = emptyMap(),
+        sellProviders = emptyMap(),
+        staking = emptyList(),
+        type = Chain.Asset.Type.Native,
+        source = Chain.Asset.Source.DEFAULT,
+        name = symbol,
+    )
+
+    private class DeferredUsdRateRepository(private val rate: CompletableDeferred<BigDecimal?>) : UsdRateRepository {
+
+        override suspend fun getUsdRate(chainAsset: Chain.Asset): BigDecimal? = rate.await()
+    }
+}

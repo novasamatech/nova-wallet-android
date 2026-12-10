@@ -9,6 +9,7 @@ import io.novafoundation.nova.common.utils.coerceToUnit
 import io.novafoundation.nova.common.utils.combineToTriple
 import io.novafoundation.nova.common.utils.isPositive
 import io.novafoundation.nova.common.utils.withFlowScope
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
@@ -162,19 +163,21 @@ internal class RealCrossChainTransfersUseCase(
 
     override suspend fun ExtrinsicService.performTransferOfExactAmount(
         transfer: AssetTransferBase,
-        computationalScope: CoroutineScope
+        computationalScope: CoroutineScope,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
     ): Result<ExtrinsicSubmission> {
         val transferConfiguration = transferConfigurationFor(transfer, computationalScope)
-        return crossChainTransactor.performTransfer(transferConfiguration, transfer, crossChainFee = Balance.ZERO)
+        return crossChainTransactor.performTransfer(transferConfiguration, transfer, crossChainFee = Balance.ZERO, submissionCallbacks = submissionCallbacks)
     }
 
     override suspend fun ExtrinsicService.performTransferAndTrackTransfer(
         transfer: AssetTransferBase,
         computationalScope: CoroutineScope,
-        onOriginExecuted: suspend (ExtrinsicExecutionResult) -> Unit
+        onOriginExecuted: suspend (ExtrinsicExecutionResult) -> Unit,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
     ): Result<Balance> {
         val transferConfiguration = transferConfigurationFor(transfer, computationalScope)
-        return crossChainTransactor.performAndTrackTransfer(transferConfiguration, transfer, onOriginExecuted)
+        return crossChainTransactor.performAndTrackTransfer(transferConfiguration, transfer, onOriginExecuted, submissionCallbacks)
     }
 
     override suspend fun maximumExecutionTime(

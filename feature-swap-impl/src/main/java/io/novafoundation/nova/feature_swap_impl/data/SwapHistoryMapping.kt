@@ -1,0 +1,99 @@
+package io.novafoundation.nova.feature_swap_impl.data
+
+import io.novafoundation.nova.core_db.model.AssetAndChainId
+import io.novafoundation.nova.core_db.model.SwapRouteEdgeLocal
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
+import io.novafoundation.nova.core_db.model.SwapExchangeTypeLocal
+import io.novafoundation.nova.core_db.model.SwapStepLocal
+import io.novafoundation.nova.core_db.model.SwapWithDetails
+import io.novafoundation.nova.feature_swap_impl.domain.history.CreateSwapHistoryEntryParams
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
+
+@Throws(IllegalStateException::class)
+fun mapSwapHistoryRecordFromLocal(
+    saved: SwapWithDetails,
+    orderAttemptsByStep: Map<String, List<SwapHistoryStep.ExchangerA.OrderAttempt>>,
+    chains: Map<ChainId, Chain>,
+): SwapHistoryRecord {
+    val steps = saved.steps.sortedBy { it.position }.map { step ->
+        val route = step.route.map { mapSwapHistoryRouteEdgeFromLocal(it, chains) }
+        val orders = orderAttemptsByStep[step.id].orEmpty()
+        when (step.type) {
+            SwapStepLocal.Type.EXCHANGER_A -> {
+                check(route.size == 1 && step.execution == null) { "An external order must have its own execution step" }
+                SwapHistoryStep.ExchangerA(route = route, attempts = orders.sortedBy { it.attemptIndex })
+            }
+            SwapStepLocal.Type.ON_CHAIN -> {
+                check(orders.isEmpty()) { "An on-chain step cannot contain external orders" }
+                SwapHistoryStep.OnChain(route = route, execution = step.execution?.let(::mapSwapStepExecutionFromLocal))
+            }
+        }
+    }
+    return SwapHistoryRecord(
+        id = SwapHistoryItemId(metaAccountId = saved.swap.metaId, swapId = saved.swap.id),
+        amountIn = saved.swap.amountIn.toBigDecimal(),
+        estimatedAmountOut = saved.swap.estimatedAmountOut.toBigDecimal(),
+        createdAt = saved.swap.createdAt,
+        steps = steps,
+    )
+}
+
+@Throws(IllegalStateException::class)
+fun mapSwapStepsToLocal(params: CreateSwapHistoryEntryParams): List<SwapStepLocal> {
+    return params.steps.sortedBy { it.position }.groupBy { it.segmentIndex }.map { (segmentIndex, edges) ->
+        val route = edges.map { edge ->
+            SwapRouteEdgeLocal(
+                exchangeType = mapSwapExchangeTypeToLocal(edge.exchangeType),
+                assetIn = mapSwapRouteAssetToLocal(edge.assetIn),
+                assetOut = mapSwapRouteAssetToLocal(edge.assetOut),
+                poolId = edge.poolId,
+            )
+        }
+        val type = if (route.any { it.exchangeType == SwapExchangeTypeLocal.EXCHANGER_A }) {
+            check(route.size == 1) { "An external order must have its own execution step" }
+            SwapStepLocal.Type.EXCHANGER_A
+        } else {
+            SwapStepLocal.Type.ON_CHAIN
+        }
+        SwapStepLocal(swapId = params.id, id = edges.first().id, position = segmentIndex, type = type, route = route)
+    }
+}
+
+@Throws(IllegalStateException::class)
+fun mapSwapStepsToCreateParams(steps: List<SwapStepLocal>): List<CreateSwapHistoryEntryParams.Step> {
+    var position = 0
+    return steps.sortedBy { it.position }.flatMap { step ->
+        step.route.map { edge ->
+            val edgePosition = position++
+            CreateSwapHistoryEntryParams.Step(
+                id = edgePosition.toString(),
+                exchangeType = mapSwapExchangeTypeFromLocal(edge.exchangeType),
+                assetIn = mapSwapRouteAssetToCreateParams(edge.assetIn),
+                assetOut = mapSwapRouteAssetToCreateParams(edge.assetOut),
+                poolId = edge.poolId,
+                segmentIndex = step.position,
+                position = edgePosition,
+            )
+        }
+    }
+}
+
+private fun mapSwapRouteAssetToLocal(asset: FullChainAssetId) = AssetAndChainId(chainId = asset.chainId, assetId = asset.assetId)
+
+private fun mapSwapRouteAssetToCreateParams(asset: AssetAndChainId) = FullChainAssetId(chainId = asset.chainId, assetId = asset.assetId)
+
+private fun mapSwapHistoryRouteEdgeFromLocal(edge: SwapRouteEdgeLocal, chains: Map<ChainId, Chain>) = SwapHistoryStep.RouteEdge(
+    exchangeType = mapSwapExchangeTypeFromLocal(edge.exchangeType),
+    assetIn = mapSwapHistoryAssetFromLocal(edge.assetIn, chains),
+    assetOut = mapSwapHistoryAssetFromLocal(edge.assetOut, chains),
+    poolId = edge.poolId,
+)
+
+private fun mapSwapHistoryAssetFromLocal(asset: AssetAndChainId, chains: Map<ChainId, Chain>) = SwapHistoryStep.Asset(
+    id = FullChainAssetId(chainId = asset.chainId, assetId = asset.assetId),
+    chainAsset = chains[asset.chainId]?.assetsById?.get(asset.assetId),
+)

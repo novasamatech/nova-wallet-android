@@ -4,6 +4,7 @@ import io.novafoundation.nova.common.di.scope.FeatureScope
 import io.novafoundation.nova.common.utils.formatting.toStripTrailingZerosString
 import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepReference
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.ReviewedDeposit
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.SpecifiedSide
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Submission
@@ -13,7 +14,8 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryEntry
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
+import io.novafoundation.nova.feature_swap_impl.data.SwapSource
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrder
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
@@ -31,6 +33,7 @@ class ExchangerAOrderRepository @Inject constructor(
     private val orderDao: ExchangerAOrderDao,
     private val amountConstraints: ExchangerAAmountConstraints,
     private val showReceivedAssetUseCase: ShowReceivedAssetUseCase,
+    private val swapSource: SwapSource,
 ) {
 
     fun observe(key: OrderAttemptKey): Flow<ExternalSwapOrder?> =
@@ -39,14 +42,18 @@ class ExchangerAOrderRepository @Inject constructor(
     fun observeExecution(key: OrderAttemptKey): Flow<ExternalSwapExecution?> =
         orderDao.observeWithStatus(key.metaAccountId, key.attemptId.value).map { it?.toExecution() }
 
-    fun observeHistory(metaAccountId: Long): Flow<List<SwapHistoryEntry>> =
-        orderDao.observeHistory(metaAccountId).map { orders -> orders.mapNotNull { it.toHistoryEntry() } }
+    fun observeHistoryState(key: OrderAttemptKey): Flow<ExternalSwapHistoryState?> =
+        orderDao.observeWithStatus(key.metaAccountId, key.attemptId.value).map { saved ->
+            if (saved == null) return@map null
+            val execution = saved.toExecution()
+            if (execution == null) ExternalSwapHistoryState.CreationPending else ExternalSwapHistoryState.Created(execution)
+        }
 
     suspend fun getExecution(key: OrderAttemptKey): ExternalSwapExecution? =
         orderDao.findWithStatus(key.metaAccountId, key.attemptId.value)?.toExecution()
 
     suspend fun unfinishedOrderKeys(): List<OrderAttemptKey> =
-        orderDao.unfinishedAttempts(finalProviderStates).map { OrderAttemptKey(it.metaId, OrderAttemptId.fromString(it.reviewId)) }
+        orderDao.unfinishedAttempts(finalProviderStates).map { OrderAttemptKey(it.metaId, OrderAttemptId.fromString(it.orderAttemptId)) }
 
     @Throws(IOException::class)
     suspend fun refreshExecution(key: OrderAttemptKey) {
@@ -81,13 +88,14 @@ class ExchangerAOrderRepository @Inject constructor(
     @Throws(IllegalStateException::class)
     suspend fun reserveAttempt(
         key: OrderAttemptKey,
+        step: SwapStepReference,
         quote: SwapQuote,
         refundAddress: String,
         payoutAddress: String,
     ): ExternalSwapOrder {
         val attempt = ExchangerAOrderLocal(
             metaId = key.metaAccountId,
-            reviewId = key.attemptId.value,
+            orderAttemptId = key.attemptId.value,
             payChainId = quote.assetIn.chainId,
             payAssetId = quote.assetIn.id,
             receiveChainId = quote.assetOut.chainId,
@@ -97,7 +105,8 @@ class ExchangerAOrderRepository @Inject constructor(
             refundAddress = refundAddress,
             payoutAddress = payoutAddress,
         )
-        if (orderDao.insertIfAbsent(attempt)) return ExternalSwapOrder.CreationPending
+        val inserted = swapSource.addExchangerAAttempt(attempt, step.swapId, step.stepId)
+        if (inserted) return ExternalSwapOrder.CreationPending
 
         val saved = checkNotNull(orderDao.findWithStatus(key.metaAccountId, key.attemptId.value))
         val existing = saved.order
@@ -113,14 +122,17 @@ class ExchangerAOrderRepository @Inject constructor(
 
     @Throws(IllegalStateException::class)
     suspend fun saveCreatedOrder(key: OrderAttemptKey, order: ExternalSwapOrder.Created) {
-        val saved = checkNotNull(orderDao.findWithStatus(key.metaAccountId, key.attemptId.value)) { "External swap attempt no longer exists" }
-        val attempt = saved.order
-        val createdAt = when {
-            attempt.createdAt != null -> attempt.createdAt
-            attempt.created != null -> saved.status?.createdAt ?: attempt.reviewedDeposit?.confirmedAt
-            else -> System.currentTimeMillis()
+        orderDao.runInTransaction {
+            val saved = checkNotNull(orderDao.findWithStatus(key.metaAccountId, key.attemptId.value)) { "External swap attempt no longer exists" }
+            val attempt = saved.order
+            val createdAt = when {
+                attempt.createdAt != null -> attempt.createdAt
+                attempt.created != null -> saved.status?.createdAt ?: attempt.reviewedDeposit?.confirmedAt
+                else -> System.currentTimeMillis()
+            }
+            val created = attempt.copy(created = order.toLocal(), submission = null, createdAt = createdAt)
+            orderDao.update(created)
         }
-        orderDao.update(attempt.copy(created = order.toLocal(), submission = null, createdAt = createdAt))
     }
 
     suspend fun deletePendingAttempt(key: OrderAttemptKey) = orderDao.deletePendingAttempt(key.metaAccountId, key.attemptId.value)

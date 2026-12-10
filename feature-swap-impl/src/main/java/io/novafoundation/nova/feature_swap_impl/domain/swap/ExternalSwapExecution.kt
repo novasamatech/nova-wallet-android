@@ -1,7 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryEntry
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
 import java.math.BigDecimal
 import java.util.Date
 
@@ -38,16 +38,16 @@ data class ExternalSwapExecution(
         }
 }
 
-fun ExternalSwapExecution.toHistoryStatus(): SwapHistoryEntry.Status = when (status) {
+fun ExternalSwapExecution.toHistoryStatus(): SwapHistoryRecord.Status = when (status) {
     ExternalSwapExecution.Status.AWAITING_DEPOSIT, ExternalSwapExecution.Status.CONFIRMING, ExternalSwapExecution.Status.EXCHANGING -> {
-        SwapHistoryEntry.Status.PENDING
+        SwapHistoryRecord.Status.PENDING
     }
-    ExternalSwapExecution.Status.COMPLETED -> SwapHistoryEntry.Status.COMPLETED
-    ExternalSwapExecution.Status.REFUNDED -> SwapHistoryEntry.Status.REFUNDED
+    ExternalSwapExecution.Status.COMPLETED -> SwapHistoryRecord.Status.COMPLETED
+    ExternalSwapExecution.Status.REFUNDED -> SwapHistoryRecord.Status.REFUNDED
     ExternalSwapExecution.Status.FAILED, ExternalSwapExecution.Status.DEPOSIT_FAILED, ExternalSwapExecution.Status.DEPOSIT_BLOCKED -> {
-        SwapHistoryEntry.Status.FAILED
+        SwapHistoryRecord.Status.FAILED
     }
-    ExternalSwapExecution.Status.ON_HOLD -> SwapHistoryEntry.Status.ON_HOLD
-    ExternalSwapExecution.Status.EXPIRED -> SwapHistoryEntry.Status.EXPIRED
-    ExternalSwapExecution.Status.UNKNOWN -> SwapHistoryEntry.Status.UNKNOWN
+    ExternalSwapExecution.Status.ON_HOLD -> SwapHistoryRecord.Status.ON_HOLD
+    ExternalSwapExecution.Status.EXPIRED -> SwapHistoryRecord.Status.EXPIRED
+    ExternalSwapExecution.Status.UNKNOWN -> SwapHistoryRecord.Status.UNKNOWN
 }

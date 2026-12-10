@@ -1,5 +1,8 @@
 package io.novafoundation.nova.core_db.dao
 
+import io.novafoundation.nova.core_db.converters.SwapConverters
+import com.google.gson.Gson
+
 import android.content.Context
 import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
@@ -42,7 +45,11 @@ class ExchangerAOrderDaoTest {
 
     @Before
     fun open() {
-        db = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
+        val gson = Gson()
+        val swapConverters = SwapConverters(gson)
+        db = Room.databaseBuilder(context, AppDatabase::class.java, name)
+            .addTypeConverter(swapConverters)
+            .build()
     }
 
     @After
@@ -60,9 +67,9 @@ class ExchangerAOrderDaoTest {
 
         db.close()
         open()
-        assertEquals(pending, dao.find(owner, pending.reviewId))
+        assertEquals(pending, dao.find(owner, pending.orderAttemptId))
         assertFalse(dao.insertIfAbsent(pending.copy(payAmount = "5")))
-        assertEquals(pending, dao.find(owner, pending.reviewId))
+        assertEquals(pending, dao.find(owner, pending.orderAttemptId))
     }
 
     @Test
@@ -77,13 +84,13 @@ class ExchangerAOrderDaoTest {
         )
         val orders = listOf(
             attempt(owner).copy(created = invalidDeposit),
-            attempt(owner).copy(reviewId = "other-review", created = outsideLimits),
+            attempt(owner).copy(orderAttemptId = "other-review", created = outsideLimits),
         )
         for (order in orders) assertTrue(dao.insertIfAbsent(order))
 
         db.close()
         open()
-        for (order in orders) assertEquals(order, dao.observe(owner, order.reviewId).first())
+        for (order in orders) assertEquals(order, dao.observe(owner, order.orderAttemptId).first())
     }
 
     @Test
@@ -100,7 +107,7 @@ class ExchangerAOrderDaoTest {
 
         db.close()
         open()
-        assertEquals(signedOrder, dao.find(owner, pending.reviewId))
+        assertEquals(signedOrder, dao.find(owner, pending.orderAttemptId))
     }
 
     @Test
@@ -120,10 +127,10 @@ class ExchangerAOrderDaoTest {
         db.close()
         open()
 
-        assertEquals(status, dao.findWithStatus(owner, order.reviewId)?.status)
+        assertEquals(status, dao.findWithStatus(owner, order.orderAttemptId)?.status)
         assertTrue(dao.unfinishedAttempts(listOf(State.COMPLETED)).isEmpty())
-        assertTrue(runCatching { dao.recordSignedHash(owner, order.reviewId, "another-deposit") }.isFailure)
-        assertNull(dao.find(owner, order.reviewId)?.submission?.transactionHash)
+        assertTrue(runCatching { dao.recordSignedHash(owner, order.orderAttemptId, "another-deposit") }.isFailure)
+        assertNull(dao.find(owner, order.orderAttemptId)?.submission?.transactionHash)
 
         db.metaAccountDao().deleteByIds(listOf(owner))
         val count = db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM exchanger_a_order_statuses").use {
@@ -138,7 +145,7 @@ class ExchangerAOrderDaoTest {
         val owner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
         val legacyStates = mapOf("completed" to State.COMPLETED, "future_state" to State.UNKNOWN, "COMPLETED" to State.UNKNOWN)
         for (storedState in legacyStates.keys) {
-            val order = attempt(owner).copy(reviewId = storedState, created = readyOrder().copy(orderId = storedState))
+            val order = attempt(owner).copy(orderAttemptId = storedState, created = readyOrder().copy(orderId = storedState))
             assertTrue(dao.insertIfAbsent(order))
             db.openHelper.writableDatabase.execSQL(
                 "INSERT INTO exchanger_a_order_statuses(orderId, state, depositClosed) VALUES (?, ?, 0)",
@@ -174,14 +181,14 @@ class ExchangerAOrderDaoTest {
         val updatedOrder = order.copy(created = readyOrder())
         dao.update(updatedOrder)
 
-        dao.deletePendingAttempt(owner, order.reviewId)
-        assertEquals(updatedOrder, dao.find(owner, order.reviewId))
+        dao.deletePendingAttempt(owner, order.orderAttemptId)
+        assertEquals(updatedOrder, dao.find(owner, order.orderAttemptId))
 
-        val pending = order.copy(reviewId = "pending-review")
+        val pending = order.copy(orderAttemptId = "pending-review")
         assertTrue(dao.insertIfAbsent(pending))
-        dao.deletePendingAttempt(owner, pending.reviewId)
-        assertNull(dao.find(owner, pending.reviewId))
-        assertEquals(updatedOrder, dao.find(owner, order.reviewId))
+        dao.deletePendingAttempt(owner, pending.orderAttemptId)
+        assertNull(dao.find(owner, pending.orderAttemptId))
+        assertEquals(updatedOrder, dao.find(owner, order.orderAttemptId))
     }
 
     @Test
@@ -191,31 +198,31 @@ class ExchangerAOrderDaoTest {
         val signing = Submission(Submission.State.SIGNING, "signer", 2)
         val order = attempt(owner).copy(created = readyOrder(), reviewedDeposit = reviewedDeposit(), submission = signing)
         val otherWalletOrder = order.copy(metaId = otherOwner, created = readyOrder().copy(orderId = "other-wallet"))
-        val otherReviewOrder = order.copy(reviewId = "other-review", created = readyOrder().copy(orderId = "other-review"))
+        val otherReviewOrder = order.copy(orderAttemptId = "other-review", created = readyOrder().copy(orderId = "other-review"))
 
         for (storedOrder in listOf(order, otherWalletOrder, otherReviewOrder)) {
             assertTrue(dao.insertIfAbsent(storedOrder))
         }
         val updatedOrder = order.copy(payAmount = "5")
         dao.update(updatedOrder)
-        assertEquals(updatedOrder, dao.find(owner, order.reviewId))
+        assertEquals(updatedOrder, dao.find(owner, order.orderAttemptId))
 
-        dao.recordSignedHash(owner, order.reviewId, "signed-hash")
+        dao.recordSignedHash(owner, order.orderAttemptId, "signed-hash")
         val broadcasting = signing.copy(state = Submission.State.BROADCASTING, transactionHash = "signed-hash")
-        assertEquals(updatedOrder.copy(submission = broadcasting), dao.find(owner, order.reviewId))
-        dao.updateSubmissionState(owner, order.reviewId, Submission.State.SUBMITTED)
-        assertEquals(updatedOrder.copy(submission = broadcasting.copy(state = Submission.State.SUBMITTED)), dao.find(owner, order.reviewId))
-        assertEquals(otherReviewOrder, dao.find(owner, otherReviewOrder.reviewId))
-        assertEquals(otherWalletOrder, dao.find(otherOwner, order.reviewId))
+        assertEquals(updatedOrder.copy(submission = broadcasting), dao.find(owner, order.orderAttemptId))
+        dao.updateSubmissionState(owner, order.orderAttemptId, Submission.State.SUBMITTED)
+        assertEquals(updatedOrder.copy(submission = broadcasting.copy(state = Submission.State.SUBMITTED)), dao.find(owner, order.orderAttemptId))
+        assertEquals(otherReviewOrder, dao.find(owner, otherReviewOrder.orderAttemptId))
+        assertEquals(otherWalletOrder, dao.find(otherOwner, order.orderAttemptId))
 
         db.metaAccountDao().deleteByIds(listOf(owner))
         val failure = runCatching { dao.update(updatedOrder) }.exceptionOrNull()
         assertTrue(failure is IllegalStateException)
-        val hashFailure = runCatching { dao.recordSignedHash(owner, order.reviewId, "another-hash") }.exceptionOrNull()
+        val hashFailure = runCatching { dao.recordSignedHash(owner, order.orderAttemptId, "another-hash") }.exceptionOrNull()
         assertTrue(hashFailure is IllegalStateException)
-        assertNull(dao.find(owner, order.reviewId))
-        assertNull(dao.find(owner, otherReviewOrder.reviewId))
-        assertEquals(otherWalletOrder, dao.find(otherOwner, order.reviewId))
+        assertNull(dao.find(owner, order.orderAttemptId))
+        assertNull(dao.find(owner, otherReviewOrder.orderAttemptId))
+        assertEquals(otherWalletOrder, dao.find(otherOwner, order.orderAttemptId))
     }
 
     @Test
@@ -224,11 +231,11 @@ class ExchangerAOrderDaoTest {
         val otherOwner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
         val old = attempt(owner).copy(created = readyOrder(), createdAt = 10)
         val blocked = attempt(owner).copy(
-            reviewId = "blocked",
+            orderAttemptId = "blocked",
             created = ExchangerAOrderLocal.Created("blocked-id", null, BlockReason.INVALID_DEPOSIT_ADDRESS),
             createdAt = 20,
         )
-        val pending = attempt(owner).copy(reviewId = "pending")
+        val pending = attempt(owner).copy(orderAttemptId = "pending")
         val otherWallet = old.copy(metaId = otherOwner, created = readyOrder().copy(orderId = "other-wallet"), createdAt = 30)
         for (order in listOf(old, blocked, pending, otherWallet)) assertTrue(dao.insertIfAbsent(order))
 
@@ -270,7 +277,7 @@ class ExchangerAOrderDaoTest {
 
         open()
         val history = dao.observeHistory(owner).first()
-        assertEquals(listOf("known", "unknown"), history.map { it.order.reviewId })
+        assertEquals(listOf("known", "unknown"), history.map { it.order.orderAttemptId })
         assertTrue(history.all { it.order.createdAt == null })
         assertEquals(100L, history.first().status?.createdAt)
         assertNull(history.last().status)
@@ -311,7 +318,7 @@ class ExchangerAOrderDaoTest {
 
     private fun attempt(metaId: Long) = ExchangerAOrderLocal(
         metaId = metaId,
-        reviewId = "review",
+        orderAttemptId = "review",
         payChainId = "asset-hub",
         payAssetId = 1,
         receiveChainId = "bittensor",

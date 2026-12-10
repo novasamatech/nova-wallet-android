@@ -8,6 +8,7 @@ import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_swap_api.domain.model.ReQuoteTrigger
 import io.novafoundation.nova.feature_swap_api.domain.model.SlippageConfig
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionObserver
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFeeArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgress
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
@@ -81,9 +82,9 @@ interface SwapService {
 
     suspend fun estimateFee(executeArgs: SwapFeeArgs): SwapFee
 
-    suspend fun swap(calculatedFee: SwapFee): Flow<SwapProgress>
+    suspend fun swap(calculatedFee: SwapFee, observer: SwapExecutionObserver): Flow<SwapProgress>
 
-    suspend fun submitFirstSwapStep(calculatedFee: SwapFee): Result<SwapSubmissionResult>
+    suspend fun submitFirstSwapStep(calculatedFee: SwapFee, observer: SwapExecutionObserver): Result<SwapSubmissionResult>
 
     suspend fun defaultSlippageConfig(chainId: ChainId): SlippageConfig
 

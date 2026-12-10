@@ -1,5 +1,8 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepReference
+import io.novafoundation.nova.feature_swap_impl.data.SwapSource
 import android.util.Log
 import io.novafoundation.nova.common.base.errors.SigningCancelledException
 import io.novafoundation.nova.common.utils.Fraction
@@ -10,7 +13,7 @@ import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
 import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal
 import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal.State
-import io.novafoundation.nova.core_db.model.ExchangerAOrderWithStatusLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderWithStatus
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.BlockReason
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Submission
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
@@ -28,7 +31,6 @@ import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedEdge
 import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedPath
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
-import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerACreatedOrderRemote
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAIncompleteOrder
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
@@ -67,6 +69,8 @@ import org.junit.Before
 import org.junit.Test
 import org.mockito.MockedStatic
 import org.mockito.Mockito.doAnswer
+import io.novafoundation.nova.core_db.dao.SwapDao
+import io.novafoundation.nova.core_db.dao.OperationDao
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockStatic
 import org.mockito.Mockito.verify
@@ -96,7 +100,14 @@ class ExternalSwapOrderInteractorTest {
     private val source = mock(ExchangerASource::class.java)
     private val termsPreferences = mock(SwapTermsPreferences::class.java)
     private val showReceivedAssetUseCase = mock(ShowReceivedAssetUseCase::class.java)
-    private val orderRepository = ExchangerAOrderRepository(source, orderDao, amountConstraints, showReceivedAssetUseCase)
+
+    private val swapDao = mock(SwapDao::class.java)
+
+    private val operationDao = mock(OperationDao::class.java)
+
+    private val swapSource = SwapSource(swapDao, operationDao, orderDao)
+
+    private val orderRepository = ExchangerAOrderRepository(source, orderDao, amountConstraints, showReceivedAssetUseCase, swapSource)
     private val assetsValidationContextFactory = mock(AssetsValidationContext.Factory::class.java)
     private val assetsValidationContext = mock(AssetsValidationContext::class.java)
     private val receiveBalance = mock(Asset::class.java)
@@ -132,7 +143,7 @@ class ExternalSwapOrderInteractorTest {
         assertEquals(createdAt, orderDao.find(WALLET, REVIEW.value)?.createdAt)
         assertEquals(1, requests.size)
         assertEquals(1, signingRequests)
-        assertEquals(1, orderRepository.observeHistory(WALLET).first().size)
+        assertEquals(1, orderDao.observeHistory(WALLET).first().size)
     }
 
     @Test
@@ -192,7 +203,7 @@ class ExternalSwapOrderInteractorTest {
         assertEquals("0.118", saved.created?.amounts?.receiveAmount)
         assertEquals(payChain.addressOf(depositId), saved.created?.deposit?.depositAddress)
         assertEquals(ExternalSwapOrderState.DepositSubmitted, subject.observeState(WALLET, REVIEW).first())
-        verify(termsPreferences).markAccepted(ExchangerAAssetExchange.EXCHANGE_ID)
+        verify(termsPreferences).markAccepted(SwapExchangeType.EXCHANGER_A)
     }
 
     @Test
@@ -364,7 +375,7 @@ class ExternalSwapOrderInteractorTest {
         assertTrue(confirmation.isCancelled)
         assertEquals(0, signingRequests)
         assertEquals(ExternalSwapOrderState.Created, subject.observeState(WALLET, REVIEW).first())
-        verify(termsPreferences).markAccepted(ExchangerAAssetExchange.EXCHANGE_ID)
+        verify(termsPreferences).markAccepted(SwapExchangeType.EXCHANGER_A)
     }
 
     @Test
@@ -852,7 +863,7 @@ class ExternalSwapOrderInteractorTest {
     private suspend fun saveLegacyOrder(): ExchangerAOrderLocal {
         val attempt = ExchangerAOrderLocal(
             metaId = WALLET,
-            reviewId = REVIEW.value,
+            orderAttemptId = REVIEW.value,
             payChainId = pay.chainId,
             payAssetId = pay.id,
             receiveChainId = receive.chainId,
@@ -877,7 +888,7 @@ class ExternalSwapOrderInteractorTest {
         val created = requireNotNull(orderDao.find(WALLET, REVIEW.value)?.created)
         assertEquals(ExchangerAOrderLocal.Amounts("2.34", payout), created.amounts)
         assertEquals(payChain.addressOf(depositId), created.deposit?.depositAddress)
-        verify(termsPreferences).markAccepted(ExchangerAAssetExchange.EXCHANGE_ID)
+        verify(termsPreferences).markAccepted(SwapExchangeType.EXCHANGER_A)
     }
 
     private suspend fun assertOutsideSwapLimitsAfterReopening(direction: SwapDirection, payout: String) {
@@ -991,7 +1002,7 @@ class ExternalSwapOrderInteractorTest {
     )
 
     private fun reopened(): ExternalSwapOrderInteractor {
-        val repository = ExchangerAOrderRepository(source, orderDao, amountConstraints, showReceivedAssetUseCase)
+        val repository = ExchangerAOrderRepository(source, orderDao, amountConstraints, showReceivedAssetUseCase, swapSource)
         return ExternalSwapOrderInteractor(
             accountRepository,
             chainRegistry,
@@ -1027,7 +1038,7 @@ class ExternalSwapOrderInteractorTest {
     ): SwapQuote {
         val planksOut = BigInteger("120000000")
         val edge = mock(SwapGraphEdge::class.java)
-        `when`(edge.exchangeId).thenReturn(ExchangerAAssetExchange.EXCHANGE_ID)
+        `when`(edge.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
         val from = pay.fullId
         val to = receive.fullId
         `when`(edge.from).thenReturn(from)
@@ -1040,7 +1051,7 @@ class ExternalSwapOrderInteractorTest {
             val preceding = mock(SwapGraphEdge::class.java)
             `when`(preceding.from).thenReturn(from)
             `when`(preceding.to).thenReturn(from)
-            `when`(preceding.exchangeId).thenReturn("on-chain")
+            `when`(preceding.exchangeType).thenReturn(SwapExchangeType.HYDRATION)
             listOf(QuotedEdge(planksIn, planksIn, preceding), external)
         } else {
             listOf(external)
@@ -1062,7 +1073,7 @@ class ExternalSwapOrderInteractorTest {
     private suspend fun ExternalSwapOrderInteractor.confirm(quote: SwapQuote, attemptId: OrderAttemptId = REVIEW): ExternalSwapOrderState {
         val edge = quote.quotedPath.path.last()
         val reviewedLimit = SwapLimit(quote.direction, edge.quotedAmount, 2.percents, edge.quote)
-        return submitDeposit(WALLET, attemptId, quote, reviewedLimit, submissionFee)
+        return submitDeposit(WALLET, SwapStepReference("swap", "0"), attemptId, quote, reviewedLimit, submissionFee)
     }
 
     private fun asset(chainId: String, id: Int) = Chain.Asset(
@@ -1086,32 +1097,32 @@ class ExternalSwapOrderInteractorTest {
         var failUpdate = false
         val failedSubmissionWrites = mutableListOf<ExchangerAOrderLocal.Submission.State>()
 
-        private fun row(metaId: Long, reviewId: String) = rows.getOrPut(metaId to reviewId) { MutableStateFlow(null) }
+        private fun row(metaId: Long, orderAttemptId: String) = rows.getOrPut(metaId to orderAttemptId) { MutableStateFlow(null) }
 
-        override suspend fun find(metaId: Long, reviewId: String) = row(metaId, reviewId).value
+        override suspend fun find(metaId: Long, orderAttemptId: String) = row(metaId, orderAttemptId).value
 
-        override fun observe(metaId: Long, reviewId: String): Flow<ExchangerAOrderLocal?> = row(metaId, reviewId)
+        override fun observe(metaId: Long, orderAttemptId: String): Flow<ExchangerAOrderLocal?> = row(metaId, orderAttemptId)
 
         private val statuses = MutableStateFlow<Map<String, ExchangerAOrderStatusLocal>>(emptyMap())
 
-        override fun observeWithStatus(metaId: Long, reviewId: String) = row(metaId, reviewId).combine(statuses) { order, stored ->
-            order?.let { ExchangerAOrderWithStatusLocal(it, stored[it.created?.orderId]) }
+        override fun observeWithStatus(metaId: Long, orderAttemptId: String) = row(metaId, orderAttemptId).combine(statuses) { order, stored ->
+            order?.let { ExchangerAOrderWithStatus(it, stored[it.created?.orderId]) }
         }
 
-        override suspend fun findWithStatus(metaId: Long, reviewId: String) = find(metaId, reviewId)?.let { order ->
-            ExchangerAOrderWithStatusLocal(order, statuses.value[order.created?.orderId])
+        override suspend fun findWithStatus(metaId: Long, orderAttemptId: String) = find(metaId, orderAttemptId)?.let { order ->
+            ExchangerAOrderWithStatus(order, statuses.value[order.created?.orderId])
         }
 
         override fun observeHistory(metaId: Long) = history.combine(statuses) { orders, storedStatuses ->
             orders.filter { it.metaId == metaId && it.created != null }
-                .map { ExchangerAOrderWithStatusLocal(it, storedStatuses[it.created?.orderId]) }
+                .map { ExchangerAOrderWithStatus(it, storedStatuses[it.created?.orderId]) }
                 .sortedByDescending { it.order.createdAt ?: it.status?.createdAt ?: it.order.reviewedDeposit?.confirmedAt }
         }
 
         override suspend fun unfinishedAttempts(finalStates: List<State>): List<AttemptId> = rows.values.mapNotNull { it.value }.filter {
             it.created != null && statuses.value[it.created?.orderId]?.state !in finalStates &&
                 it.submission?.state != ExchangerAOrderLocal.Submission.State.REJECTED
-        }.map { AttemptId(it.metaId, it.reviewId) }
+        }.map { AttemptId(it.metaId, it.orderAttemptId) }
 
         override suspend fun saveStatus(status: ExchangerAOrderStatusLocal) {
             statuses.value += (status.orderId to status)
@@ -1119,12 +1130,12 @@ class ExternalSwapOrderInteractorTest {
 
         override suspend fun reconcileSubmission(
             metaId: Long,
-            reviewId: String,
+            orderAttemptId: String,
             hash: String,
             fromStates: List<ExchangerAOrderLocal.Submission.State>,
             newState: ExchangerAOrderLocal.Submission.State,
         ) {
-            val order = find(metaId, reviewId) ?: return
+            val order = find(metaId, orderAttemptId) ?: return
             val submission = order.submission ?: return
             if (submission.transactionHash == hash && submission.state in fromStates && statuses.value[order.created?.orderId]?.depositClosed != true) {
                 updateRow(order.copy(submission = submission.copy(state = newState)))
@@ -1132,7 +1143,7 @@ class ExternalSwapOrderInteractorTest {
         }
 
         override suspend fun insertRow(order: ExchangerAOrderLocal): Long {
-            if (!row(order.metaId, order.reviewId).compareAndSet(null, order)) return -1L
+            if (!row(order.metaId, order.orderAttemptId).compareAndSet(null, order)) return -1L
             history.value = rows.values.mapNotNull { it.value }
             return 1L
         }
@@ -1142,7 +1153,7 @@ class ExternalSwapOrderInteractorTest {
                 order.submission?.let { failedSubmissionWrites += it.state }
                 throw IOException("Save failed")
             }
-            val storedOrder = row(order.metaId, order.reviewId)
+            val storedOrder = row(order.metaId, order.orderAttemptId)
             if (storedOrder.value == null) return 0
 
             storedOrder.value = order
@@ -1150,15 +1161,15 @@ class ExternalSwapOrderInteractorTest {
             return 1
         }
 
-        override suspend fun updateSignedSubmission(metaId: Long, reviewId: String, signedHash: String, newState: Submission.State): Int {
-            val order = find(metaId, reviewId) ?: return 0
+        override suspend fun updateSignedSubmission(metaId: Long, orderAttemptId: String, signedHash: String, newState: Submission.State): Int {
+            val order = find(metaId, orderAttemptId) ?: return 0
             val submission = order.submission ?: return 0
             if (statuses.value[order.created?.orderId]?.depositClosed == true) return 0
             return updateRow(order.copy(submission = submission.copy(state = newState, transactionHash = signedHash)))
         }
 
-        override suspend fun updateSubmissionStateRow(metaId: Long, reviewId: String, newState: Submission.State): Int {
-            val order = find(metaId, reviewId) ?: return 0
+        override suspend fun updateSubmissionStateRow(metaId: Long, orderAttemptId: String, newState: Submission.State): Int {
+            val order = find(metaId, orderAttemptId) ?: return 0
             val submission = order.submission ?: return 0
             val preservedState = when (submission.state) {
                 Submission.State.SUBMITTED, Submission.State.REJECTED -> submission.state
@@ -1167,12 +1178,12 @@ class ExternalSwapOrderInteractorTest {
             return updateRow(order.copy(submission = submission.copy(state = preservedState)))
         }
 
-        override suspend fun deletePendingAttempt(metaId: Long, reviewId: String) {
-            if (find(metaId, reviewId)?.created == null) removeOrder(metaId, reviewId)
+        override suspend fun deletePendingAttempt(metaId: Long, orderAttemptId: String) {
+            if (find(metaId, orderAttemptId)?.created == null) removeOrder(metaId, orderAttemptId)
         }
 
-        fun removeOrder(metaId: Long, reviewId: String) {
-            row(metaId, reviewId).value = null
+        fun removeOrder(metaId: Long, orderAttemptId: String) {
+            row(metaId, orderAttemptId).value = null
             history.value = rows.values.mapNotNull { it.value }
         }
     }

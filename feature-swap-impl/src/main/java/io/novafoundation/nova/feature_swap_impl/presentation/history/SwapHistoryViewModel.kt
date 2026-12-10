@@ -39,8 +39,8 @@ class SwapHistoryViewModel internal constructor(
                     combine(
                         interactor.observeHistory(account.id),
                         chainRegistry.chainsById,
-                    ) { entries, chains ->
-                        entries.map { formatter.format(it, chains) }
+                    ) { records, chains ->
+                        records.map { formatter.format(it, chains) }
                     }.inBackground()
                 },
                 transform = { it.withSafeLoading() },

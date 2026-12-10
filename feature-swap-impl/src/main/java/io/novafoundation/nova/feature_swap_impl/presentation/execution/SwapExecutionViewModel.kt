@@ -156,6 +156,9 @@ class SwapExecutionViewModel internal constructor(
     }.shareInBackground()
 
     init {
+        // TODO(NW-2529): With mixed routes, replace SwapExecutionPayload with SwapOperationPayload and use one progress flow.
+        // Call startSwap() here for new multi-step routes and all ChangeNOW swaps, including ChangeNOW-only routes.
+        // Restore the same swap ID and progress without recreating history, orders or transactions.
         when (payload) {
             is SwapExecutionPayload.OnChain -> {
                 setFee()
@@ -281,7 +284,8 @@ class SwapExecutionViewModel internal constructor(
         val fee = swapStateFlow.first().fee
         val executionStartedAt = System.currentTimeMillis()
 
-        swapInteractor.executeSwap(fee)
+        val onChainPayload = payload as SwapExecutionPayload.OnChain
+        swapInteractor.executeSwap(onChainPayload.swapId, operationPayload.metaAccountId, fee)
             .onEach { progress ->
                 updateCheckpoint(progress)
                 trackSwapProgress(progress, executionStartedAt)

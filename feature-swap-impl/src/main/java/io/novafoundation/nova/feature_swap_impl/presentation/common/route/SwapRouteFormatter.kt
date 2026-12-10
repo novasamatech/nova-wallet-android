@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.common.route
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
@@ -23,7 +24,7 @@ class RealSwapRouteFormatter(
             add(chains.getValue(path.first().edge.from.chainId).toRouteStop())
             for (step in path) {
                 val edge = step.edge
-                if (edge.exchangeId == ExchangerAAssetExchange.EXCHANGE_ID) {
+                if (edge.exchangeType == SwapExchangeType.EXCHANGER_A) {
                     // TODO(NW-2501): Use the approved route icon once the design is confirmed.
                     add(SwapRouteModel.Stop(ExchangerAAssetExchange.DISPLAY_NAME))
                 }

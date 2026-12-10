@@ -11,7 +11,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.toHistoryStatus
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.Status
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SwapExecutionTimeFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.ExternalSwapExecutionFormatter
-import io.novafoundation.nova.feature_swap_api.presentation.history.SwapHistoryDetailsModel.Action
+import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsModel.Action
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.AmountFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter

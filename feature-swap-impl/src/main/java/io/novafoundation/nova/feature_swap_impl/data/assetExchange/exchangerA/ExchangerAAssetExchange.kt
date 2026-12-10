@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmissionResult
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionCorrection
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperationSubmissionArgs
@@ -49,11 +50,10 @@ class ExchangerAAssetExchange @Inject internal constructor(
 ) : AssetExchange.External {
 
     companion object {
-        internal const val EXCHANGE_ID = "exchanger-a"
         internal const val DISPLAY_NAME = "ChangeNOW"
     }
 
-    override val exchangeId = EXCHANGE_ID
+    override val exchangeType = SwapExchangeType.EXCHANGER_A
 
     override fun supportsDestination(asset: FullChainAssetId) = asset == ExchangerATaoCatalogue.receiveAsset
 
@@ -95,7 +95,7 @@ class ExchangerAAssetExchange @Inject internal constructor(
 
         override val restrictionKind: StateFlow<SwapRestrictionKind> = restriction
 
-        override val exchangeId = this@ExchangerAAssetExchange.exchangeId
+        override val exchangeType = this@ExchangerAAssetExchange.exchangeType
         override val from = pair.assetIn.fullId
         override val to = pair.assetOut.fullId
         override val isTerminal = true

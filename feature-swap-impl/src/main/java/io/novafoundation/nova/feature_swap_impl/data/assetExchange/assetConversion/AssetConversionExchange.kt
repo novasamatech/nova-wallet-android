@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.assetExchange.assetConversion
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.common.data.network.runtime.binding.bindNumber
 import io.novafoundation.nova.common.data.network.runtime.binding.bindNumberOrNull
 import io.novafoundation.nova.common.utils.Modules
@@ -217,7 +218,7 @@ private class AssetConversionExchange(
         private val chargesNovaCommission: Boolean = false,
     ) : BaseSwapGraphEdge(fromAsset, toAsset) {
 
-        override val exchangeId: String = "asset-conversion"
+        override val exchangeType: SwapExchangeType = SwapExchangeType.ASSET_CONVERSION
 
         override suspend fun beginOperation(args: AtomicSwapOperationArgs): AtomicSwapOperation {
             return AssetConversionOperation(args, fromAsset, toAsset, chargesNovaCommission)
@@ -409,6 +410,7 @@ private class AssetConversionExchange(
         ): Result<ExtrinsicExecutionResult> {
             return swapHost.extrinsicService().submitExtrinsicAndAwaitExecution(
                 chain = chain,
+                submissionCallbacks = args.submissionCallbacks,
                 origin = transactionArgs.metaAccountId?.let(TransactionOrigin::WalletWithId) ?: TransactionOrigin.SelectedWallet,
                 submissionOptions = ExtrinsicService.SubmissionOptions(
                     batchMode = BatchMode.BATCH_ALL,

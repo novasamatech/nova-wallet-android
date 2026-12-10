@@ -164,6 +164,38 @@ abstract class OperationDao {
         insertAllInternal(operations)
     }
 
+    @Transaction
+    open suspend fun insertFromBlockchain(
+        accountAddress: String,
+        chainId: String,
+        chainAssetId: Int,
+        operations: List<OperationLocal>,
+    ) {
+        val hashes = operations.mapNotNullToSet { it.base.hash }
+        val remoteHashes = findHashesBySource(accountAddress, chainId, chainAssetId, hashes, OperationBaseLocal.Source.REMOTE).toSet()
+        val updates = operations.filter { it.base.hash !in remoteHashes }
+        clearHashesBySource(accountAddress, chainId, chainAssetId, hashes, OperationBaseLocal.Source.APP)
+        insertAllInternal(updates)
+    }
+
+    @Query("SELECT hash FROM operations WHERE $ID_FILTER AND source = :source AND hash IN (:hashes)")
+    protected abstract suspend fun findHashesBySource(
+        address: String,
+        chainId: String,
+        chainAssetId: Int,
+        hashes: Set<String>,
+        source: OperationBaseLocal.Source,
+    ): List<String>
+
+    @Query("DELETE FROM operations WHERE $ID_FILTER AND source = :source AND hash IN (:hashes)")
+    protected abstract suspend fun clearHashesBySource(
+        address: String,
+        chainId: String,
+        chainAssetId: Int,
+        hashes: Set<String>,
+        source: OperationBaseLocal.Source,
+    )
+
     @Query("DELETE FROM operations WHERE $ID_FILTER AND source = :source")
     protected abstract suspend fun clearBySource(
         address: String,

@@ -678,7 +678,12 @@ class SwapMainSettingsViewModel(
             metaAccountId = validPayload.metaAccountId,
             returnToTab = isTab
         )
-        swapRouter.openSwapConfirmation(SwapConfirmationPayload(operation, orderAttemptId = OrderAttemptId.create().value))
+        val confirmation = SwapConfirmationPayload(
+            operation = operation,
+            orderAttemptId = OrderAttemptId.create().value,
+            swapId = UUID.randomUUID().toString()
+        )
+        swapRouter.openSwapConfirmation(confirmation)
     }
 
     private fun SwapFeeSnapshotState.Ready.toOperationPayload(): SwapOperationPayload {
@@ -1011,7 +1016,6 @@ class SwapMainSettingsViewModel(
         val direction = swapDirection ?: return null
         val amount = amount?.takeIf { it.isPositive() } ?: return null
         val metaAccountId = initializedMetaAccountId
-
         return SwapQuoteArgs(
             tokenIn = tokenIn(assetIn),
             tokenOut = tokenOut(assetOut),

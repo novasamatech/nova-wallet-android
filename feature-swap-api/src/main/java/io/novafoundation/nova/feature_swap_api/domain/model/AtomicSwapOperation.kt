@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_api.domain.model
 
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicExecutionResult
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency
 import io.novafoundation.nova.feature_account_api.data.model.getAmountByExecutingAccount
@@ -63,7 +64,10 @@ interface AtomicSwapOperation {
 class AtomicSwapOperationSubmissionArgs(
     val actualSwapLimit: SwapLimit,
     val isServiceCommissionOperation: Boolean,
+    // TODO(NW-2529): Move onExecuted into ExtrinsicSubmissionCallbacks when unifying transaction lifecycle callbacks; remove this separate parameter.
+    // Keep before-broadcast persistence mandatory and report the origin execution result (including failed/unknown), not XCM destination completion.
     val onExecuted: suspend (ExtrinsicExecutionResult) -> Unit = {},
+    val submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
 )
 
 class AtomicSwapOperationArgs(

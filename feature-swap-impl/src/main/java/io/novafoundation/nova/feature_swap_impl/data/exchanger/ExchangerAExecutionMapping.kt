@@ -5,21 +5,17 @@ import io.novafoundation.nova.common.utils.isPositive
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Submission
 import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal
 import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal.State
-import io.novafoundation.nova.core_db.model.ExchangerAOrderWithStatusLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderWithStatus
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.Status
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryEntry
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryReceive
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrder
-import io.novafoundation.nova.feature_swap_impl.domain.swap.toHistoryStatus
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import java.io.IOException
 import java.util.Date
 
 internal val finalProviderStates = listOf(State.COMPLETED, State.REFUNDED, State.FAILED, State.EXPIRED)
 
-internal fun ExchangerAOrderWithStatusLocal.toReviewOrder(): ExternalSwapOrder {
+internal fun ExchangerAOrderWithStatus.toReviewOrder(): ExternalSwapOrder {
     val reviewed = order.toDomain()
     val provider = status ?: return reviewed
     return when (reviewed) {
@@ -34,7 +30,7 @@ internal fun ExchangerAOrderWithStatusLocal.toReviewOrder(): ExternalSwapOrder {
     }
 }
 
-internal fun ExchangerAOrderWithStatusLocal.toExecution(): ExternalSwapExecution? {
+internal fun ExchangerAOrderWithStatus.toExecution(): ExternalSwapExecution? {
     val created = order.created ?: return null
     val providerState = status?.state
     val depositBlocked = created.blockReason != null && order.submission == null && status?.depositClosed != true &&
@@ -73,27 +69,6 @@ internal fun ExchangerAOrderWithStatusLocal.toExecution(): ExternalSwapExecution
     )
 }
 
-internal fun ExchangerAOrderWithStatusLocal.toHistoryEntry(): SwapHistoryEntry? {
-    val execution = toExecution() ?: return null
-    val receive = when (execution.status) {
-        Status.COMPLETED -> execution.actualReceiveAmount?.let(SwapHistoryReceive::Received) ?: SwapHistoryReceive.Unknown
-        Status.REFUNDED -> execution.refundAmount?.let(SwapHistoryReceive::Refunded) ?: SwapHistoryReceive.Unknown
-        Status.AWAITING_DEPOSIT, Status.CONFIRMING, Status.EXCHANGING, Status.ON_HOLD, Status.UNKNOWN -> {
-            SwapHistoryReceive.Estimated(execution.expectedReceiveAmount)
-        }
-        Status.FAILED, Status.EXPIRED, Status.DEPOSIT_FAILED, Status.DEPOSIT_BLOCKED -> SwapHistoryReceive.Unknown
-    }
-    return SwapHistoryEntry(
-        id = SwapHistoryItemId(order.metaId, order.reviewId),
-        createdAt = order.createdAt ?: status?.createdAt ?: order.reviewedDeposit?.confirmedAt,
-        assetIn = execution.payAsset,
-        assetOut = execution.receiveAsset,
-        amountIn = execution.actualPayAmount ?: execution.payAmount,
-        receive = receive,
-        status = execution.toHistoryStatus(),
-    )
-}
-
 internal fun mapRemoteOrderStateToLocal(remoteState: String): State = when (remoteState) {
     "awaiting_deposit" -> State.AWAITING_DEPOSIT
     "confirming" -> State.CONFIRMING
@@ -119,7 +94,7 @@ private fun State.toExecutionStatus(): Status = when (this) {
 }
 
 @Throws(IOException::class)
-internal fun ExchangerAOrderStatusRemote.mapToStatus(saved: ExchangerAOrderWithStatusLocal): ExchangerAOrderStatusLocal {
+internal fun ExchangerAOrderStatusRemote.mapToStatus(saved: ExchangerAOrderWithStatus): ExchangerAOrderStatusLocal {
     val localOrder = saved.order
     val created = checkNotNull(localOrder.created)
     val savedDeposit = created.deposit?.depositAddress

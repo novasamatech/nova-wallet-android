@@ -51,6 +51,8 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SlippageConfig
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionCorrection
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionEstimate
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionObserver
 import io.novafoundation.nova.feature_swap_api.domain.model.routeId
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFeeArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraph
@@ -301,7 +303,7 @@ internal class RealSwapService(
         return args.constructAtomicOperations()
     }
 
-    override suspend fun swap(calculatedFee: SwapFee): Flow<SwapProgress> {
+    override suspend fun swap(calculatedFee: SwapFee, observer: SwapExecutionObserver): Flow<SwapProgress> {
         val segments = calculatedFee.segments
         if (calculatedFee.requiresExternalOrder()) {
             val segment = segments.last()
@@ -335,27 +337,42 @@ internal class RealSwapService(
                     val shouldReplaceBuyWithSell = correction != null
                     val actualSwapLimit = operation.estimatedSwapLimit.replaceAmountIn(newAmountIn, shouldReplaceBuyWithSell)
                     var transaction: SwapSubmittedTransaction? = null
-                    val segmentSubmissionArgs = AtomicSwapOperationSubmissionArgs(
-                        actualSwapLimit = actualSwapLimit,
-                        isServiceCommissionOperation = index == serviceFeeOperationIndex,
-                        onExecuted = { receipt ->
-                            val submitted = SwapSubmittedTransaction(
-                                operation.assetIn.chainId,
-                                receipt.extrinsicHash,
-                                receipt.outcome is ExtrinsicDispatch.Failed
+                    val result = runCatching { observer.start(index, segment, actualSwapLimit) }
+                        .flatMap { journal ->
+                            val segmentSubmissionArgs = AtomicSwapOperationSubmissionArgs(
+                                actualSwapLimit = actualSwapLimit,
+                                isServiceCommissionOperation = index == serviceFeeOperationIndex,
+                                submissionCallbacks = ExtrinsicSubmissionCallbacks { submission ->
+                                    journal.beforeBroadcast(submission)
+                                    val signed = SwapSubmittedTransaction(operation.assetIn.chainId, submission.hash, failedOnChain = false)
+                                    transaction = signed
+                                    emit(SwapProgress.TransactionTracked(step, signed))
+                                },
+                                onExecuted = { receipt ->
+                                    journal.executed(receipt)
+                                    val submitted = SwapSubmittedTransaction(
+                                        operation.assetIn.chainId,
+                                        receipt.extrinsicHash,
+                                        receipt.outcome is ExtrinsicDispatch.Failed
+                                    )
+                                    transaction = submitted
+                                    emit(SwapProgress.TransactionTracked(step, submitted))
+                                }
                             )
-                            transaction = submitted
-                            emit(SwapProgress.TransactionTracked(step, submitted))
-                        }
-                    )
 
-                    val result = try {
-                        operation.execute(segmentSubmissionArgs)
-                    } catch (error: Exception) {
-                        currentCoroutineContext().ensureActive()
-                        Result.failure(error)
-                    }
+                            try {
+                                val correction = operation.execute(segmentSubmissionArgs).getOrThrow()
+                                journal.completed(correction)
+                                Result.success(correction)
+                            } catch (error: Exception) {
+                                runCatching { journal.interrupted() }.onFailure { error.addSuppressed(it) }
+                                if (error is CancellationException) throw error
+                                currentCoroutineContext().ensureActive()
+                                Result.failure(error)
+                            }
+                        }
                     result.onFailure {
+                        if (it is CancellationException) throw it
                         currentCoroutineContext().ensureActive()
                         Log.e("SwapSubmission", "Swap failed on stage '$displayData'", it)
 
@@ -368,7 +385,7 @@ internal class RealSwapService(
         }
     }
 
-    override suspend fun submitFirstSwapStep(calculatedFee: SwapFee): Result<SwapSubmissionResult> {
+    override suspend fun submitFirstSwapStep(calculatedFee: SwapFee, observer: SwapExecutionObserver): Result<SwapSubmissionResult> {
         if (calculatedFee.requiresExternalOrder()) {
             return Result.failure(IllegalStateException("Route requires a confirmed external order"))
         }
@@ -377,16 +394,28 @@ internal class RealSwapService(
         val amountIn = operation.estimatedSwapLimit.estimatedAmountIn() + calculatedFee.additionalAmountForSwap.amount
         val actualSwapLimit = operation.estimatedSwapLimit.replaceAmountIn(amountIn, false)
 
-        val segmentSubmissionArgs = AtomicSwapOperationSubmissionArgs(
-            actualSwapLimit = actualSwapLimit,
-            isServiceCommissionOperation = operation.chargesServiceCommission,
-        )
-
-        return operation.submit(segmentSubmissionArgs)
+        return runCatching {
+            val journal = observer.start(0, calculatedFee.segments.first(), actualSwapLimit)
+            val segmentSubmissionArgs = AtomicSwapOperationSubmissionArgs(
+                actualSwapLimit = actualSwapLimit,
+                isServiceCommissionOperation = operation.chargesServiceCommission,
+                onExecuted = journal::executed,
+                submissionCallbacks = ExtrinsicSubmissionCallbacks(journal::beforeBroadcast),
+            )
+            try {
+                operation.submit(segmentSubmissionArgs).getOrThrow()
+            } catch (error: Exception) {
+                runCatching { journal.interrupted() }.onFailure { error.addSuppressed(it) }
+                throw error
+            }
+        }.onFailure {
+            if (it is CancellationException) throw it
+            currentCoroutineContext().ensureActive()
+        }
     }
 
     // TODO(NW-2529): Pass the confirmed order attempt to the route executor before enabling mixed routes here.
-    private fun SwapFee.requiresExternalOrder(): Boolean = route.lastOrNull()?.exchange == externalExchange.exchangeId
+    private fun SwapFee.requiresExternalOrder(): Boolean = route.lastOrNull()?.exchangeType == externalExchange.exchangeType
 
     private fun SwapLimit.estimatedAmountIn(): Balance {
         return when (this) {

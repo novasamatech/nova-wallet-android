@@ -1,17 +1,17 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.confirmation
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.common.view.ButtonState
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapQuotePayload
 import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
-import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrderState
 
 internal enum class SwapConfirmationAction {
     SHOW_TERMS, SUBMIT_DEPOSIT, EXECUTE, UNAVAILABLE
 }
 
-internal fun SwapQuotePayload.isDirectExternalOrder(): Boolean = route.singleOrNull()?.exchange == ExchangerAAssetExchange.EXCHANGE_ID
+internal fun SwapQuotePayload.isDirectExternalOrder(): Boolean = route.singleOrNull()?.exchangeType == SwapExchangeType.EXCHANGER_A
 
 internal fun SwapQuote.confirmationAction(
     agreedForReview: Boolean,
@@ -21,11 +21,11 @@ internal fun SwapQuote.confirmationAction(
     if (!hasExternalStep) return SwapConfirmationAction.EXECUTE
     if (regionUnavailable) return SwapConfirmationAction.UNAVAILABLE
 
-    val exchangeId = ExchangerAAssetExchange.EXCHANGE_ID
+    val exchangeType = SwapExchangeType.EXCHANGER_A
     // TODO(NW-2529): Enable mixed ChangeNOW routes once their on-chain steps can execute.
-    if (quotedPath.path.singleOrNull()?.edge?.exchangeId != exchangeId) return SwapConfirmationAction.UNAVAILABLE
+    if (quotedPath.path.singleOrNull()?.edge?.exchangeType != exchangeType) return SwapConfirmationAction.UNAVAILABLE
 
-    return if (agreedForReview || preferences.isAccepted(exchangeId)) {
+    return if (agreedForReview || preferences.isAccepted(exchangeType)) {
         SwapConfirmationAction.SUBMIT_DEPOSIT
     } else {
         SwapConfirmationAction.SHOW_TERMS

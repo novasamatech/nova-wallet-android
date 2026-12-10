@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_api.domain.model.routeId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.RouteScope
 import io.novafoundation.nova.feature_swap_impl.domain.swap.forRoutes
@@ -156,7 +157,7 @@ class SwapQuoteErrorsTest {
         val external = object : SwapGraphEdge by delegate {
             override val from = input.fullId
             override val to = output.fullId
-            override val exchangeId = "external"
+            override val exchangeType = SwapExchangeType.EXCHANGER_A
 
             override suspend fun quoteAmounts(amount: BigInteger, direction: SwapDirection, isIntermediate: Boolean): QuotedAmounts {
                 externalRequests++
@@ -418,7 +419,7 @@ class SwapQuoteErrorsTest {
         return object : OnChainSwapEdge by delegate {
             override val from = from.fullId
             override val to = to.fullId
-            override val exchangeId = "on-chain"
+            override val exchangeType = SwapExchangeType.HYDRATION
             override suspend fun beginOperationPrototype() = operation
             override suspend fun appendToOperationPrototype(currentTransaction: AtomicSwapOperationPrototype) =
                 operation.takeIf { currentTransaction === appendTo }

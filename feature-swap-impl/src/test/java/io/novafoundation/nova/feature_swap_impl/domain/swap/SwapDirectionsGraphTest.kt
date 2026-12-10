@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.common.utils.graph.EdgeVisitFilter
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -173,7 +174,7 @@ class SwapDirectionsGraphTest {
         val tao = FullChainAssetId("bittensor", 0)
         val viaHub = edge(hydraDot, dot)
         val alternative = edge(dot, tao)
-        val provider = edge(dot, tao, exchange = "external")
+        val provider = edge(dot, tao, exchangeType = SwapExchangeType.EXCHANGER_A)
         val route = listOf(viaHub.routeId(), provider.routeId())
         val response = CompletableDeferred<List<SwapGraphEdge>>()
         val catalogues = combineSwapDirections(listOf(flowOf(listOf(alternative, viaHub))), loadExternalDirections { response.await() })
@@ -205,7 +206,7 @@ class SwapDirectionsGraphTest {
 
         assertEquals(listOf(onChain), loading.resolveRouteOrNull(route))
         assertEquals(listOf(onChain), failed.resolveRouteOrNull(route))
-        val missing = listOf(route.single().copy(exchange = "external"))
+        val missing = listOf(route.single().copy(exchangeType = SwapExchangeType.EXCHANGER_A))
         assertSame(offline, runCatching { failed.resolveRouteOrNull(missing) }.exceptionOrNull())
     }
 
@@ -312,12 +313,12 @@ class SwapDirectionsGraphTest {
         from: FullChainAssetId,
         to: FullChainAssetId,
         access: MutableStateFlow<SwapRestrictionKind> = MutableStateFlow(SwapRestrictionKind.NONE),
-        exchange: String = "on-chain"
+        exchangeType: SwapExchangeType = SwapExchangeType.HYDRATION
     ): SwapGraphEdge {
         return mock(SwapGraphEdge::class.java).also {
             `when`(it.from).thenReturn(from)
             `when`(it.to).thenReturn(to)
-            `when`(it.exchangeId).thenReturn(exchange)
+            `when`(it.exchangeType).thenReturn(exchangeType)
             `when`(it.restrictionKind).thenReturn(access)
         }
     }

@@ -1,12 +1,20 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import io.novafoundation.nova.feature_swap_impl.domain.history.createHistoryAsset
+import io.novafoundation.nova.feature_swap_impl.data.repository.SwapHistoryRepository
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistorySnapshot
+import io.novafoundation.nova.test_shared.whenever
+import kotlinx.coroutines.flow.map
 import android.util.Log
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryEntry
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryReceive
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import java.math.BigInteger
 import java.math.BigDecimal
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -26,13 +34,15 @@ import org.mockito.Mockito.mockStatic
 import org.mockito.Mockito.never
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
-import org.mockito.Mockito.`when`
 import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ExternalSwapExecutionTrackerTest {
 
     private val orderRepository = mock(ExchangerAOrderRepository::class.java)
+
+    private val historyRepository = mock(SwapHistoryRepository::class.java)
+
     private val depositReconciler = mock(ExternalSwapDepositReconciler::class.java)
     private val tracker = ExternalSwapExecutionTracker(orderRepository, depositReconciler)
     private val first = OrderAttemptKey(1L, OrderAttemptId.fromString("review-1"))
@@ -43,12 +53,16 @@ class ExternalSwapExecutionTrackerTest {
         stubActive(first, 10)
         val otherSwap = OrderAttemptKey(first.metaAccountId, OrderAttemptId.fromString("other"))
         stubActive(otherSwap, 10)
-        val firstEntry = historyEntry(first)
-        val secondEntry = historyEntry(otherSwap)
-        val rows = MutableStateFlow(listOf(firstEntry))
-        `when`(orderRepository.observeHistory(first.metaAccountId)).thenReturn(rows)
-        `when`(orderRepository.unfinishedOrderKeys()).thenReturn(emptyList())
-        val history = SwapHistoryInteractor(orderRepository, tracker)
+        val firstRecord = historyRecord(first)
+        val secondRecord = historyRecord(otherSwap)
+        val rows = MutableStateFlow(listOf(firstRecord))
+        val snapshots = rows.map { records ->
+            val keys = records.mapTo(mutableSetOf()) { if (it.id == firstRecord.id) first else otherSwap }
+            SwapHistorySnapshot(records = records, orderKeys = keys)
+        }
+        whenever(historyRepository.observeHistory(first.metaAccountId)).thenReturn(snapshots)
+        whenever(orderRepository.unfinishedOrderKeys()).thenReturn(emptyList())
+        val history = SwapHistoryInteractor(historyRepository, tracker)
         val indicators = mutableListOf<Boolean>()
         backgroundScope.launch { history.hasActiveSwapFlow(first.metaAccountId).collect(indicators::add) }
         backgroundScope.launch { tracker.trackWhileForeground() }
@@ -60,7 +74,7 @@ class ExternalSwapExecutionTrackerTest {
         runCurrent()
         verify(orderRepository).refreshExecution(first)
 
-        rows.value = listOf(firstEntry, secondEntry)
+        rows.value = listOf(firstRecord, secondRecord)
         runCurrent()
         verify(orderRepository).refreshExecution(otherSwap)
         list.cancelAndJoin()
@@ -69,7 +83,7 @@ class ExternalSwapExecutionTrackerTest {
         verify(orderRepository, times(2)).refreshExecution(first)
         verify(orderRepository).refreshExecution(otherSwap)
 
-        rows.value = listOf(firstEntry.copy(status = SwapHistoryEntry.Status.COMPLETED))
+        rows.value = listOf(historyRecord(key = first, state = SwapStepExecution.State.Completed(BigInteger.TEN)))
         runCurrent()
         assertEquals(listOf(true, false), indicators)
     }
@@ -77,10 +91,11 @@ class ExternalSwapExecutionTrackerTest {
     @Test
     fun `visible history keeps checking a locally blocked deposit until the provider has a final result`() = runTest {
         stubActive(first, 10)
-        val entry = historyEntry(first).copy(status = SwapHistoryEntry.Status.FAILED)
-        `when`(orderRepository.observeHistory(first.metaAccountId)).thenReturn(MutableStateFlow(listOf(entry)))
-        `when`(orderRepository.unfinishedOrderKeys()).thenReturn(emptyList())
-        val history = SwapHistoryInteractor(orderRepository, tracker)
+        val record = historyRecord(key = first, state = SwapStepExecution.State.Failed)
+        val snapshot = SwapHistorySnapshot(records = listOf(record), orderKeys = setOf(first))
+        whenever(historyRepository.observeHistory(first.metaAccountId)).thenReturn(MutableStateFlow(snapshot))
+        whenever(orderRepository.unfinishedOrderKeys()).thenReturn(emptyList())
+        val history = SwapHistoryInteractor(historyRepository, tracker)
         backgroundScope.launch { tracker.trackWhileForeground() }
         backgroundScope.launch { history.observeHistory(first.metaAccountId).collect() }
 
@@ -90,21 +105,37 @@ class ExternalSwapExecutionTrackerTest {
         verify(orderRepository, times(2)).refreshExecution(first)
     }
 
-    private fun historyEntry(key: OrderAttemptKey) = SwapHistoryEntry(
-        id = SwapHistoryItemId(key.metaAccountId, key.attemptId.value),
-        createdAt = null,
-        assetIn = FullChainAssetId("pay", 0),
-        assetOut = FullChainAssetId("receive", 0),
-        amountIn = BigDecimal.ONE,
-        receive = SwapHistoryReceive.Estimated(BigDecimal.TEN),
-        status = SwapHistoryEntry.Status.PENDING,
-    )
+    private fun historyRecord(
+        key: OrderAttemptKey,
+        state: SwapStepExecution.State = SwapStepExecution.State.Signing,
+    ): SwapHistoryRecord {
+        val edge = SwapHistoryStep.RouteEdge(
+            exchangeType = SwapExchangeType.HYDRATION,
+            assetIn = createHistoryAsset(id = FullChainAssetId(chainId = "pay", assetId = 0), symbol = "DOT", precision = 10),
+            assetOut = createHistoryAsset(id = FullChainAssetId(chainId = "receive", assetId = 0), symbol = "HDX", precision = 12),
+            poolId = null,
+        )
+        val execution = SwapStepExecution(
+            chainId = "pay",
+            createdAt = 1,
+            signedHash = null,
+            blockHash = null,
+            state = state,
+        )
+        return SwapHistoryRecord(
+            id = SwapHistoryItemId(metaAccountId = key.metaAccountId, swapId = "swap-${key.attemptId.value}"),
+            amountIn = BigDecimal.ONE,
+            estimatedAmountOut = BigDecimal.TEN,
+            createdAt = null,
+            steps = listOf(SwapHistoryStep.OnChain(route = listOf(edge), execution = execution)),
+        )
+    }
 
     @Test
     fun `overlapping foreground and visible orders refresh once then only visible orders poll at their interval`() = runTest {
         val watchingFirst = stubActive(first, 15)
         stubActive(second, 30)
-        `when`(orderRepository.unfinishedOrderKeys()).thenReturn(listOf(first, second))
+        whenever(orderRepository.unfinishedOrderKeys()).thenReturn(listOf(first, second))
         val firstScreen = backgroundScope.launch { tracker.observeVisible(first).collect() }
         val secondScreen = backgroundScope.launch { tracker.observeVisible(first).collect() }
 
@@ -142,7 +173,7 @@ class ExternalSwapExecutionTrackerTest {
     @Test
     fun `an order created after launch starts tracking when shown and stops at the final status`() = runTest {
         val statuses = stubActive(first, null)
-        `when`(orderRepository.unfinishedOrderKeys()).thenReturn(emptyList())
+        whenever(orderRepository.unfinishedOrderKeys()).thenReturn(emptyList())
         backgroundScope.launch { tracker.trackWhileForeground() }
         runCurrent()
         verify(orderRepository, never()).refreshExecution(first)
@@ -152,7 +183,7 @@ class ExternalSwapExecutionTrackerTest {
         verify(orderRepository).refreshExecution(first)
 
         val completed = mock(ExternalSwapExecution::class.java)
-        `when`(completed.isFinished).thenReturn(true)
+        whenever(completed.isFinished).thenReturn(true)
         doAnswer { statuses.value = completed }.`when`(orderRepository).refreshExecution(first)
         advanceTimeBy(10_000)
         runCurrent()
@@ -166,7 +197,7 @@ class ExternalSwapExecutionTrackerTest {
     @Test
     fun `a temporary status error still checks the deposit and retries on the next poll`() = runTest {
         stubActive(first, 15)
-        `when`(orderRepository.unfinishedOrderKeys()).thenReturn(listOf(first))
+        whenever(orderRepository.unfinishedOrderKeys()).thenReturn(listOf(first))
         doAnswer { throw IOException("temporarily unavailable") }.`when`(orderRepository).refreshExecution(first)
         mockStatic(Log::class.java).use {
             backgroundScope.launch { tracker.observeVisible(first).collect() }
@@ -182,7 +213,7 @@ class ExternalSwapExecutionTrackerTest {
     @Test
     fun `leaving foreground during a provider request stops further work until the next foreground`() = runTest {
         stubActive(first, 10)
-        `when`(orderRepository.unfinishedOrderKeys()).thenReturn(listOf(first))
+        whenever(orderRepository.unfinishedOrderKeys()).thenReturn(listOf(first))
         lateinit var session: Job
         doAnswer { session.cancel() }.`when`(orderRepository).refreshExecution(first)
 
@@ -202,11 +233,11 @@ class ExternalSwapExecutionTrackerTest {
 
     private suspend fun stubActive(key: OrderAttemptKey, pollAfterSeconds: Int?): MutableStateFlow<ExternalSwapExecution?> {
         val execution = mock(ExternalSwapExecution::class.java)
-        `when`(execution.isFinished).thenReturn(false)
-        `when`(execution.pollAfterSeconds).thenReturn(pollAfterSeconds)
+        whenever(execution.isFinished).thenReturn(false)
+        whenever(execution.pollAfterSeconds).thenReturn(pollAfterSeconds)
         val statuses = MutableStateFlow<ExternalSwapExecution?>(execution)
-        `when`(orderRepository.getExecution(key)).thenAnswer { statuses.value }
-        `when`(orderRepository.observeExecution(key)).thenReturn(statuses)
+        whenever(orderRepository.getExecution(key)).thenAnswer { statuses.value }
+        whenever(orderRepository.observeExecution(key)).thenReturn(statuses)
         return statuses
     }
 }

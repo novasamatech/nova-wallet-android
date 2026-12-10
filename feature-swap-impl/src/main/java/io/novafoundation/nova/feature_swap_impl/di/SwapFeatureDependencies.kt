@@ -25,6 +25,7 @@ import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBot
 import io.novafoundation.nova.common.view.input.chooser.ListChooserMixin
 import io.novafoundation.nova.core.storage.StorageCache
 import io.novafoundation.nova.core_db.dao.OperationDao
+import io.novafoundation.nova.core_db.dao.SwapDao
 import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentProviderRegistry
@@ -182,6 +183,8 @@ interface SwapFeatureDependencies {
     val crossChainTransfersUseCase: CrossChainTransfersUseCase
 
     val operationDao: OperationDao
+
+    val swapDao: SwapDao
 
     val exchangerAOrderDao: ExchangerAOrderDao
 

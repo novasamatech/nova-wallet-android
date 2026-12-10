@@ -7,6 +7,7 @@ import io.novafoundation.nova.common.utils.instanceOf
 import io.novafoundation.nova.common.utils.transformResult
 import io.novafoundation.nova.common.utils.wrapInResult
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.TransactionOrigin
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicExecutionResult
@@ -75,10 +76,12 @@ class RealCrossChainTransactor(
     override suspend fun performTransfer(
         configuration: CrossChainTransferConfiguration,
         transfer: AssetTransferBase,
-        crossChainFee: Balance
+        crossChainFee: Balance,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
     ): Result<ExtrinsicSubmission> {
         return submitExtrinsic(
             chain = transfer.originChain,
+            submissionCallbacks = submissionCallbacks,
             origin = transfer.metaAccountId?.let(TransactionOrigin::WalletWithId) ?: TransactionOrigin.SelectedWallet,
             submissionOptions = ExtrinsicService.SubmissionOptions(
                 feePaymentCurrency = transfer.feePaymentCurrency
@@ -100,6 +103,7 @@ class RealCrossChainTransactor(
         configuration: CrossChainTransferConfiguration,
         transfer: AssetTransferBase,
         onOriginExecuted: suspend (ExtrinsicExecutionResult) -> Unit,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
     ): Result<Balance> {
         // Start balances updates eagerly to not to miss events in case tx has been included to block right after submission
         val balancesUpdates = observeTransferableBalance(transfer)
@@ -108,7 +112,7 @@ class RealCrossChainTransactor(
 
         Log.d("CrossChain", "Starting cross-chain transfer")
 
-        return performTransferOfExactAmount(configuration, transfer)
+        return performTransferOfExactAmount(configuration, transfer, submissionCallbacks)
             .onSuccess { onOriginExecuted(it) }
             .requireOk()
             .flatMap {
@@ -207,9 +211,11 @@ class RealCrossChainTransactor(
     private suspend fun ExtrinsicService.performTransferOfExactAmount(
         configuration: CrossChainTransferConfiguration,
         transfer: AssetTransferBase,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
     ): Result<ExtrinsicExecutionResult> {
         return submitExtrinsicAndAwaitExecution(
             chain = transfer.originChain,
+            submissionCallbacks = submissionCallbacks,
             origin = transfer.metaAccountId?.let(TransactionOrigin::WalletWithId) ?: TransactionOrigin.SelectedWallet,
             submissionOptions = ExtrinsicService.SubmissionOptions(
                 feePaymentCurrency = transfer.feePaymentCurrency

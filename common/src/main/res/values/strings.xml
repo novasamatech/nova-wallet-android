@@ -3311,6 +3311,8 @@ claimed</string>
     <string name="swap_history_payout_transaction">Payout transaction</string>
     <string name="swap_history_refund_transaction">Refund transaction</string>
     <string name="swap_history_deposit_transaction">Deposit transaction</string>
+    <string name="swap_history_estimated_pay">Estimated pay</string>
+    <string name="swap_history_estimated_amount">≈ %s</string>
     <string name="swap_history_estimated_receive">Estimated receive</string>
     <string name="swap_history_paid">Paid</string>
     <string name="swap_history_received">Received</string>
@@ -3319,4 +3321,11 @@ claimed</string>
     <string name="swap_history_refund_address">Refund address</string>
     <string name="swap_history_last_updated">Last updated</string>
     <string name="swap_history_deposit_blocked">Deposit unavailable</string>
+    <string name="swap_history_step">Step %1$d: %2$s → %3$s</string>
+    <string name="swap_history_not_started">Not started</string>
+    <string name="swap_history_signing">Awaiting signature</string>
+    <string name="swap_history_awaiting_execution">Awaiting execution</string>
+    <string name="swap_history_not_submitted">Not submitted</string>
+    <string name="swap_history_origin_executed">Executed on the sending network</string>
+    <string name="swap_execution_preparing">Preparing swap…</string>
 </resources>

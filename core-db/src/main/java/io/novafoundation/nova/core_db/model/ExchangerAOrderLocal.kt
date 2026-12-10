@@ -9,7 +9,7 @@ import java.math.BigInteger
 
 @Entity(
     tableName = "exchanger_a_orders",
-    primaryKeys = ["metaId", "reviewId"],
+    primaryKeys = ["metaId", "orderAttemptId"],
     foreignKeys = [
         ForeignKey(entity = MetaAccountLocal::class, parentColumns = ["id"], childColumns = ["metaId"], onDelete = ForeignKey.CASCADE)
     ],
@@ -17,7 +17,7 @@ import java.math.BigInteger
 )
 data class ExchangerAOrderLocal(
     val metaId: Long,
-    val reviewId: String,
+    val orderAttemptId: String,
     val payChainId: String,
     val payAssetId: Int,
     val receiveChainId: String,

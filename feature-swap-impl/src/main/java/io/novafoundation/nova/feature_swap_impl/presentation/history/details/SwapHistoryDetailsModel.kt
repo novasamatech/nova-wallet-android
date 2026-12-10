@@ -1,4 +1,4 @@
-package io.novafoundation.nova.feature_swap_api.presentation.history
+package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
 import androidx.annotation.StringRes
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions

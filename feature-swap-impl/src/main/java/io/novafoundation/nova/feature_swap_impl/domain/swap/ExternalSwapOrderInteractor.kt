@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepReference
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import android.util.Log
 import io.novafoundation.nova.common.base.errors.SigningCancelledException
 import io.novafoundation.nova.common.di.scope.FeatureScope
@@ -13,7 +15,6 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.domain.model.acceptsAmounts
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
-import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.feature_wallet_api.domain.model.decimalAmount
@@ -72,13 +73,14 @@ class ExternalSwapOrderInteractor @Inject constructor(
     )
     suspend fun submitDeposit(
         metaAccountId: Long,
+        step: SwapStepReference,
         attemptId: OrderAttemptId,
         quote: SwapQuote,
         reviewedLimit: SwapLimit,
         fee: SubmissionFee,
     ): ExternalSwapOrderState {
         val edge = quote.quotedPath.path.singleOrNull()?.edge
-        require(edge?.exchangeId == ExchangerAAssetExchange.EXCHANGE_ID && edge.from == quote.assetIn.fullId && edge.to == quote.assetOut.fullId) {
+        require(edge?.exchangeType == SwapExchangeType.EXCHANGER_A && edge.from == quote.assetIn.fullId && edge.to == quote.assetOut.fullId) {
             "Expected a direct external exchange for the reviewed pair"
         }
 
@@ -99,7 +101,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
         val previous = activeReviews.getAndUpdate { if (attemptKey in it) it else it + (attemptKey to signingOwner) }
         if (attemptKey in previous) return observeState(metaAccountId, attemptId).first()
         try {
-            val attempt = orderRepository.reserveAttempt(attemptKey, quote, refundAddress, payoutAddress)
+            val attempt = orderRepository.reserveAttempt(attemptKey, step, quote, refundAddress, payoutAddress)
             val order = when (val saved = attempt.recoverAbandonedSigning(signingOwner)) {
                 ExternalSwapOrder.CreationPending -> createOrder(attemptKey, quote, reviewedLimit, minimumReceive, payChain)
                 is ExternalSwapOrder.AwaitingDeposit -> refreshOrder(attemptKey, saved, quote, reviewedLimit, minimumReceive)
@@ -137,7 +139,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
         withContext(NonCancellable) {
             orderRepository.saveCreatedOrder(key, order)
             when (order) {
-                is ExternalSwapOrder.AwaitingDeposit -> termsPreferences.markAccepted(ExchangerAAssetExchange.EXCHANGE_ID)
+                is ExternalSwapOrder.AwaitingDeposit -> termsPreferences.markAccepted(SwapExchangeType.EXCHANGER_A)
                 is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> Unit
             }
         }

@@ -1,15 +1,14 @@
 package io.novafoundation.nova.app.root.navigation.navigators.swap
 
 import androidx.lifecycle.asFlow
-import io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap.SwapDetailPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsFragment
+import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsPayload
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.onEach
 
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationFragment
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionPayload
-import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionFragment
 import io.novafoundation.nova.feature_swap_impl.presentation.route.SwapRouteFragment
 import io.novafoundation.nova.feature_swap_impl.presentation.fee.SwapFeeFragment
@@ -33,7 +32,9 @@ class SwapNavigator(
     }
 
     override fun openSwapHistoryDetails(id: SwapHistoryItemId) {
-        commonDelegate.openSwapDetail(SwapDetailPayload.Saved(id.metaAccountId, id.operationId))
+        navigationBuilder().action(R.id.action_open_swap_history_details)
+            .setArgs(SwapHistoryDetailsFragment.createPayload(SwapHistoryDetailsPayload(id.swapId)))
+            .navigateInFirstAttachedContext()
     }
 
     override fun openSwapRoute(payload: SwapOperationPayload) {
@@ -48,7 +49,7 @@ class SwapNavigator(
             .navigateInFirstAttachedContext()
     }
 
-    override fun openSwapExecution(payload: SwapExecutionPayload) {
+    override fun openSwapExecution(payload: SwapOperationPayload) {
         navigationBuilder().action(R.id.action_swapConfirmationFragment_to_swapExecutionFragment)
             .setArgs(SwapExecutionFragment.createPayload(payload))
             .navigateInFirstAttachedContext()
@@ -58,7 +59,7 @@ class SwapNavigator(
         commonDelegate.openAssetDetails(assetPayload)
     }
 
-    override fun openSwapConfirmation(payload: SwapConfirmationPayload) {
+    override fun openSwapConfirmation(payload: SwapOperationPayload) {
         navigationBuilder().action(R.id.action_open_swap_confirmation)
             .setArgs(SwapConfirmationFragment.createPayload(payload))
             .navigateInFirstAttachedContext()
