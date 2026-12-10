@@ -1,29 +1,28 @@
 package io.novafoundation.nova.feature_external_sign_impl.data.evmApi
 
-import io.novafoundation.nova.common.utils.toEcdsaSignatureData
 import io.novafoundation.nova.runtime.ethereum.gas.GasPriceProvider
 import io.novafoundation.nova.runtime.ethereum.gas.GasPriceProviderFactory
 import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.EvmChainSource
 import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.EvmChainSource.UnknownChainOptions
 import io.novafoundation.nova.runtime.ethereum.sendSuspend
+import io.novafoundation.nova.runtime.ethereum.requireRpcResult
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
+import io.novafoundation.nova.runtime.ethereum.transaction.createRawTransaction
+import io.novafoundation.nova.runtime.ethereum.transaction.signEvmTransaction
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
-import io.novafoundation.nova.runtime.multiNetwork.findEvmCallApi
-import io.novasama.substrate_sdk_android.extensions.toHexString
+import io.novafoundation.nova.runtime.multiNetwork.findEvmChain
+import io.novafoundation.nova.runtime.multiNetwork.getCallEthereumApi
 import io.novasama.substrate_sdk_android.runtime.AccountId
 import io.novasama.substrate_sdk_android.runtime.extrinsic.signer.Signer
-import io.novasama.substrate_sdk_android.runtime.extrinsic.signer.SignerPayloadRaw
 import okhttp3.OkHttpClient
 import org.web3j.crypto.RawTransaction
-import org.web3j.crypto.Sign.SignatureData
-import org.web3j.crypto.TransactionEncoder
 import org.web3j.protocol.Web3j
 import org.web3j.protocol.core.DefaultBlockParameterName
 import org.web3j.protocol.core.methods.request.Transaction
 import org.web3j.protocol.http.HttpService
-import org.web3j.rlp.RlpEncoder
-import org.web3j.rlp.RlpList
-import org.web3j.tx.RawTransactionManager
 import java.math.BigInteger
+
+class FormedEvmTransaction(val transaction: RawTransaction, val gasPricing: GasPricing)
 
 interface EvmApi {
 
@@ -34,8 +33,9 @@ interface EvmApi {
         value: BigInteger?,
         nonce: BigInteger? = null,
         gasLimit: BigInteger? = null,
-        gasPrice: BigInteger? = null,
-    ): RawTransaction
+        gasPricing: GasPricing? = null,
+        requestedGasPrice: BigInteger? = null,
+    ): FormedEvmTransaction
 
     /**
      * @return hash of submitted transaction
@@ -69,15 +69,18 @@ class EvmApiFactory(
 ) {
 
     suspend fun create(chainSource: EvmChainSource): EvmApi? {
-        val knownWeb3jApi = chainRegistry.findEvmCallApi(chainSource.evmChainId)
+        val knownChain = chainRegistry.findEvmChain(chainSource.evmChainId)
+        val knownWeb3jApi = knownChain?.let { chainRegistry.getCallEthereumApi(it.id) }
+        val forceLegacy = knownChain?.forcesLegacyEvmTransactions == true
         val unknownChainOptions = chainSource.unknownChainOptions
 
         return when {
             knownWeb3jApi != null -> {
                 Web3JEvmApi(
                     web3 = knownWeb3jApi,
+                    chainId = chainSource.evmChainId.toLong(),
                     shouldShutdown = false,
-                    gasPriceProvider = gasPriceProviderFactory.create(knownWeb3jApi)
+                    gasPriceProvider = gasPriceProviderFactory.create(knownWeb3jApi, forceLegacy)
                 )
             }
 
@@ -86,8 +89,9 @@ class EvmApiFactory(
 
                 Web3JEvmApi(
                     web3 = web3Api,
+                    chainId = chainSource.evmChainId.toLong(),
                     shouldShutdown = true,
-                    gasPriceProvider = gasPriceProviderFactory.create(web3Api)
+                    gasPriceProvider = gasPriceProviderFactory.create(web3Api, forceLegacy)
                 )
             }
 
@@ -100,8 +104,9 @@ class EvmApiFactory(
     }
 }
 
-private class Web3JEvmApi(
+internal class Web3JEvmApi(
     private val web3: Web3j,
+    private val chainId: Long,
     private val shouldShutdown: Boolean,
     private val gasPriceProvider: GasPriceProvider,
 ) : EvmApi {
@@ -113,10 +118,12 @@ private class Web3JEvmApi(
         value: BigInteger?,
         nonce: BigInteger?,
         gasLimit: BigInteger?,
-        gasPrice: BigInteger?,
-    ): RawTransaction {
+        gasPricing: GasPricing?,
+        requestedGasPrice: BigInteger?,
+    ): FormedEvmTransaction {
         val finalNonce = nonce ?: getNonce(fromAddress)
-        val finalGasPrice = gasPrice ?: gasPriceProvider.getGasPrice()
+        val explicitLegacyPricing = requestedGasPrice?.takeIf { it > BigInteger.ZERO }?.let { GasPricing.Legacy(it) }
+        val finalGasPricing = explicitLegacyPricing ?: gasPricing ?: gasPriceProvider.getGasPricing()
 
         val dataOrDefault = data.orEmpty()
 
@@ -134,19 +141,18 @@ private class Web3JEvmApi(
             estimateGasLimit(forFeeEstimatesTx)
         }
 
-        return RawTransaction.createTransaction(
-            finalNonce,
-            finalGasPrice,
-            finalGasLimit,
-            toAddress,
-            value,
-            dataOrDefault
+        val transaction = finalGasPricing.createRawTransaction(
+            chainId = chainId,
+            nonce = finalNonce,
+            gasLimit = finalGasLimit,
+            to = toAddress,
+            value = value ?: BigInteger.ZERO,
+            data = dataOrDefault
         )
+
+        return FormedEvmTransaction(transaction, finalGasPricing)
     }
 
-    /**
-     * Ethereum signing is adopted from [TransactionEncoder.signMessage] and [RawTransactionManager.sign]
-     */
     override suspend fun sendTransaction(
         transaction: RawTransaction,
         signer: Signer,
@@ -164,17 +170,11 @@ private class Web3JEvmApi(
         accountId: AccountId,
         ethereumChainId: Long
     ): String {
-        val encodedTx = TransactionEncoder.encode(transaction, ethereumChainId)
-        val signerPayload = SignerPayloadRaw(encodedTx, accountId)
-        val signatureData = signer.signRaw(signerPayload).toEcdsaSignatureData()
-
-        val eip155SignatureData: SignatureData = TransactionEncoder.createEip155SignatureData(signatureData, ethereumChainId)
-
-        return transaction.encodeWith(eip155SignatureData).toHexString(withPrefix = true)
+        return transaction.signEvmTransaction(signer, accountId, ethereumChainId)
     }
 
     override suspend fun getAccountBalance(address: String): BigInteger {
-        return web3.ethGetBalance(address, DefaultBlockParameterName.LATEST).sendSuspend().balance
+        return web3.ethGetBalance(address, DefaultBlockParameterName.LATEST).sendSuspend().requireRpcResult().balance
     }
 
     override fun shutdown() {
@@ -182,22 +182,15 @@ private class Web3JEvmApi(
     }
 
     private suspend fun sendTransaction(transactionData: String): String {
-        return web3.ethSendRawTransaction(transactionData).sendSuspend().transactionHash
+        return web3.ethSendRawTransaction(transactionData).sendSuspend().requireRpcResult().transactionHash
     }
 
     private suspend fun getNonce(address: String): BigInteger {
         return web3.ethGetTransactionCount(address, DefaultBlockParameterName.PENDING)
-            .sendSuspend()
-            .transactionCount
+            .sendSuspend().requireRpcResult().transactionCount
     }
 
     private suspend fun estimateGasLimit(tx: Transaction): BigInteger {
-        return web3.ethEstimateGas(tx).sendSuspend().amountUsed
-    }
-
-    private fun RawTransaction.encodeWith(signatureData: SignatureData): ByteArray {
-        val values = TransactionEncoder.asRlpValues(this, signatureData)
-        val rlpList = RlpList(values)
-        return RlpEncoder.encode(rlpList)
+        return web3.ethEstimateGas(tx).sendSuspend().requireRpcResult().amountUsed
     }
 }

@@ -67,9 +67,15 @@ import io.novafoundation.nova.runtime.storage.source.StorageDataSource
 import io.novasama.substrate_sdk_android.encrypt.Signer
 import io.novasama.substrate_sdk_android.icon.IconGenerator
 import io.novasama.substrate_sdk_android.wsrpc.logging.Logger
+import io.novafoundation.nova.common.utils.coroutines.RootScope
+import io.novafoundation.nova.common.utils.sequrity.AutomaticInteractionGate
 import javax.inject.Named
 
 interface WalletFeatureDependencies {
+
+    val automaticInteractionGate: AutomaticInteractionGate
+
+    fun rootScope(): RootScope
 
     val analyticsService: AnalyticsService
 

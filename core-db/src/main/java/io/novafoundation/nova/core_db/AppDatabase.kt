@@ -171,6 +171,7 @@ import io.novafoundation.nova.core_db.model.chain.account.MetaAccountLocal
 import io.novafoundation.nova.core_db.model.chain.account.ProxyAccountLocal
 import io.novafoundation.nova.core_db.model.AnalyticsEventLocal
 import io.novafoundation.nova.core_db.model.operation.DirectRewardTypeLocal
+import io.novafoundation.nova.core_db.model.operation.EvmTransferTrackingLocal
 import io.novafoundation.nova.core_db.model.operation.ExtrinsicTypeLocal
 import io.novafoundation.nova.core_db.model.operation.OperationBaseLocal
 import io.novafoundation.nova.core_db.model.operation.PoolRewardTypeLocal
@@ -178,8 +179,8 @@ import io.novafoundation.nova.core_db.model.operation.SwapTypeLocal
 import io.novafoundation.nova.core_db.model.operation.TransferTypeLocal
 
 @Database(
-    version = 76,
-    autoMigrations = [AutoMigration(from = 75, to = 76)],
+    version = 78,
+    autoMigrations = [AutoMigration(from = 75, to = 76), AutoMigration(from = 76, to = 77), AutoMigration(from = 77, to = 78)],
     entities = [
         AccountLocal::class,
         NodeLocal::class,
@@ -190,6 +191,7 @@ import io.novafoundation.nova.core_db.model.operation.TransferTypeLocal
         AccountStakingLocal::class,
         TotalRewardLocal::class,
         OperationBaseLocal::class,
+        EvmTransferTrackingLocal::class,
         TransferTypeLocal::class,
         DirectRewardTypeLocal::class,
         PoolRewardTypeLocal::class,

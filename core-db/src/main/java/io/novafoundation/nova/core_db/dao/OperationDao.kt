@@ -7,7 +7,12 @@ import androidx.room.Query
 import androidx.room.Transaction
 import io.novafoundation.nova.common.utils.mapNotNullToSet
 import io.novafoundation.nova.core_db.model.operation.DirectRewardTypeLocal
+import io.novafoundation.nova.core_db.model.operation.EvmTransferTrackingLocal
 import io.novafoundation.nova.core_db.model.operation.ExtrinsicTypeLocal
+import io.novafoundation.nova.core_db.model.operation.OPERATION_SOURCE_APP
+import io.novafoundation.nova.core_db.model.operation.OPERATION_STATUS_PENDING
+import io.novafoundation.nova.core_db.model.operation.OPERATION_STATUS_FAILED
+import io.novafoundation.nova.core_db.model.operation.OPERATION_STATUS_COMPLETED
 import io.novafoundation.nova.core_db.model.operation.OperationBaseLocal
 import io.novafoundation.nova.core_db.model.operation.OperationJoin
 import io.novafoundation.nova.core_db.model.operation.OperationLocal
@@ -18,8 +23,38 @@ import io.novafoundation.nova.core_db.model.operation.SwapOperationJoin
 import io.novafoundation.nova.core_db.model.operation.TransferTypeLocal
 import io.novafoundation.nova.core_db.model.operation.TransferOperationJoin
 import kotlinx.coroutines.flow.Flow
+import java.math.BigInteger
 
 private const val ID_FILTER = "address = :address AND chainId = :chainId AND assetId = :chainAssetId"
+
+// Retain the app's snapshot as a fallback if a remote refresh omits a tracked transfer.
+private const val KEEP_TRACKED_APP_ROW = """
+    NOT (source = $OPERATION_SOURCE_APP AND EXISTS (
+        SELECT 1 FROM evm_transfer_tracking AS tracked WHERE tracked.chainId = operations.chainId AND tracked.hash = lower(operations.hash)
+    ))
+"""
+
+private const val TRACKED_TRANSFER_STATUS = """
+    CASE WHEN t.operationId IS NULL OR o.status = $OPERATION_STATUS_COMPLETED THEN o.status
+        WHEN tracked.status IN ($OPERATION_STATUS_COMPLETED, $OPERATION_STATUS_FAILED) THEN tracked.status
+        ELSE o.status END
+"""
+
+private const val TRACKED_TRANSFER_FEE = """
+    CASE WHEN o.status = $OPERATION_STATUS_COMPLETED AND tracked.status = $OPERATION_STATUS_FAILED THEN t.fee
+        ELSE coalesce(tracked.fee, t.fee) END
+"""
+
+private const val SHOW_ONE_TRACKED_TRANSFER = """
+    NOT (o.source = $OPERATION_SOURCE_APP AND tracked.hash IS NOT NULL AND EXISTS (
+        SELECT 1 FROM operations AS other_op
+        INNER JOIN operation_transfers AS indexedTransfer
+            ON indexedTransfer.operationId = other_op.id AND indexedTransfer.address = other_op.address
+            AND indexedTransfer.chainId = other_op.chainId AND indexedTransfer.assetId = other_op.assetId
+        WHERE other_op.address = o.address AND other_op.chainId = o.chainId AND other_op.assetId = o.assetId
+            AND lower(other_op.hash) = tracked.hash AND other_op.source <> $OPERATION_SOURCE_APP
+    ))
+"""
 
 @Dao
 abstract class OperationDao {
@@ -64,6 +99,7 @@ abstract class OperationDao {
     open suspend fun insert(operation: OperationLocal) {
         insertOperationBase(operation.base)
         insertOperationType(operation.type)
+        rememberIndexedSuccess(operation)
     }
 
     @Transaction
@@ -71,11 +107,153 @@ abstract class OperationDao {
         insertAllInternal(operations)
     }
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    protected abstract suspend fun insertTransferTracking(tracking: EvmTransferTrackingLocal): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    protected abstract suspend fun insertOperationBaseIfAbsent(operation: OperationBaseLocal): Long
+
+    @Transaction
+    open suspend fun reserveEvmTransfer(tracking: EvmTransferTrackingLocal, draft: OperationLocal? = null): Boolean {
+        val reserved = insertTransferTracking(tracking) != -1L
+        if (!reserved) restoreTrackingDetails(tracking.chainId, tracking.hash, tracking.nonce, tracking.recipient)
+
+        if (draft != null && insertOperationBaseIfAbsent(draft.base) != -1L) {
+            insertOperationType(draft.type)
+        }
+
+        return reserved
+    }
+
     @Query(
         """
-        SELECT 
-        o.assetId as o_assetId, o.chainId o_chainId, o.id as o_id, o.address as o_address, o.time o_time, o.status as o_status, o.source o_source, o.hash as o_hash,
-        t.amount as t_amount, t.fee as t_fee, t.sender as t_sender, t.receiver as t_receiver,
+        DELETE FROM operations WHERE source = $OPERATION_SOURCE_APP AND status = $OPERATION_STATUS_PENDING
+            AND chainId = :chainId AND lower(hash) = :hash AND id = 'evm:' || :hash
+            AND EXISTS (SELECT 1 FROM evm_transfer_tracking WHERE chainId = :chainId AND hash = :hash AND status = $OPERATION_STATUS_PENDING)
+        """
+    )
+    protected abstract suspend fun discardPendingEvmDraft(chainId: String, hash: String)
+
+    @Query("DELETE FROM evm_transfer_tracking WHERE chainId = :chainId AND hash = :hash AND status = $OPERATION_STATUS_PENDING")
+    protected abstract suspend fun discardPendingEvmTracking(chainId: String, hash: String)
+
+    @Transaction
+    open suspend fun discardRejectedEvmSubmission(chainId: String, hash: String) {
+        discardPendingEvmDraft(chainId, hash)
+        discardPendingEvmTracking(chainId, hash)
+    }
+
+    @Query(
+        """
+        UPDATE evm_transfer_tracking SET nonce = coalesce(nonce, :nonce), recipient = coalesce(recipient, :recipient)
+        WHERE chainId = :chainId AND hash = :hash AND status = $OPERATION_STATUS_PENDING
+            AND ((nonce IS NULL AND :nonce IS NOT NULL) OR (recipient IS NULL AND :recipient IS NOT NULL))
+        """
+    )
+    protected abstract suspend fun restoreTrackingDetails(chainId: String, hash: String, nonce: BigInteger?, recipient: String?)
+
+    @Transaction
+    open suspend fun adoptLegacyEvmTransfer(previous: TransferOperationJoin, operation: OperationLocal, tracking: EvmTransferTrackingLocal) {
+        if (insertTransferTracking(tracking) == -1L) return
+
+        insert(operation)
+        deleteLegacyPendingTransfer(previous.base.id, previous.base.address, tracking.chainId, previous.base.assetId.assetId)
+    }
+
+    @Query(
+        """
+        DELETE FROM operations WHERE id = :operationId AND $ID_FILTER
+            AND source = $OPERATION_SOURCE_APP AND status = $OPERATION_STATUS_PENDING
+        """
+    )
+    protected abstract suspend fun deleteLegacyPendingTransfer(operationId: String, address: String, chainId: String, chainAssetId: Int)
+
+    @Query("SELECT * FROM evm_transfer_tracking WHERE status = $OPERATION_STATUS_PENDING")
+    abstract fun observePendingEvmTransfers(): Flow<List<EvmTransferTrackingLocal>>
+
+    @Query("SELECT * FROM evm_transfer_tracking WHERE chainId = :chainId AND hash = :hash AND status <> $OPERATION_STATUS_PENDING")
+    abstract fun observeResolvedEvmSubmission(chainId: String, hash: String): Flow<EvmTransferTrackingLocal?>
+
+    @Query(
+        """
+        SELECT * FROM evm_transfer_tracking
+        WHERE chainId = :chainId AND lower(sender) = lower(:sender) AND status = $OPERATION_STATUS_PENDING
+        ORDER BY submittedAt DESC, hash LIMIT 1
+        """
+    )
+    abstract suspend fun pendingEvmSubmission(chainId: String, sender: String): EvmTransferTrackingLocal?
+
+    @Query("SELECT * FROM evm_transfer_tracking WHERE chainId = :chainId AND hash IN (:hashes) AND status <> $OPERATION_STATUS_PENDING")
+    abstract suspend fun getResolvedEvmTransfers(chainId: String, hashes: List<String>): List<EvmTransferTrackingLocal>
+
+    @Query(
+        """
+        SELECT o.assetId AS o_assetId, o.chainId AS o_chainId, o.id AS o_id, o.address AS o_address, o.time AS o_time,
+            o.status AS o_status, o.source AS o_source, o.hash AS o_hash,
+            t.amount AS t_amount, t.fee AS t_fee, t.sender AS t_sender, t.receiver AS t_receiver
+        FROM operations AS o
+        INNER JOIN operation_transfers AS t
+            ON t.operationId = o.id AND t.assetId = o.assetId AND t.chainId = o.chainId AND t.address = o.address
+        WHERE o.status = $OPERATION_STATUS_PENDING AND o.hash IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM evm_transfer_tracking AS tracked WHERE tracked.chainId = o.chainId AND tracked.hash = lower(o.hash))
+        """
+    )
+    abstract fun observeLegacyPendingTransfers(): Flow<List<TransferOperationJoin>>
+
+    @Query(
+        """
+        UPDATE evm_transfer_tracking SET status = :status, fee = :fee, blockHash = :blockHash, blockNumber = :blockNumber
+        WHERE chainId = :chainId AND hash = :hash AND status = $OPERATION_STATUS_PENDING
+        """
+    )
+    protected abstract suspend fun recordEvmTransferOutcome(
+        chainId: String,
+        hash: String,
+        status: OperationBaseLocal.Status,
+        fee: BigInteger?,
+        blockHash: String?,
+        blockNumber: BigInteger?
+    )
+
+    @Transaction
+    open suspend fun resolveEvmTransfer(
+        chainId: String,
+        hash: String,
+        status: OperationBaseLocal.Status,
+        fee: BigInteger?,
+        blockHash: String?,
+        blockNumber: BigInteger?
+    ) {
+        recordEvmTransferOutcome(chainId, hash, status, fee, blockHash, blockNumber)
+        if (status == OperationBaseLocal.Status.FAILED) rememberIndexedSuccess(chainId, hash)
+    }
+
+    @Query(
+        """
+        UPDATE evm_transfer_tracking SET status = $OPERATION_STATUS_COMPLETED, fee = (
+            SELECT t.fee FROM operations AS o
+            INNER JOIN operation_transfers AS t
+                ON t.operationId = o.id AND t.address = o.address AND t.chainId = o.chainId AND t.assetId = o.assetId
+            WHERE o.chainId = :chainId AND lower(o.hash) = :hash AND o.status = $OPERATION_STATUS_COMPLETED
+            ORDER BY t.fee IS NULL, o.time DESC LIMIT 1
+        ), blockHash = NULL, blockNumber = NULL
+        WHERE chainId = :chainId AND hash = :hash AND status = $OPERATION_STATUS_FAILED AND EXISTS (
+            SELECT 1 FROM operations AS o
+            INNER JOIN operation_transfers AS t
+                ON t.operationId = o.id AND t.address = o.address AND t.chainId = o.chainId AND t.assetId = o.assetId
+            WHERE o.chainId = :chainId AND lower(o.hash) = :hash AND o.status = $OPERATION_STATUS_COMPLETED
+        )
+        """
+    )
+    protected abstract suspend fun rememberIndexedSuccess(chainId: String, hash: String)
+
+    @Query(
+        """
+        SELECT
+        o.assetId as o_assetId, o.chainId o_chainId, o.id as o_id, o.address as o_address, o.time o_time,
+        $TRACKED_TRANSFER_STATUS AS o_status, o.source o_source, o.hash as o_hash,
+        t.amount as t_amount, $TRACKED_TRANSFER_FEE AS t_fee, t.sender as t_sender, t.receiver as t_receiver,
+        tracked.blockHash AS evmBlockHash, tracked.blockNumber AS evmBlockNumber,
         e.contentType as e_contentType, e.module as e_module, e.call as e_call, e.fee as e_fee,
         rd.isReward as rd_isReward, rd.amount as rd_amount, rd.validator as rd_validator, rd.era as rd_era, rd.eventId as rd_eventId,
         rp.isReward as rp_isReward, rp.amount as rp_amount, rp.poolId as rp_poolId, rp.eventId as rp_eventId,
@@ -88,8 +266,10 @@ abstract class OperationDao {
         LEFT JOIN operation_rewards_direct as rd ON rd.operationId = o.id AND rd.assetId = o.assetId AND rd.chainId = o.chainId AND rd.address = o.address
         LEFT JOIN operation_rewards_pool as rp ON rp.operationId = o.id AND rp.assetId = o.assetId AND rp.chainId = o.chainId AND rp.address = o.address
         LEFT JOIN operation_swaps as s ON s.operationId = o.id AND s.assetId = o.assetId AND s.chainId = o.chainId AND s.address = o.address
-        WHERE o.address = :address AND o.chainId = :chainId AND o.assetId = :chainAssetId
-        ORDER BY (case when o.status = :statusUp then 0 else 1 end), o.time DESC
+        LEFT JOIN evm_transfer_tracking AS tracked
+            ON tracked.chainId = o.chainId AND tracked.hash = lower(o.hash) AND t.operationId IS NOT NULL
+        WHERE o.address = :address AND o.chainId = :chainId AND o.assetId = :chainAssetId AND $SHOW_ONE_TRACKED_TRANSFER
+        ORDER BY (CASE WHEN o_status = :statusUp THEN 0 ELSE 1 END), o.time DESC
         """
     )
     abstract fun observe(
@@ -119,12 +299,13 @@ abstract class OperationDao {
         """
         SELECT
         o.assetId as o_assetId, o.chainId o_chainId, o.id as o_id, o.address as o_address, o.time o_time,
-        o.status as o_status, o.source o_source, o.hash as o_hash,
-        t.amount as t_amount, t.fee as t_fee, t.sender as t_sender, t.receiver as t_receiver
+        $TRACKED_TRANSFER_STATUS AS o_status, o.source o_source, o.hash as o_hash,
+        t.amount as t_amount, $TRACKED_TRANSFER_FEE AS t_fee, t.sender as t_sender, t.receiver as t_receiver
         FROM operations AS o
         INNER JOIN operation_transfers AS t
             ON t.operationId = o.id AND t.assetId = o.assetId AND t.chainId = o.chainId AND t.address = o.address
-        WHERE o.address = :address AND o.chainId = :chainId
+        LEFT JOIN evm_transfer_tracking AS tracked ON tracked.chainId = o.chainId AND tracked.hash = lower(o.hash)
+        WHERE o.address = :address AND o.chainId = :chainId AND $SHOW_ONE_TRACKED_TRANSFER
         """
     )
     abstract fun observeTransferOperations(address: String, chainId: String): Flow<List<TransferOperationJoin>>
@@ -172,7 +353,7 @@ abstract class OperationDao {
         source: OperationBaseLocal.Source
     ): Int
 
-    @Query("DELETE FROM operations WHERE time < :minTime AND $ID_FILTER")
+    @Query("DELETE FROM operations WHERE time < :minTime AND $ID_FILTER AND $KEEP_TRACKED_APP_ROW")
     protected abstract suspend fun clearOld(
         address: String,
         chainId: String,
@@ -180,7 +361,7 @@ abstract class OperationDao {
         minTime: Long
     ): Int
 
-    @Query("DELETE FROM operations WHERE $ID_FILTER AND hash in (:hashes)")
+    @Query("DELETE FROM operations WHERE $ID_FILTER AND hash in (:hashes) AND $KEEP_TRACKED_APP_ROW")
     protected abstract suspend fun clearByHashes(
         address: String,
         chainId: String,
@@ -202,6 +383,14 @@ abstract class OperationDao {
     private suspend fun insertAllInternal(operations: List<OperationLocal>) {
         insertOperationsBase(operations.map { it.base })
         insertOperationTypes(operations.map { it.type })
+        operations.forEach { rememberIndexedSuccess(it) }
+    }
+
+    private suspend fun rememberIndexedSuccess(operation: OperationLocal) {
+        val base = operation.base
+        if (base.source != OperationBaseLocal.Source.APP && base.status == OperationBaseLocal.Status.COMPLETED && operation.type is TransferTypeLocal) {
+            base.hash?.let { rememberIndexedSuccess(base.assetId.chainId, it.lowercase()) }
+        }
     }
 
     private suspend fun insertOperationTypes(types: List<OperationTypeLocal>) {

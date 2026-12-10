@@ -422,6 +422,26 @@ sealed class AnalyticsEvent(
         )
     )
 
+    object GiftClaimBlockedByFee : AnalyticsEvent(
+        name = "gift_claim_blocked_by_fee",
+        properties = mapOf()
+    )
+
+    object GiftFundingPending : AnalyticsEvent(
+        name = "gift_funding_pending",
+        properties = mapOf()
+    )
+
+    object GiftFundingFailed : AnalyticsEvent(
+        name = "gift_funding_failed",
+        properties = mapOf()
+    )
+
+    object GiftClaimPending : AnalyticsEvent(
+        name = "gift_claim_pending",
+        properties = mapOf()
+    )
+
     // Signing
 
     class SignRequestShown(source: SignSource, method: String, chain: String) : AnalyticsEvent(

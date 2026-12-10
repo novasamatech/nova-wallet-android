@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_wallet_impl.domain
 
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.feature_wallet_impl.domain.evm.EvmTransferSubmission
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
 import io.novafoundation.nova.feature_account_api.data.signer.isImmediate
@@ -17,7 +19,8 @@ import kotlinx.coroutines.withContext
 
 class RealSendUseCase(
     private val walletRepository: WalletRepository,
-    private val assetSourceRegistry: AssetSourceRegistry
+    private val assetSourceRegistry: AssetSourceRegistry,
+    private val evmTransferSubmission: EvmTransferSubmission
 ) : SendUseCase {
 
     override suspend fun performOnChainTransfer(
@@ -28,8 +31,8 @@ class RealSendUseCase(
         if (transfer.isCrossChain) throw InvalidParameterException("Cross chain transfers are not supported")
         getAssetTransfers(transfer).performTransfer(transfer, coroutineScope)
             .onSuccess { submission ->
-                // Only add pending history items for calls that are executed immediately
-                if (submission.callExecutionType.isImmediate()) {
+                // EVM transfers register history at the broadcast boundary.
+                if (submission.evmNonce == null && submission.callExecutionType.isImmediate()) {
                     // Insert used fee regardless of who paid it
                     walletRepository.insertPendingTransfer(submission.hash, transfer, fee)
                 }
@@ -39,10 +42,15 @@ class RealSendUseCase(
     override suspend fun performOnChainTransferAndAwaitExecution(
         transfer: WeightedAssetTransfer,
         fee: SubmissionFee,
-        coroutineScope: CoroutineScope
+        coroutineScope: CoroutineScope,
+        recordEvmHistory: Boolean
     ): Result<TransactionExecution> = withContext(Dispatchers.Default) {
         if (transfer.isCrossChain) throw InvalidParameterException("Cross chain transfers are not supported")
-        getAssetTransfers(transfer).performTransferAndAwaitExecution(transfer, coroutineScope)
+        getAssetTransfers(transfer).performTransferAndAwaitExecution(transfer, coroutineScope, recordEvmHistory)
+    }
+
+    override suspend fun awaitEvmSubmission(chain: Chain, hash: String): Result<Unit> {
+        return evmTransferSubmission.awaitInclusion(chain, hash).map {}
     }
 
     private fun getAssetTransfers(transfer: AssetTransfer) = assetSourceRegistry.sourceFor(transfer.originChainAsset).transfers

@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_wallet_api.domain
 
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.TransactionExecution
@@ -13,6 +14,9 @@ interface SendUseCase {
     suspend fun performOnChainTransferAndAwaitExecution(
         transfer: WeightedAssetTransfer,
         fee: SubmissionFee,
-        coroutineScope: CoroutineScope
+        coroutineScope: CoroutineScope,
+        recordEvmHistory: Boolean = false
     ): Result<TransactionExecution>
+
+    suspend fun awaitEvmSubmission(chain: Chain, hash: String): Result<Unit>
 }

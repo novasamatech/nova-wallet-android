@@ -60,7 +60,11 @@ abstract class BaseAssetTransfers(
             }
     }
 
-    override suspend fun performTransferAndAwaitExecution(transfer: WeightedAssetTransfer, coroutineScope: CoroutineScope): Result<TransactionExecution> {
+    override suspend fun performTransferAndAwaitExecution(
+        transfer: WeightedAssetTransfer,
+        coroutineScope: CoroutineScope,
+        recordEvmHistory: Boolean
+    ): Result<TransactionExecution> {
         val submissionOptions = ExtrinsicService.SubmissionOptions(transfer.feePaymentCurrency)
 
         return extrinsicServiceFactory

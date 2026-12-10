@@ -35,6 +35,7 @@ dependencies {
     implementation project(':feature-deep-linking')
     implementation project(':feature-gift-api')
     implementation project(':runtime')
+    implementation project(':analytics')
 
     implementation kotlinDep
 

@@ -2,6 +2,7 @@ package io.novafoundation.nova.feature_gift_impl.di
 
 import android.content.Context
 import coil.ImageLoader
+import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.data.memory.ComputationalCache
 import io.novafoundation.nova.common.data.network.AppLinksProvider
@@ -34,6 +35,7 @@ import io.novafoundation.nova.feature_deep_linking.presentation.configuring.Link
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.domain.ArbitraryAssetUseCase
 import io.novafoundation.nova.feature_wallet_api.domain.SendUseCase
+import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.feature_wallet_api.presentation.common.fieldValidator.EnoughAmountValidatorFactory
 import io.novafoundation.nova.feature_wallet_api.presentation.common.fieldValidator.MinAmountFieldValidatorFactory
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.AmountFormatter
@@ -45,6 +47,8 @@ import io.novafoundation.nova.feature_wallet_api.presentation.mixin.maxAction.Ma
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 
 interface GiftFeatureDependencies {
+
+    val analyticsService: AnalyticsService
 
     val amountFormatter: AmountFormatter
 
@@ -75,6 +79,8 @@ interface GiftFeatureDependencies {
     val assetUseCase: ArbitraryAssetUseCase
 
     val createSecretsRepository: CreateSecretsRepository
+
+    val walletRepository: WalletRepository
 
     val sendUseCase: SendUseCase
 

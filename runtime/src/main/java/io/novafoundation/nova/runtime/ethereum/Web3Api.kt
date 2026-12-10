@@ -7,6 +7,7 @@ import io.novafoundation.nova.runtime.multiNetwork.connection.UpdatableNodes
 import io.novafoundation.nova.runtime.multiNetwork.connection.autobalance.strategy.NodeSelectionStrategyProvider
 import io.novasama.substrate_sdk_android.extensions.requireHexPrefix
 import io.novasama.substrate_sdk_android.wsrpc.SocketService
+import io.reactivex.Flowable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.reactive.asFlow
 import okhttp3.OkHttpClient
@@ -65,7 +66,9 @@ internal class RealWeb3Api(
     private val web3jService: Web3jService,
     private val delegate: Web3j
 ) : Web3Api, Web3j by delegate {
-    override fun newHeadsFlow(): Flow<NewHeadsNotification> = newHeadsNotifications().asFlow()
+    private val sharedNewHeads = Flowable.defer { delegate.newHeadsNotifications() }.share().asFlow()
+
+    override fun newHeadsFlow(): Flow<NewHeadsNotification> = sharedNewHeads
 
     override fun logsNotifications(addresses: List<String>, topics: List<Topic>): Flow<LogNotification> {
         val logParams = createLogParams(addresses, topics)

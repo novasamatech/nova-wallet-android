@@ -18,7 +18,7 @@ fun <F : FeeBase> mapFeeToFeeModel(
     amountFormatter: AmountFormatter
 ): FeeModel<F, FeeDisplay> = FeeModel(
     display = amountFormatter.formatAmountToAmountModel(
-        amountInPlanks = fee.amount,
+        amountInPlanks = fee.displayAmount,
         token = token,
         AmountConfig(includeZeroFiat = includeZeroFiat)
     ).toFeeDisplay(),

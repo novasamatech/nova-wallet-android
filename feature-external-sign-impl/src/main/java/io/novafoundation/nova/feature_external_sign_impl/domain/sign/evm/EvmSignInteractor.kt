@@ -37,6 +37,7 @@ import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.Ev
 import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.EvmTypedMessage
 import io.novafoundation.nova.feature_external_sign_impl.data.evmApi.EvmApi
 import io.novafoundation.nova.feature_external_sign_impl.data.evmApi.EvmApiFactory
+import io.novafoundation.nova.feature_external_sign_impl.data.evmApi.FormedEvmTransaction
 import io.novafoundation.nova.feature_external_sign_impl.domain.sign.BaseExternalSignInteractor
 import io.novafoundation.nova.feature_external_sign_impl.domain.sign.ConfirmDAppOperationValidationFailure
 import io.novafoundation.nova.feature_external_sign_impl.domain.sign.ConfirmDAppOperationValidationSystem
@@ -45,6 +46,7 @@ import io.novafoundation.nova.feature_external_sign_impl.domain.sign.tryConvertH
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
 import io.novafoundation.nova.feature_wallet_api.domain.model.Token
 import io.novafoundation.nova.feature_wallet_api.domain.validation.checkForFeeChanges
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.ext.utilityAsset
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
@@ -166,7 +168,7 @@ class EvmSignInteractor(
         val chainAsset = chain?.utilityAsset ?: createAssetFrom(payload.chainSource.unknownChainOptions) ?: return@withContext null
 
         val tx = api.formTransaction(payload.transaction, feeOverride = null)
-        mostRecentFormedTx.emit(tx)
+        mostRecentFormedTx.emit(tx.transaction)
 
         tx.fee(chainAsset)
     }
@@ -207,12 +209,12 @@ class EvmSignInteractor(
 
         return when (action) {
             ConfirmTx.Action.SIGN -> {
-                val signedTx = api.signTransaction(tx, signer, originAccountId, evmChainId)
+                val signedTx = api.signTransaction(tx.transaction, signer, originAccountId, evmChainId)
                 ExternalSignCommunicator.Response.Signed(request.id, signedTx)
             }
 
             ConfirmTx.Action.SEND -> {
-                val txHash = api.sendTransaction(tx, signer, originAccountId, evmChainId)
+                val txHash = api.sendTransaction(tx.transaction, signer, originAccountId, evmChainId)
                 ExternalSignCommunicator.Response.Sent(request.id, txHash)
             }
         }
@@ -267,9 +269,14 @@ class EvmSignInteractor(
         )
     }
 
-    private suspend fun EvmApi.formTransaction(basedOn: EvmTransaction, feeOverride: Fee?): RawTransaction {
+    private suspend fun EvmApi.formTransaction(basedOn: EvmTransaction, feeOverride: Fee?): FormedEvmTransaction {
         return when (basedOn) {
-            is EvmTransaction.Raw -> TransactionDecoder.decode(basedOn.rawContent)
+            is EvmTransaction.Raw -> {
+                val transaction = TransactionDecoder.decode(basedOn.rawContent)
+                require(transaction.type.isLegacy) { "Raw signing requests require a legacy transaction" }
+
+                FormedEvmTransaction(transaction, GasPricing.Legacy(transaction.gasPrice))
+            }
 
             is EvmTransaction.Struct -> {
                 val evmFee = feeOverride.castOrNull<EvmFee>()
@@ -281,7 +288,8 @@ class EvmSignInteractor(
                     value = basedOn.value?.decodeEvmQuantity(),
                     nonce = basedOn.nonce?.decodeEvmQuantity(),
                     gasLimit = evmFee?.gasLimit ?: basedOn.gas?.decodeEvmQuantity(),
-                    gasPrice = evmFee?.gasPrice ?: basedOn.gasPrice?.decodeEvmQuantity()
+                    gasPricing = evmFee?.gasPricing,
+                    requestedGasPrice = basedOn.gasPrice?.decodeEvmQuantity()
                 )
             }
         }
@@ -320,11 +328,11 @@ class EvmSignInteractor(
         )
     }
 
-    private fun RawTransaction.fee(chainAsset: Chain.Asset): Fee = EvmFee(
-        gasLimit = gasLimit,
-        gasPrice = gasPrice,
+    private fun FormedEvmTransaction.fee(chainAsset: Chain.Asset): Fee = EvmFee(
+        gasLimit = transaction.gasLimit,
+        gasPricing = gasPricing,
         submissionOrigin = submissionOrigin(),
-        chainAsset
+        asset = chainAsset
     )
 
     private fun submissionOrigin() = SubmissionOrigin.singleOrigin(originAccountId())

@@ -30,7 +30,9 @@ class WalletFeatureHolder @Inject constructor(
             .currencyFeatureApi(getFeature(CurrencyFeatureApi::class.java))
             .xcmFeatureApi(getFeature(XcmFeatureApi::class.java))
             .build()
-        return DaggerWalletFeatureComponent.factory()
+        val component = DaggerWalletFeatureComponent.factory()
             .create(walletRouter, dependencies)
+        component.evmTransferTracker().start()
+        return component
     }
 }

@@ -8,6 +8,7 @@ import io.novafoundation.nova.feature_gift_impl.data.GiftsRepository
 import io.novafoundation.nova.feature_gift_impl.domain.models.Gift
 import io.novafoundation.nova.feature_gift_impl.domain.models.isClaimed
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
+import kotlinx.coroutines.CancellationException
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.runtime.multiNetwork.chainWithAsset
@@ -33,7 +34,7 @@ class RealGiftsInteractor(
 
         giftsRepository.observeGifts()
             .map { gifts ->
-                gifts.filter { it.creatorMetaId == selectedMetaAccount.id }
+                gifts.filter { it.creatorMetaId == selectedMetaAccount.id && it.status != Gift.Status.AWAITING_FUNDING }
                     .filter { it.filterByAsset(fullChainAssetId) }
                     .sortedByDescending { it.creationDate.time }
                     .sortedBy { it.status.isClaimed() }
@@ -48,15 +49,29 @@ class RealGiftsInteractor(
 
     override suspend fun syncGiftsState() {
         giftsRepository.getGifts()
-            .filter { it.status == Gift.Status.PENDING }
-            .onEachAsync {
-                val (chain, chainAsset) = chainRegistry.chainWithAsset(it.chainId, it.assetId)
-                val balanceSource = assetSourceRegistry.sourceFor(chainAsset).balance
-                val giftBalance = balanceSource.queryAccountBalance(chain, chainAsset, it.giftAccountId)
+            .filter { it.status == Gift.Status.PENDING || it.status == Gift.Status.AWAITING_FUNDING }
+            .onEachAsync { refreshGiftState(it) }
+    }
 
-                if (giftBalance.total.isZero) {
-                    giftsRepository.setGiftState(it.id, Gift.Status.CLAIMED)
-                }
+    private suspend fun refreshGiftState(gift: Gift) {
+        val balance = runCatching {
+            val (chain, chainAsset) = chainRegistry.chainWithAsset(gift.chainId, gift.assetId)
+            val balanceSource = assetSourceRegistry.sourceFor(chainAsset).balance
+            balanceSource.queryAccountBalance(chain, chainAsset, gift.giftAccountId)
+        }
+            .getOrElse { failure ->
+                if (failure is CancellationException || failure is Error) throw failure
+                return
             }
+
+        when {
+            gift.status == Gift.Status.AWAITING_FUNDING && !balance.total.isZero -> {
+                giftsRepository.updateGiftState(gift.id, expected = Gift.Status.AWAITING_FUNDING, updated = Gift.Status.PENDING)
+            }
+
+            gift.status == Gift.Status.PENDING && balance.total.isZero -> {
+                giftsRepository.updateGiftState(gift.id, expected = Gift.Status.PENDING, updated = Gift.Status.CLAIMED)
+            }
+        }
     }
 }

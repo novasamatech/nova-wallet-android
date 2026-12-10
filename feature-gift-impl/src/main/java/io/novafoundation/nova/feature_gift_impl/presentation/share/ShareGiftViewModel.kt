@@ -11,7 +11,6 @@ import io.novafoundation.nova.common.mixin.actionAwaitable.confirmingAction
 import io.novafoundation.nova.common.presentation.AssetIconProvider
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.Event
-import io.novafoundation.nova.common.utils.flowOf
 import io.novafoundation.nova.common.utils.launchUnit
 import io.novafoundation.nova.common.utils.share.ImageWithTextSharing
 import io.novafoundation.nova.common.utils.write
@@ -93,7 +92,7 @@ class ShareGiftViewModel(
     private val _isReclaimInProgress = MutableStateFlow(false)
     val isReclaimInProgress: Flow<Boolean> = _isReclaimInProgress
 
-    val reclaimButtonVisible = flowOf { payload.isSecondOpen }
+    val reclaimButtonVisible = claimGiftMixin.pendingSubmission.map { payload.isSecondOpen && !it }
 
     val confirmReclaimGiftAction = actionAwaitableMixinFactory.confirmingAction<GiftAmountModel>()
 
@@ -127,6 +126,8 @@ class ShareGiftViewModel(
     }
 
     fun reclaimClicked() = launchUnit {
+        if (claimGiftMixin.pendingSubmission.value || _isReclaimInProgress.value) return@launchUnit
+
         val giftAmount = amountModel.first()
         confirmReclaimGiftAction.awaitAction(giftAmount)
 
@@ -135,7 +136,7 @@ class ShareGiftViewModel(
         val giftSeed = shareGiftInteractor.getGiftSeed(payload.giftId)
         val claimableGift = claimGiftInteractor.getClaimableGift(giftSeed.fromHex(), giftModel.chainId, giftModel.assetId)
         val tempMetaAccount = claimGiftInteractor.createTempMetaAccount(claimableGift)
-        val amountWithFee = claimGiftInteractor.getGiftAmountWithFee(claimableGift, tempMetaAccount, coroutineScope)
+        val amountWithFee = claimGiftInteractor.getGiftAmountWithFee(claimableGift, tempMetaAccount, coroutineScope, reclaiming = true)
         val recipientMetaAccount = selectedAccountUseCase.getSelectedMetaAccount()
 
         claimGiftMixin.claimGift(gift = claimableGift, amountWithFee = amountWithFee, giftMetaAccount = tempMetaAccount, giftRecipient = recipientMetaAccount)
@@ -150,6 +151,18 @@ class ShareGiftViewModel(
                     is ClaimGiftException.GiftAlreadyClaimed -> showError(
                         resourceManager.getString(R.string.claim_gift_already_claimed_title),
                         resourceManager.getString(R.string.claim_gift_already_claimed_message)
+                    )
+
+                    is ClaimGiftException.InsufficientFeeBalance -> showError(
+                        resourceManager.getString(R.string.error_not_enough_to_pay_fee_title),
+                        resourceManager.getString(R.string.common_not_enough_funds_message)
+                    )
+
+                    is ClaimGiftException.SubmissionInProgress -> Unit
+
+                    is ClaimGiftException.PendingSubmission -> showError(
+                        resourceManager.getString(R.string.gift_transaction_pending_title),
+                        resourceManager.getString(R.string.gift_claim_pending_message)
                     )
 
                     is ClaimGiftException.UnknownError -> showError(

@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_wallet_impl.di.modules
 
+import io.novafoundation.nova.feature_wallet_impl.domain.evm.EvmTransferSubmission
 import dagger.Module
 import dagger.Provides
 import io.novafoundation.nova.common.data.network.NetworkApiCreator
@@ -45,9 +46,10 @@ class EvmErc20AssetsModule {
     @FeatureScope
     fun provideTransfers(
         evmTransactionService: EvmTransactionService,
+        trackedSubmission: EvmTransferSubmission,
         erc20Standard: Erc20Standard,
         assetSourceRegistry: AssetSourceRegistry
-    ) = EvmErc20AssetTransfers(evmTransactionService, erc20Standard, assetSourceRegistry)
+    ) = EvmErc20AssetTransfers(evmTransactionService, trackedSubmission, erc20Standard, assetSourceRegistry)
 
     @Provides
     @FeatureScope

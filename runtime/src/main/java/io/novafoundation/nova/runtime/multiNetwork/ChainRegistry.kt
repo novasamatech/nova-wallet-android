@@ -112,6 +112,10 @@ class ChainRegistry(
         }.getOrNull()
     }
 
+    fun hasRegisteredEthereumApi(chainId: ChainId): Boolean {
+        return web3ApiPool.getWeb3Api(chainId, ConnectionType.HTTPS) != null || web3ApiPool.getWeb3Api(chainId, ConnectionType.WSS) != null
+    }
+
     suspend fun getEthereumApi(chainId: String, connectionType: ConnectionType): Web3Api? {
         return runCatching {
             requireConnectionStateAtLeast(chainId, ConnectionState.LIGHT_SYNC)

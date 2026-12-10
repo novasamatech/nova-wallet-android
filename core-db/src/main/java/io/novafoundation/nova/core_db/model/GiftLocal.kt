@@ -39,6 +39,7 @@ class GiftLocal(
     enum class Status {
         PENDING,
         CLAIMED,
-        RECLAIMED
+        RECLAIMED,
+        AWAITING_FUNDING
     }
 }

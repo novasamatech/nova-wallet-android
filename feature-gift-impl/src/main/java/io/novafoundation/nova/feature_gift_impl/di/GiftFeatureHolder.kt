@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.di
 
+import io.novafoundation.nova.analytics.di.AnalyticsFeatureApi
 import io.novafoundation.nova.common.di.FeatureApiHolder
 import io.novafoundation.nova.common.di.FeatureContainer
 import io.novafoundation.nova.common.di.scope.ApplicationScope
@@ -25,6 +26,7 @@ class GiftFeatureHolder @Inject constructor(
             .accountFeatureApi(getFeature(AccountFeatureApi::class.java))
             .runtimeApi(getFeature(RuntimeApi::class.java))
             .deepLinkingFeatureApi(getFeature(DeepLinkingFeatureApi::class.java))
+            .analyticsFeatureApi(getFeature(AnalyticsFeatureApi::class.java))
             .build()
 
         return DaggerGiftFeatureComponent.factory()

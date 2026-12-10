@@ -80,6 +80,7 @@ class GiftsViewModel(
         val asset = chains[gift.chainId]?.assetsById[gift.assetId] ?: return null
         val isClaimed = gift.status.isClaimed()
         val subtitle = when (gift.status) {
+            Gift.Status.AWAITING_FUNDING -> return null
             Gift.Status.CLAIMED -> resourceManager.getString(R.string.gift_claimed_subtitle)
             Gift.Status.RECLAIMED -> resourceManager.getString(R.string.gift_reclaimed_subtitle)
             Gift.Status.PENDING -> resourceManager.getString(

@@ -79,13 +79,15 @@ fun mapOperationLocalToOperation(
     } ?: return@with null
 
     return Operation(
-        id = base.id,
+        id = base.id.removePrefix("evm:"),
         address = base.address,
         type = operationType,
         time = base.time,
         chainAsset = chainAsset,
         extrinsicHash = base.hash,
-        status = mapOperationStatusLocalToOperationStatus(base.status)
+        status = mapOperationStatusLocalToOperationStatus(base.status),
+        evmBlockHash = evmBlockHash,
+        evmBlockNumber = evmBlockNumber
     )
 }
 

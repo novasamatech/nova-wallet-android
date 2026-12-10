@@ -1,11 +1,11 @@
 package io.novafoundation.nova.feature_account_impl.data.ethereum.transaction
 
 import io.novafoundation.nova.common.utils.castOrNull
-import io.novafoundation.nova.common.utils.toEcdsaSignatureData
 import io.novafoundation.nova.core.ethereum.Web3Api
-import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EthereumTransactionExecution
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionBuilding
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionService
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.SignedEvmTransaction
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.TransactionOrigin
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
@@ -16,38 +16,31 @@ import io.novafoundation.nova.feature_account_api.data.signer.SignerProvider
 import io.novafoundation.nova.feature_account_api.data.signer.SubmissionHierarchy
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_account_api.domain.interfaces.requireMetaAccountFor
-import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_account_api.domain.model.requireAccountIdIn
 import io.novafoundation.nova.feature_account_api.domain.model.requireAddressIn
 import io.novafoundation.nova.runtime.ethereum.EvmRpcException
 import io.novafoundation.nova.runtime.ethereum.gas.GasPriceProviderFactory
 import io.novafoundation.nova.runtime.ethereum.sendSuspend
 import io.novafoundation.nova.runtime.ethereum.transaction.builder.EvmTransactionBuilder
+import io.novafoundation.nova.runtime.ethereum.transaction.signEvmTransaction
 import io.novafoundation.nova.runtime.ext.commissionAsset
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 import io.novafoundation.nova.runtime.multiNetwork.getCallEthereumApiOrThrow
-import io.novasama.substrate_sdk_android.extensions.toHexString
-import io.novasama.substrate_sdk_android.runtime.extrinsic.signer.SignerPayloadRaw
-import org.web3j.crypto.RawTransaction
-import org.web3j.crypto.Sign
-import org.web3j.crypto.TransactionEncoder
+import org.web3j.crypto.Hash
 import org.web3j.protocol.core.DefaultBlockParameterName
 import org.web3j.protocol.core.methods.request.Transaction
-import org.web3j.rlp.RlpEncoder
-import org.web3j.rlp.RlpList
+import kotlin.time.Duration
 import java.math.BigInteger
-import kotlinx.coroutines.delay
-import org.web3j.protocol.core.methods.response.TransactionReceipt
-import kotlin.String
-import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 
 internal class RealEvmTransactionService(
     private val accountRepository: AccountRepository,
     private val chainRegistry: ChainRegistry,
     private val signerProvider: SignerProvider,
     private val gasPriceProviderFactory: GasPriceProviderFactory,
+    private val watcher: EvmTransactionWatcher,
 ) : EvmTransactionService {
 
     override suspend fun calculateFee(
@@ -65,120 +58,66 @@ internal class RealEvmTransactionService(
         val txBuilder = EvmTransactionBuilder().apply(building)
         val txForFee = txBuilder.buildForFee(submittingAddress)
 
-        val gasPrice = gasPriceProviderFactory.createKnown(chainId).getGasPrice()
+        val gasPricing = gasPriceProviderFactory.createKnown(chainId).getGasPricing()
         val gasLimit = web3Api.gasLimitOrDefault(txForFee, fallbackGasLimit)
 
         return EvmFee(
             gasLimit,
-            gasPrice,
+            gasPricing,
             SubmissionOrigin.singleOrigin(submittingMetaAccount.requireAccountIdIn(chain)),
             chain.commissionAsset
         )
     }
 
-    override suspend fun transact(
+    override suspend fun signTransaction(
         chainId: ChainId,
         presetFee: Fee?,
         origin: TransactionOrigin,
         fallbackGasLimit: BigInteger,
         building: EvmTransactionBuilding
-    ): Result<ExtrinsicSubmission> = runCatching {
+    ): Result<SignedEvmTransaction> = runCatching {
         val chain = chainRegistry.getChain(chainId)
-        val submittingMetaAccount = accountRepository.requireMetaAccountFor(origin, chainId)
-        val submittingAddress = submittingMetaAccount.requireAddressIn(chain)
-        val submittingAccountId = submittingMetaAccount.requireAccountIdIn(chain)
+        val wallet = accountRepository.requireMetaAccountFor(origin, chainId)
+        val senderAddress = wallet.requireAddressIn(chain)
+        val accountId = wallet.requireAccountIdIn(chain)
+        val submissionOrigin = SubmissionOrigin.singleOrigin(accountId)
+        val api = chainRegistry.getCallEthereumApiOrThrow(chainId)
+        val builder = EvmTransactionBuilder().apply(building)
 
-        val web3Api = chainRegistry.getCallEthereumApiOrThrow(chainId)
-        val txBuilder = EvmTransactionBuilder().apply(building)
+        val fee = presetFee?.castOrNull<EvmFee>() ?: run {
+            val pricing = gasPriceProviderFactory.createKnown(chainId).getGasPricing()
+            val gasLimit = api.gasLimitOrDefault(builder.buildForFee(senderAddress), fallbackGasLimit)
 
-        val evmFee = presetFee?.castOrNull<EvmFee>() ?: run {
-            val txForFee = txBuilder.buildForFee(submittingAddress)
-            val gasPrice = gasPriceProviderFactory.createKnown(chainId).getGasPrice()
-            val gasLimit = web3Api.gasLimitOrDefault(txForFee, fallbackGasLimit)
-
-            EvmFee(
-                gasLimit,
-                gasPrice,
-                SubmissionOrigin.singleOrigin(submittingAccountId),
-                chain.commissionAsset
-            )
+            EvmFee(gasLimit, pricing, submissionOrigin, chain.commissionAsset)
         }
 
-        val nonce = web3Api.getNonce(submittingAddress)
-
-        val txForSign = txBuilder.buildForSign(nonce = nonce, gasPrice = evmFee.gasPrice, gasLimit = evmFee.gasLimit)
-        val toSubmit = signTransaction(txForSign, submittingMetaAccount, chain)
-
-        val txHash = web3Api.sendTransaction(toSubmit)
-        val callExecutionType = CallExecutionType.IMMEDIATE
-
-        ExtrinsicSubmission(
-            hash = txHash,
-            submissionOrigin = SubmissionOrigin.singleOrigin(submittingAccountId),
-            // Well, actually some smart-contracts might be "delayed", e.g. Gnosis Multisigs
-            // But we don't care at this point since this service is used for internal app txs only, basically just for the transfers
-            callExecutionType = callExecutionType,
-            submissionHierarchy = SubmissionHierarchy(submittingMetaAccount, callExecutionType)
-        )
-    }
-
-    private suspend fun signTransaction(txForSign: RawTransaction, metaAccount: MetaAccount, chain: Chain): String {
+        val nonce = api.getNonce(senderAddress)
         val ethereumChainId = chain.addressPrefix.toLong()
-        val encodedTx = TransactionEncoder.encode(txForSign, ethereumChainId)
+        val transaction = builder.buildForSign(ethereumChainId, nonce, fee.gasPricing, fee.gasLimit)
+        val signer = signerProvider.rootSignerFor(wallet)
+        val signedBytes = transaction.signEvmTransaction(signer, accountId, ethereumChainId)
 
-        val signer = signerProvider.rootSignerFor(metaAccount)
-        val accountId = metaAccount.requireAccountIdIn(chain)
-
-        val signerPayload = SignerPayloadRaw(encodedTx, accountId)
-        val signatureData = signer.signRaw(signerPayload).toEcdsaSignatureData()
-
-        val eip155SignatureData: Sign.SignatureData = TransactionEncoder.createEip155SignatureData(signatureData, ethereumChainId)
-
-        return txForSign.encodeWith(eip155SignatureData).toHexString(withPrefix = true)
+        val submission = ExtrinsicSubmission(
+            hash = Hash.sha3(signedBytes),
+            submissionOrigin = submissionOrigin,
+            callExecutionType = CallExecutionType.IMMEDIATE,
+            submissionHierarchy = SubmissionHierarchy(wallet, CallExecutionType.IMMEDIATE),
+            evmNonce = nonce
+        )
+        SignedEvmTransaction(submission) { api.broadcast(signedBytes, submission.hash) }
+    }.onFailure { failure ->
+        if (failure is CancellationException || failure is Error) throw failure
     }
 
-    override suspend fun transactAndAwaitExecution(
-        chainId: ChainId,
-        presetFee: Fee?,
-        origin: TransactionOrigin,
-        fallbackGasLimit: BigInteger,
-        building: EvmTransactionBuilding
-    ): Result<EthereumTransactionExecution> {
-        return transact(chainId, presetFee, origin, fallbackGasLimit, building)
-            .mapCatching {
-                val transactionReceipt = it.awaitExecution(chainId)
-                EthereumTransactionExecution(
-                    extrinsicHash = transactionReceipt.transactionHash,
-                    blockHash = transactionReceipt.blockHash,
-                    it.submissionHierarchy
-                )
-            }
-    }
-
-    private suspend fun ExtrinsicSubmission.awaitExecution(chainId: ChainId): TransactionReceipt {
-        val deadline = System.currentTimeMillis() + 60.seconds.inWholeMilliseconds
-
-        while (true) {
-            val web3Api = chainRegistry.getCallEthereumApiOrThrow(chainId)
-            val response = web3Api.ethGetTransactionReceipt(hash).sendSuspend()
-            val optionalReceipt = response.transactionReceipt
-
-            if (optionalReceipt.isPresent) {
-                val receipt = optionalReceipt.get()
-
-                if (!receipt.isStatusOK()) {
-                    throw RuntimeException("EVM tx reverted: $hash")
-                }
-
-                return receipt
-            }
-
-            if (System.currentTimeMillis() > deadline) {
-                throw RuntimeException("Timeout while waiting for tx: $hash")
-            }
-
-            delay(3.seconds.inWholeMilliseconds)
-        }
+    override suspend fun trackTransfer(
+        chain: Chain,
+        hash: String,
+        senderAddress: String,
+        nonce: BigInteger?,
+        age: Duration,
+        recheckStaleNonce: Boolean
+    ): EvmTransferOutcome? {
+        return watcher.trackTransfer(chain, hash, senderAddress, nonce, age, recheckStaleNonce)
     }
 
     private suspend fun Web3Api.getNonce(address: String): BigInteger {
@@ -191,15 +130,5 @@ internal class RealEvmTransactionService(
         ethEstimateGas(tx).sendSuspend().amountUsed
     } catch (rpcException: EvmRpcException) {
         default
-    }
-
-    private fun RawTransaction.encodeWith(signatureData: Sign.SignatureData): ByteArray {
-        val values = TransactionEncoder.asRlpValues(this, signatureData)
-        val rlpList = RlpList(values)
-        return RlpEncoder.encode(rlpList)
-    }
-
-    private suspend fun Web3Api.sendTransaction(transactionData: String): String {
-        return ethSendRawTransaction(transactionData).sendSuspend().transactionHash
     }
 }

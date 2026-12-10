@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_wallet_impl.di
 
+import io.novafoundation.nova.feature_wallet_impl.domain.evm.EvmTransferSubmission
 import com.google.gson.Gson
 import dagger.Module
 import dagger.Provides
@@ -566,11 +567,13 @@ class WalletFeatureModule {
     @FeatureScope
     fun provideSendUseCase(
         walletRepository: WalletRepository,
+        evmTransferSubmission: EvmTransferSubmission,
         assetSourceRegistry: AssetSourceRegistry
     ): SendUseCase {
         return RealSendUseCase(
             walletRepository,
-            assetSourceRegistry
+            assetSourceRegistry,
+            evmTransferSubmission
         )
     }
 }

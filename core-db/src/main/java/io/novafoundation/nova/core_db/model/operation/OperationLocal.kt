@@ -11,7 +11,6 @@ class OperationLocal(
 
     companion object {
 
-        @Suppress("UnnecessaryVariable")
         fun manualTransfer(
             hash: String,
             address: String,
@@ -22,17 +21,17 @@ class OperationLocal(
             receiverAddress: String,
             fee: BigInteger?,
             status: OperationBaseLocal.Status,
-            source: OperationBaseLocal.Source
+            source: OperationBaseLocal.Source,
+            operationId: String = hash,
+            submittedAt: Long = System.currentTimeMillis()
         ): OperationLocal {
             val assetId = AssetAndChainId(chainId, chainAssetId)
-            val id = hash
-
             return OperationLocal(
                 base = OperationBaseLocal(
-                    id = id,
+                    id = operationId,
                     address = address,
                     assetId = assetId,
-                    time = System.currentTimeMillis(),
+                    time = submittedAt,
                     status = status,
                     source = source,
                     hash = hash
@@ -40,7 +39,7 @@ class OperationLocal(
                 type = TransferTypeLocal(
                     foreignKey = OperationForeignKey(
                         address = address,
-                        operationId = id,
+                        operationId = operationId,
                         assetId = assetId
                     ),
                     sender = senderAddress,

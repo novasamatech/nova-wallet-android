@@ -19,6 +19,7 @@ import io.novasama.substrate_sdk_android.runtime.extrinsic.BatchMode
 import io.novasama.substrate_sdk_android.runtime.extrinsic.builder.ExtrinsicBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import java.math.BigInteger
 
 typealias FormExtrinsicWithOrigin = suspend ExtrinsicBuilder.(context: ExtrinsicBuildingContext) -> Unit
 typealias FormMultiExtrinsicWithOrigin = suspend CallBuilder.(context: ExtrinsicBuildingContext) -> Unit
@@ -27,7 +28,8 @@ class ExtrinsicSubmission(
     val hash: String,
     val submissionOrigin: SubmissionOrigin,
     val callExecutionType: CallExecutionType,
-    val submissionHierarchy: SubmissionHierarchy
+    val submissionHierarchy: SubmissionHierarchy,
+    val evmNonce: BigInteger? = null
 )
 
 class ExtrinsicBuildingContext(

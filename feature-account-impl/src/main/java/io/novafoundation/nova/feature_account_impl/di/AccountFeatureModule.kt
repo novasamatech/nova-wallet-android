@@ -79,6 +79,7 @@ import io.novafoundation.nova.feature_account_api.presenatation.mixin.selectWall
 import io.novafoundation.nova.feature_account_api.presenatation.navigation.ExtrinsicNavigationWrapper
 import io.novafoundation.nova.feature_account_impl.RealBiometricServiceFactory
 import io.novafoundation.nova.feature_account_impl.data.cloudBackup.CloudBackupAccountsModificationsTracker
+import io.novafoundation.nova.feature_account_impl.data.ethereum.transaction.EvmTransactionWatcher
 import io.novafoundation.nova.feature_account_impl.data.ethereum.transaction.RealEvmTransactionService
 import io.novafoundation.nova.feature_account_impl.data.events.RealMetaAccountChangesEventBus
 import io.novafoundation.nova.feature_account_impl.data.extrinsic.RealExtrinsicService
@@ -647,16 +648,18 @@ class AccountFeatureModule {
 
     @Provides
     @FeatureScope
-    fun provideEvmTransactionService(
+    internal fun provideEvmTransactionService(
         accountRepository: AccountRepository,
         chainRegistry: ChainRegistry,
         signerProvider: SignerProvider,
         gasPriceProviderFactory: GasPriceProviderFactory,
+        watcher: EvmTransactionWatcher
     ): EvmTransactionService = RealEvmTransactionService(
         accountRepository = accountRepository,
         chainRegistry = chainRegistry,
         signerProvider = signerProvider,
-        gasPriceProviderFactory = gasPriceProviderFactory
+        gasPriceProviderFactory = gasPriceProviderFactory,
+        watcher = watcher
     )
 
     @Provides

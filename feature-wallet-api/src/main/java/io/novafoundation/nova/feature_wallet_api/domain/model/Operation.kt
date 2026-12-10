@@ -17,6 +17,8 @@ data class Operation(
     val chainAsset: Chain.Asset,
     val extrinsicHash: String?,
     val status: Status,
+    val evmBlockHash: String? = null,
+    val evmBlockNumber: BigInteger? = null
 ) {
 
     sealed class Type {

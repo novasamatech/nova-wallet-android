@@ -142,11 +142,14 @@ class ClaimGiftViewModel(
 
     val confirmButtonStateFlow = combine(
         claimGiftMixin.claimingInProgressFlow,
+        claimGiftMixin.pendingSubmission,
         giftFlow,
         metaAccountToClaimGiftFlow
-    ) { claimingInProgress, giftFlow, claimMetaAccount ->
+    ) { claimingInProgress, pendingSubmission, giftFlow, claimMetaAccount ->
         when {
             claimingInProgress -> DescriptiveButtonState.Loading
+
+            pendingSubmission -> DescriptiveButtonState.Disabled(resourceManager.getString(R.string.claim_gift_button))
 
             !claimMetaAccount.type.isControllableWallet() -> DescriptiveButtonState.Gone
 
@@ -170,6 +173,8 @@ class ClaimGiftViewModel(
     }
 
     fun claimGift() = launchUnit {
+        if (claimGiftMixin.pendingSubmission.value || claimGiftMixin.claimingInProgressFlow.value) return@launchUnit
+
         val gift = giftFlow.first()
         val amountWithFee = giftAmountWithFee.first()
         val tempMetaAccount = tempMetaAccountFlow.first()
@@ -182,7 +187,6 @@ class ClaimGiftViewModel(
             giftRecipient = metaAccountToClaimGift
         )
             .onSuccess {
-                val metaAccountToClaimGift = metaAccountToClaimGiftFlow.first()
                 accountInteractor.selectMetaAccount(metaAccountToClaimGift.id)
                 _giftClaimedEvent.value = Unit.event()
             }
@@ -191,6 +195,18 @@ class ClaimGiftViewModel(
                     is ClaimGiftException.GiftAlreadyClaimed -> showError(
                         resourceManager.getString(R.string.claim_gift_already_claimed_title),
                         resourceManager.getString(R.string.claim_gift_already_claimed_message)
+                    )
+
+                    is ClaimGiftException.InsufficientFeeBalance -> showError(
+                        resourceManager.getString(R.string.error_not_enough_to_pay_fee_title),
+                        resourceManager.getString(R.string.common_not_enough_funds_message)
+                    )
+
+                    is ClaimGiftException.SubmissionInProgress -> Unit
+
+                    is ClaimGiftException.PendingSubmission -> showError(
+                        resourceManager.getString(R.string.gift_transaction_pending_title),
+                        resourceManager.getString(R.string.gift_claim_pending_message)
                     )
 
                     is ClaimGiftException.UnknownError -> showError(

@@ -1,5 +1,7 @@
 package io.novafoundation.nova.runtime.ethereum
 
+import org.web3j.protocol.core.Response
+
 class EvmRpcException(val type: Type, message: String) : Throwable("${type.name}: $message") {
 
     enum class Type(val code: Int?) {
@@ -17,4 +19,10 @@ class EvmRpcException(val type: Type, message: String) : Throwable("${type.name}
 
 fun EvmRpcException(code: Int, message: String): EvmRpcException {
     return EvmRpcException(EvmRpcException.Type.fromCode(code), message)
+}
+
+fun <T : Response<*>> T.requireRpcResult(): T {
+    if (hasError()) throw EvmRpcException(error.code, error.message)
+
+    return this
 }

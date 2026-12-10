@@ -1,13 +1,18 @@
 package io.novafoundation.nova.feature_wallet_api.domain.interfaces
 
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
 import io.novafoundation.nova.feature_currency_api.domain.model.Currency
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransfer
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.WeightedAssetTransfer
 import io.novafoundation.nova.feature_wallet_api.domain.model.Asset
+import io.novafoundation.nova.feature_wallet_api.domain.model.PendingEvmSubmission
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novasama.substrate_sdk_android.runtime.AccountId
 import kotlinx.coroutines.flow.Flow
+import java.math.BigInteger
 
 interface WalletRepository {
 
@@ -54,8 +59,17 @@ interface WalletRepository {
     suspend fun insertPendingTransfer(
         hash: String,
         assetTransfer: AssetTransfer,
-        fee: SubmissionFee
+        fee: SubmissionFee,
+        evmNonce: BigInteger? = null
     )
+
+    suspend fun reserveEvmTransfer(hash: String, transfer: WeightedAssetTransfer, nonce: BigInteger, recordHistory: Boolean): Boolean
+
+    suspend fun discardRejectedEvmSubmission(chainId: ChainId, hash: String)
+
+    suspend fun pendingEvmSubmission(chainId: ChainId, sender: String): PendingEvmSubmission?
+
+    suspend fun awaitEvmSubmission(chainId: ChainId, hash: String): EvmTransferOutcome
 
     suspend fun clearAssets(assetIds: List<FullChainAssetId>)
 

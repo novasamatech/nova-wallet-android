@@ -1,0 +1,267 @@
+package io.novafoundation.nova.feature_gift_impl.domain
+
+import io.novafoundation.nova.common.address.AccountIdKey
+import io.novafoundation.nova.common.data.secrets.v2.ChainAccountSecrets
+import io.novafoundation.nova.common.utils.Precision
+import io.novafoundation.nova.common.utils.TokenSymbol
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
+import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
+import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency.Asset.Companion.toFeePaymentCurrency
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
+import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
+import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
+import io.novafoundation.nova.feature_gift_impl.data.GiftSecretsRepository
+import io.novafoundation.nova.feature_gift_impl.data.GiftsRepository
+import io.novafoundation.nova.feature_gift_impl.domain.models.CreateGiftModel
+import io.novafoundation.nova.feature_gift_impl.domain.models.Gift
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSource
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.balances.AssetBalance
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.balances.model.ChainAssetBalance
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.TransactionExecution
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.WeightedAssetTransfer
+import io.novafoundation.nova.feature_wallet_api.domain.SendUseCase
+import io.novafoundation.nova.feature_wallet_api.domain.model.OriginFee
+import io.novafoundation.nova.feature_wallet_api.domain.model.amountFromPlanks
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
+import io.novafoundation.nova.runtime.ext.addressOf
+import io.novafoundation.nova.runtime.ext.accountIdOf
+import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
+import io.novasama.substrate_sdk_android.encrypt.keypair.BaseKeypair
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
+import org.web3j.crypto.ECKeyPair
+import org.web3j.utils.Numeric
+import java.math.BigDecimal
+import java.math.BigInteger
+
+class CreateEvmGiftTest {
+
+    private val hash = "0x1234"
+
+    private val chain = mock(Chain::class.java).apply {
+        `when`(id).thenReturn("ethereum")
+        `when`(isEthereumBased).thenReturn(true)
+    }
+
+    private val asset = Chain.Asset(
+        icon = null,
+        id = 0,
+        priceId = null,
+        chainId = chain.id,
+        symbol = TokenSymbol("ETH"),
+        precision = Precision(18),
+        buyProviders = emptyMap(),
+        sellProviders = emptyMap(),
+        staking = emptyList(),
+        type = Chain.Asset.Type.EvmNative,
+        source = Chain.Asset.Source.DEFAULT,
+        name = "Ethereum"
+    )
+
+    private val sender = mock(MetaAccount::class.java)
+
+    private val seed = ByteArray(10)
+
+    private val keypair = ECKeyPair.create(BigInteger.ONE).let {
+        BaseKeypair(Numeric.toBytesPadded(it.privateKey, 32), Numeric.toBytesPadded(it.publicKey, 64))
+    }
+
+    private val giftAccountId = chain.accountIdOf(keypair.publicKey)
+
+    private val fee = EvmFee(21_000.toBigInteger(), GasPricing.Legacy(BigInteger.ONE), SubmissionOrigin.singleOrigin(ByteArray(20)), asset)
+
+    private val giftModel = CreateGiftModel(sender, chain, asset, BigDecimal.ONE)
+
+    private val transfer = WeightedAssetTransfer(
+        sender = sender,
+        recipient = "",
+        originChain = chain,
+        originChainAsset = asset,
+        destinationChain = chain,
+        destinationChainAsset = asset,
+        feePaymentCurrency = asset.toFeePaymentCurrency(),
+        amount = giftModel.amount + asset.amountFromPlanks(fee.amount),
+        transferringMaxAmount = false,
+        fee = OriginFee(fee, deliveryFee = null)
+    )
+
+    private val chainRegistry = mock(ChainRegistry::class.java)
+
+    private val giftSecretsUseCase = mock(GiftSecretsUseCase::class.java)
+
+    private val balances = mock(AssetBalance::class.java)
+
+    private val assetSource = mock(AssetSource::class.java).apply { `when`(balance).thenReturn(balances) }
+
+    private val assetSourceRegistry = mock(AssetSourceRegistry::class.java).apply { `when`(sourceFor(asset)).thenReturn(assetSource) }
+
+    private val gifts = RecordingGiftRepository(mock(GiftsRepository::class.java))
+
+    private val secrets = RecordingSecretsRepository()
+
+    @Test
+    fun `persists the gift and its seed before broadcast and keeps them after a timeout`() = runBlocking {
+        val pending = EvmSubmissionException.Pending(hash)
+
+        val result = fundGiftWithFailure(pending)
+
+        assertSame(pending, result.exceptionOrNull())
+        assertEquals(Gift.Status.AWAITING_FUNDING, gifts.status)
+        assertTrue(secrets.seedSaved)
+    }
+
+    @Test
+    fun `keeps the gift after the awaiting screen is cancelled`() = runBlocking {
+        val cancellation = CancellationException()
+
+        val result = runCatching { fundGiftWithFailure(cancellation) }
+
+        assertSame(cancellation, result.exceptionOrNull())
+        assertEquals(Gift.Status.AWAITING_FUNDING, gifts.status)
+        assertTrue(secrets.seedSaved)
+    }
+
+    @Test
+    fun `does not broadcast if the encrypted seed cannot be persisted`() = runBlocking {
+        val writeFailure = IllegalStateException()
+        secrets.writeFailure = writeFailure
+
+        val result = fundGiftWithFailure(EvmSubmissionException.Pending(hash))
+
+        assertSame(writeFailure, result.exceptionOrNull())
+        assertNull(gifts.status)
+        assertFalse(secrets.seedSaved)
+    }
+
+    @Test
+    fun `discards the untouched gift and seed after a definitive revert`() = runBlocking {
+        val reverted = EvmSubmissionException.Reverted(hash)
+
+        val result = fundGiftWithFailure(reverted)
+
+        assertSame(reverted, result.exceptionOrNull())
+        assertNull(gifts.status)
+        assertFalse(secrets.seedSaved)
+    }
+
+    @Test
+    fun `makes a funded gift visible even when its original transaction was replaced`() = runBlocking {
+        val onChainBalance = ChainAssetBalance.fromFree(asset, BigInteger.ONE)
+        `when`(balances.queryAccountBalance(chain, asset, giftAccountId)).thenReturn(onChainBalance)
+
+        val result = fundGiftWithFailure(EvmSubmissionException.Dropped(hash))
+
+        assertEquals(1L, result.getOrThrow())
+        assertEquals(Gift.Status.PENDING, gifts.status)
+        assertTrue(secrets.seedSaved)
+    }
+
+    @Test
+    fun `keeps a gift pending when the balance check after replacement fails`() = runBlocking {
+        `when`(balances.queryAccountBalance(chain, asset, giftAccountId)).thenThrow(IllegalStateException())
+
+        val result = fundGiftWithFailure(EvmSubmissionException.Dropped(hash))
+
+        assertTrue(result.exceptionOrNull() is EvmSubmissionException.Pending)
+        assertEquals(Gift.Status.AWAITING_FUNDING, gifts.status)
+        assertTrue(secrets.seedSaved)
+    }
+
+    @Test
+    fun `discards a replaced gift after confirming its balance is zero`() = runBlocking {
+        val onChainBalance = ChainAssetBalance.fromFree(asset, BigInteger.ZERO)
+        `when`(balances.queryAccountBalance(chain, asset, giftAccountId)).thenReturn(onChainBalance)
+        val dropped = EvmSubmissionException.Dropped(hash)
+
+        val result = fundGiftWithFailure(dropped)
+
+        assertSame(dropped, result.exceptionOrNull())
+        assertNull(gifts.status)
+        assertFalse(secrets.seedSaved)
+    }
+
+    private suspend fun CoroutineScope.fundGiftWithFailure(error: Throwable): Result<GiftId> {
+        `when`(chainRegistry.getChain(chain.id)).thenReturn(chain)
+        `when`(giftSecretsUseCase.createRandomGiftSeed()).thenReturn(seed)
+        `when`(giftSecretsUseCase.createGiftSecrets(chain, seed)).thenReturn(ChainAccountSecrets(keypair))
+
+        val unusedSendMethods = mock(SendUseCase::class.java)
+        val submitter = object : SendUseCase by unusedSendMethods {
+            override suspend fun performOnChainTransferAndAwaitExecution(
+                transfer: WeightedAssetTransfer,
+                fee: SubmissionFee,
+                coroutineScope: CoroutineScope,
+                recordEvmHistory: Boolean
+            ): Result<TransactionExecution> {
+                assertTrue(recordEvmHistory)
+                assertEquals(this@CreateEvmGiftTest.transfer.amount, transfer.amount)
+                assertEquals(chain.addressOf(giftAccountId), transfer.recipient)
+                assertEquals(Gift.Status.AWAITING_FUNDING, gifts.status)
+                assertTrue(secrets.seedSaved)
+                return Result.failure(error)
+            }
+        }
+
+        val interactor = RealCreateGiftInteractor(assetSourceRegistry, chainRegistry, secrets, gifts, submitter, giftSecretsUseCase)
+        return interactor.createAndSaveGift(giftModel, transfer, fee, this)
+    }
+
+    private class RecordingGiftRepository(unusedMethods: GiftsRepository) : GiftsRepository by unusedMethods {
+
+        var status: Gift.Status? = null
+            private set
+
+        override suspend fun saveNewGift(
+            accountIdKey: AccountIdKey,
+            amount: BigInteger,
+            creatorMetaId: Long,
+            fullChainAssetId: FullChainAssetId,
+            status: Gift.Status
+        ): Long {
+            this.status = status
+            return 1
+        }
+
+        override suspend fun updateGiftState(id: Long, expected: Gift.Status, updated: Gift.Status) {
+            assertEquals(expected, status)
+            status = updated
+        }
+
+        override suspend fun removeUnfundedGift(id: Long): Boolean {
+            assertEquals(Gift.Status.AWAITING_FUNDING, status)
+            status = null
+            return true
+        }
+    }
+
+    private class RecordingSecretsRepository : GiftSecretsRepository {
+
+        var seedSaved = false
+            private set
+
+        var writeFailure: Throwable? = null
+
+        override suspend fun putGiftAccountSeed(accountId: ByteArray, seed: ByteArray) {
+            writeFailure?.let { throw it }
+            seedSaved = true
+        }
+
+        override suspend fun getGiftAccountSeed(accountId: ByteArray): ByteArray? = error("This path does not read the seed")
+
+        override suspend fun removeGiftAccountSeed(accountId: ByteArray) {
+            seedSaved = false
+        }
+    }
+}

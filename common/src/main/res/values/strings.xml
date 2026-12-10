@@ -85,6 +85,11 @@
     <string name="claim_gift_already_claimed_message">Oops, the gift has already been
 claimed</string>
 
+    <string name="gift_transaction_pending_title">Taking longer than usual</string>
+    <string name="gift_create_pending_message">Your gift will appear in Gifts once the transfer is confirmed.</string>
+    <string name="gift_claim_pending_message">The transaction is still pending. Check its status before trying again.</string>
+    <string name="gift_funding_failed_title">Transaction failed</string>
+    <string name="gift_funding_failed_message">The gift could not be created. Please try again.</string>
     <string name="claim_gift_default_error_title">Oops, something went wrong</string>
     <string name="claim_gift_default_error_message">There may be a problem with the server. Please, try again later.</string>
     <string name="claim_gift_button">Claim the gift</string>

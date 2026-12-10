@@ -11,13 +11,16 @@ import io.novasama.substrate_sdk_android.wsrpc.interceptor.WebSocketResponseInte
 import io.novasama.substrate_sdk_android.wsrpc.networkStateFlow
 import io.novasama.substrate_sdk_android.wsrpc.response.RpcResponse
 import io.novasama.substrate_sdk_android.wsrpc.state.SocketStateMachine.State
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -28,6 +31,7 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import javax.inject.Provider
 
 class ChainConnectionFactory(
@@ -71,7 +75,8 @@ class ChainConnection internal constructor(
     private val externalRequirementFlow: Flow<ExternalRequirement>,
     private val nodeAutobalancer: NodeAutobalancer,
     initialChain: Chain,
-) : CoroutineScope by CoroutineScope(Dispatchers.Default),
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+) : CoroutineScope by CoroutineScope(dispatcher),
     WebSocketResponseInterceptor {
 
     enum class ExternalRequirement {
@@ -87,6 +92,8 @@ class ChainConnection internal constructor(
         state.nodeChangeEvents(),
         responseRequiresNodeChangeFlow
     ).shareIn(scope = this, started = SharingStarted.Eagerly)
+
+    private val backgroundRequests = MutableStateFlow(0)
 
     private val chain = MutableStateFlow(initialChain)
 
@@ -105,14 +112,22 @@ class ChainConnection internal constructor(
 
         observeCurrentNode()
 
-        externalRequirementFlow.onEach {
-            if (it == ExternalRequirement.ALLOWED) {
-                socketService.resume()
-            } else {
-                socketService.pause()
-            }
+        combine(externalRequirementFlow, backgroundRequests) { requirement, requests ->
+            requirement == ExternalRequirement.ALLOWED || requests > 0
         }
+            .distinctUntilChanged()
+            .onEach { active -> if (active) socketService.resume() else socketService.pause() }
             .launchIn(this)
+    }
+
+    /** Keeps this chain's socket available until the caller cancels the background request. */
+    suspend fun keepActiveInBackground() {
+        backgroundRequests.update { it + 1 }
+        try {
+            awaitCancellation()
+        } finally {
+            backgroundRequests.update { it - 1 }
+        }
     }
 
     private suspend fun observeCurrentNode() {

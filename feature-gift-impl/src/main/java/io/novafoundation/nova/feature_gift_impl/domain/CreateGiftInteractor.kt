@@ -1,18 +1,20 @@
 package io.novafoundation.nova.feature_gift_impl.domain
 
-import android.util.Log
 import io.novafoundation.nova.common.address.AccountIdKey
 import io.novafoundation.nova.common.address.intoKey
 import io.novafoundation.nova.common.data.secrets.v2.keypair
 import io.novafoundation.nova.common.data.secrets.v2.publicKey
-import io.novafoundation.nova.common.utils.LOG_TAG
-import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency.Asset.Companion.toFeePaymentCurrency
+import io.novafoundation.nova.common.utils.isZero
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
 import io.novafoundation.nova.feature_account_api.data.model.EvmFee
+import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency.Asset.Companion.toFeePaymentCurrency
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
 import io.novafoundation.nova.feature_gift_impl.data.GiftSecretsRepository
 import io.novafoundation.nova.feature_gift_impl.data.GiftsRepository
 import io.novafoundation.nova.feature_gift_impl.domain.models.CreateGiftModel
+import io.novafoundation.nova.feature_gift_impl.domain.models.Gift
 import io.novafoundation.nova.feature_gift_impl.domain.models.GiftFee
+import io.novafoundation.nova.feature_gift_impl.domain.models.withGiftClaimBuffer
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.existentialDeposit
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransfersValidationSystem
@@ -27,6 +29,7 @@ import io.novafoundation.nova.runtime.ext.emptyAccountIdKey
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -77,7 +80,7 @@ class RealCreateGiftInteractor(
             transferMax = true,
             giftAccountId = model.chain.emptyAccountIdKey(),
             coroutineScope = coroutineScope
-        ).doubleFeeForEvm()
+        ).withGiftClaimBuffer()
         val claimFeeAmount = model.chainAsset.amountFromPlanks(claimGiftFee.amount)
 
         val createGiftFee = getSubmissionFee(
@@ -102,20 +105,82 @@ class RealCreateGiftInteractor(
         fee: SubmissionFee,
         coroutineScope: CoroutineScope
     ): Result<GiftId> {
-        val giftAccountId = createAndStoreRandomGiftAccount(giftModel.chain.id)
-        val gitAddress = giftModel.chain.addressOf(giftAccountId)
-        val giftTransfer = transfer.copy(recipient = gitAddress)
-        return sendUseCase.performOnChainTransferAndAwaitExecution(giftTransfer, fee, coroutineScope)
-            .map {
-                Log.d(LOG_TAG, "Gift was created successfully. Address in ${giftModel.chain.name}: $gitAddress")
-
-                giftsRepository.saveNewGift(
-                    accountIdKey = giftAccountId,
-                    amount = giftModel.chainAsset.planksFromAmount(giftModel.amount),
-                    creatorMetaId = giftModel.senderMetaAccount.id,
-                    fullChainAssetId = giftModel.chainAsset.fullId
-                )
+        val giftAccountId = runCatching { createAndStoreRandomGiftAccount(giftModel.chain.id) }
+            .getOrElse { failure ->
+                if (failure is CancellationException || failure is Error) throw failure
+                return Result.failure(failure)
             }
+        val address = giftModel.chain.addressOf(giftAccountId)
+        val giftTransfer = transfer.copy(recipient = address)
+
+        return if (fee is EvmFee) {
+            fundEvmGift(giftModel, giftAccountId, giftTransfer, fee, coroutineScope)
+        } else {
+            sendUseCase.performOnChainTransferAndAwaitExecution(giftTransfer, fee, coroutineScope)
+                .map { saveGift(giftModel, giftAccountId, Gift.Status.PENDING) }
+        }
+    }
+
+    private suspend fun fundEvmGift(
+        giftModel: CreateGiftModel,
+        accountId: AccountIdKey,
+        transfer: WeightedAssetTransfer,
+        fee: EvmFee,
+        coroutineScope: CoroutineScope
+    ): Result<GiftId> {
+        val giftId = saveGift(giftModel, accountId, Gift.Status.AWAITING_FUNDING)
+        val submission = sendUseCase.performOnChainTransferAndAwaitExecution(transfer, fee, coroutineScope, recordEvmHistory = true)
+
+        val failure = submission.exceptionOrNull() ?: return confirmGiftFunding(giftId)
+        return when (failure) {
+            is EvmSubmissionException.Dropped -> recoverDroppedGift(giftModel, accountId, giftId, failure)
+            is EvmSubmissionException.Pending -> Result.failure(failure)
+            is CancellationException -> throw failure
+            else -> discardUnfundedGift(accountId, giftId, failure)
+        }
+    }
+
+    private suspend fun recoverDroppedGift(
+        giftModel: CreateGiftModel,
+        accountId: AccountIdKey,
+        giftId: GiftId,
+        dropped: EvmSubmissionException.Dropped
+    ): Result<GiftId> {
+        val balanceSource = assetSourceRegistry.sourceFor(giftModel.chainAsset).balance
+        val balance = runCatching { balanceSource.queryAccountBalance(giftModel.chain, giftModel.chainAsset, accountId.value) }
+            .getOrElse { failure ->
+                if (failure is CancellationException || failure is Error) throw failure
+                return Result.failure(EvmSubmissionException.Pending(dropped.hash, failure))
+            }
+
+        return if (balance.total.isZero) {
+            discardUnfundedGift(accountId, giftId, dropped)
+        } else {
+            confirmGiftFunding(giftId)
+        }
+    }
+
+    private suspend fun confirmGiftFunding(giftId: GiftId): Result<GiftId> {
+        giftsRepository.updateGiftState(giftId, expected = Gift.Status.AWAITING_FUNDING, updated = Gift.Status.PENDING)
+        return Result.success(giftId)
+    }
+
+    private suspend fun discardUnfundedGift(accountId: AccountIdKey, giftId: GiftId, failure: Throwable): Result<GiftId> {
+        if (giftsRepository.removeUnfundedGift(giftId)) {
+            giftSecretsRepository.removeGiftAccountSeed(accountId.value)
+        }
+
+        return Result.failure(failure)
+    }
+
+    private suspend fun saveGift(model: CreateGiftModel, accountId: AccountIdKey, status: Gift.Status): GiftId {
+        return giftsRepository.saveNewGift(
+            accountIdKey = accountId,
+            amount = model.chainAsset.planksFromAmount(model.amount),
+            creatorMetaId = model.senderMetaAccount.id,
+            fullChainAssetId = model.chainAsset.fullId,
+            status = status
+        )
     }
 
     private suspend fun getSubmissionFee(
@@ -153,12 +218,5 @@ class RealCreateGiftInteractor(
         giftSecretsRepository.putGiftAccountSeed(accountId, giftSeed)
 
         return accountId.intoKey()
-    }
-
-    private fun SubmissionFee.doubleFeeForEvm(): SubmissionFee {
-        return when (this) {
-            is EvmFee -> copy(gasLimit = gasLimit * 2.toBigInteger())
-            else -> this
-        }
     }
 }

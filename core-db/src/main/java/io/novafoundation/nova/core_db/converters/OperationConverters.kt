@@ -7,16 +7,16 @@ import io.novafoundation.nova.core_db.model.operation.OperationBaseLocal
 class OperationConverters {
 
     @TypeConverter
-    fun fromOperationSource(source: OperationBaseLocal.Source) = source.ordinal
+    fun fromOperationSource(source: OperationBaseLocal.Source) = source.storedValue
 
     @TypeConverter
-    fun toOperationSource(ordinal: Int) = OperationBaseLocal.Source.values()[ordinal]
+    fun toOperationSource(value: Int) = OperationBaseLocal.Source.entries.first { it.storedValue == value }
 
     @TypeConverter
-    fun fromOperationStatus(status: OperationBaseLocal.Status) = status.ordinal
+    fun fromOperationStatus(status: OperationBaseLocal.Status) = status.storedValue
 
     @TypeConverter
-    fun toOperationStatus(ordinal: Int) = OperationBaseLocal.Status.values()[ordinal]
+    fun toOperationStatus(value: Int) = OperationBaseLocal.Status.entries.first { it.storedValue == value }
 
     @TypeConverter
     fun fromExtrinsicContentType(type: ExtrinsicTypeLocal.ContentType) = type.name

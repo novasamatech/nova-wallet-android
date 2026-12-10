@@ -28,7 +28,8 @@ open class UnsupportedAssetTransfers : AssetTransfers {
 
     override suspend fun performTransferAndAwaitExecution(
         transfer: WeightedAssetTransfer,
-        coroutineScope: CoroutineScope
+        coroutineScope: CoroutineScope,
+        recordEvmHistory: Boolean
     ): Result<TransactionExecution> {
         return Result.failure(UnsupportedOperationException("Unsupported"))
     }

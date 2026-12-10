@@ -2,6 +2,7 @@ package io.novafoundation.nova.feature_gift_impl.di
 
 import dagger.Module
 import dagger.Provides
+import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.common.data.memory.ComputationalCache
 import io.novafoundation.nova.common.data.secrets.v2.SecretStoreV2
 import io.novafoundation.nova.common.data.storage.encrypt.EncryptedPreferences
@@ -37,6 +38,7 @@ import io.novafoundation.nova.feature_gift_impl.presentation.common.UnpackingGif
 import io.novafoundation.nova.feature_gift_impl.presentation.common.claim.ClaimGiftMixinFactory
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.domain.SendUseCase
+import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 
 @Module()
@@ -123,6 +125,7 @@ class GiftFeatureModule {
         chainRegistry: ChainRegistry,
         assetSourceRegistry: AssetSourceRegistry,
         sendUseCase: SendUseCase,
+        walletRepository: WalletRepository,
         createGiftMetaAccountUseCase: CreateGiftMetaAccountUseCase,
         secretStoreV2: SecretStoreV2,
         accountRepository: AccountRepository
@@ -132,6 +135,7 @@ class GiftFeatureModule {
             chainRegistry,
             assetSourceRegistry,
             sendUseCase,
+            walletRepository,
             createGiftMetaAccountUseCase,
             secretStoreV2,
             accountRepository
@@ -152,7 +156,8 @@ class GiftFeatureModule {
 
     @Provides
     @FeatureScope
-    fun provideClaimGiftMixinFactory(claimGiftInteractor: ClaimGiftInteractor) = ClaimGiftMixinFactory(claimGiftInteractor)
+    fun provideClaimGiftMixinFactory(claimGiftInteractor: ClaimGiftInteractor, analyticsService: AnalyticsService) =
+        ClaimGiftMixinFactory(claimGiftInteractor, analyticsService)
 
     @Provides
     @FeatureScope

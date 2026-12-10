@@ -3,11 +3,18 @@ package io.novafoundation.nova.feature_account_api.data.ethereum.transaction
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.model.Fee
 import io.novafoundation.nova.runtime.ethereum.transaction.builder.EvmTransactionBuilder
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 import org.web3j.tx.gas.DefaultGasProvider
 import java.math.BigInteger
+import kotlin.time.Duration
 
 typealias EvmTransactionBuilding = EvmTransactionBuilder.() -> Unit
+
+class SignedEvmTransaction(
+    val submission: ExtrinsicSubmission,
+    val broadcast: suspend () -> Unit
+)
 
 interface EvmTransactionService {
 
@@ -18,19 +25,20 @@ interface EvmTransactionService {
         building: EvmTransactionBuilding,
     ): Fee
 
-    suspend fun transact(
+    suspend fun signTransaction(
         chainId: ChainId,
         presetFee: Fee?,
         origin: TransactionOrigin,
         fallbackGasLimit: BigInteger = DefaultGasProvider.GAS_LIMIT,
         building: EvmTransactionBuilding,
-    ): Result<ExtrinsicSubmission>
+    ): Result<SignedEvmTransaction>
 
-    suspend fun transactAndAwaitExecution(
-        chainId: ChainId,
-        presetFee: Fee?,
-        origin: TransactionOrigin,
-        fallbackGasLimit: BigInteger,
-        building: EvmTransactionBuilding
-    ): Result<EthereumTransactionExecution>
+    suspend fun trackTransfer(
+        chain: Chain,
+        hash: String,
+        senderAddress: String,
+        nonce: BigInteger?,
+        age: Duration,
+        recheckStaleNonce: Boolean = false
+    ): EvmTransferOutcome?
 }

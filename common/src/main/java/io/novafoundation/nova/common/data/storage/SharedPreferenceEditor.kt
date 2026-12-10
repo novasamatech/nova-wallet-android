@@ -29,4 +29,6 @@ class SharedPreferenceEditor(private val sharedPreferences: SharedPreferences) :
     override fun apply() {
         editor.apply()
     }
+
+    override fun commit(): Boolean = editor.commit()
 }
