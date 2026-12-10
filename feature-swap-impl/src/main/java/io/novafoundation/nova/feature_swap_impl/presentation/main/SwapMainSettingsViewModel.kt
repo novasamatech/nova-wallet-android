@@ -178,6 +178,7 @@ class SwapMainSettingsViewModel(
     private val getAssetOptionsMixinFactory: GetAssetOptionsMixin.Factory,
     private val analyticsService: AnalyticsService,
     private val visitTracker: SwapFormVisitTracker,
+    private val routerEntries: SwapFormRouterEntries,
     private val usdRateRepository: UsdRateRepository,
     swapAmountInputMixinFactory: SwapAmountInputMixinFactory,
     feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
@@ -395,17 +396,11 @@ class SwapMainSettingsViewModel(
 
         observeWallet()
         observeSelections()
-        swapRouter.observeSwapRetries().onEach { retry ->
-            val account = selectedAccountUseCase.getSelectedMetaAccount()
-            if (retry.metaAccountId != null && retry.metaAccountId != account.id) return@onEach
-            visitTracker.onEntry(retry.source)
-            entryPayload.value = retry
-        }.launchIn(viewModelScope)
-        if (display == SwapFormDisplay.TAB) {
-            swapRouter.observeSwapCompletions()
-                .onEach { visitTracker.onSwapCompleted() }
-                .launchIn(viewModelScope)
-        }
+        routerEntries.observeRetries()
+            .onEach { retry -> entryPayload.value = retry }
+            .launchIn(viewModelScope)
+        routerEntries.observeCompletions()
+            .launchIn(viewModelScope)
 
         launch { swapInteractor.warmUpSwapCommonlyUsedChains(swapFlowScope) }
 

@@ -37,6 +37,7 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidat
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapMaxActionProviderFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationPayloadMapper
+import io.novafoundation.nova.feature_swap_impl.presentation.main.SwapFormRouterEntries
 import io.novafoundation.nova.feature_swap_impl.presentation.main.SwapFormVisitTracker
 import io.novafoundation.nova.feature_swap_impl.presentation.main.SwapMainSettingsViewModel
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapAmountInputMixinFactory
@@ -121,6 +122,7 @@ class SwapMainSettingsModule {
         getAssetOptionsMixinFactory: GetAssetOptionsMixin.Factory,
         analyticsService: AnalyticsService,
         visitTracker: SwapFormVisitTracker,
+        routerEntries: SwapFormRouterEntries,
         usdRateRepository: UsdRateRepository,
     ): ViewModel {
         return SwapMainSettingsViewModel(
@@ -155,16 +157,30 @@ class SwapMainSettingsModule {
             swapRouteFormatter = swapRouteFormatter,
             analyticsService = analyticsService,
             visitTracker = visitTracker,
+            routerEntries = routerEntries,
             usdRateRepository = usdRateRepository
         )
     }
 
+    // Scoped: the ViewModel and SwapFormRouterEntries must report to the same visit.
     @Provides
+    @ScreenScope
     fun provideFormVisitTracker(
         analyticsService: AnalyticsService,
         featureOpenedTracker: FeatureOpenedTracker
     ): SwapFormVisitTracker {
         return SwapFormVisitTracker(analyticsService, featureOpenedTracker)
+    }
+
+    @Provides
+    @ScreenScope
+    fun provideFormRouterEntries(
+        swapRouter: SwapRouter,
+        accountUseCase: SelectedAccountUseCase,
+        visitTracker: SwapFormVisitTracker,
+        display: SwapFormDisplay
+    ): SwapFormRouterEntries {
+        return SwapFormRouterEntries(swapRouter, accountUseCase, visitTracker, display)
     }
 
     @Provides
