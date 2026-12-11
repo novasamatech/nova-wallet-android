@@ -4,6 +4,7 @@ import android.content.Context
 import coil.ImageLoader
 import io.novafoundation.nova.common.data.legal.LegalConsentRepository
 import io.novafoundation.nova.common.data.network.AppLinksProvider
+import io.novafoundation.nova.common.data.repository.AssetsViewModeRepository
 import io.novafoundation.nova.common.mixin.actionAwaitable.ActionAwaitableMixin
 import io.novafoundation.nova.common.mixin.api.NetworkStateMixin
 import io.novafoundation.nova.common.resources.ContextManager
@@ -200,4 +201,6 @@ interface RootDependencies {
     fun analyticsService(): AnalyticsService
 
     fun analyticsOptOutManager(): AnalyticsOptOutManager
+
+    fun assetsViewModeRepository(): AssetsViewModeRepository
 }
