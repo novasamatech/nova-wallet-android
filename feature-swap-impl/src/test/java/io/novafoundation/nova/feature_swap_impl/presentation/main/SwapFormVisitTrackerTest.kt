@@ -62,6 +62,31 @@ class SwapFormVisitTrackerTest {
     }
 
     @Test
+    fun `returning to the form from another section opened over it reports swap again`() {
+        tracker.onTabShown()
+        // Get asset opens Receive over the form; Receive reports its own entry.
+        tracker.onTabHidden(tabStillSelected = true)
+        featureOpenedTracker.onFeatureOpened(FeatureId.RECEIVE)
+
+        tracker.onTabShown()
+
+        assertEvents(screenOpened("swaps_tab"), swapFeatureOpened(), featureOpened("receive"), swapFeatureOpened())
+    }
+
+    @Test
+    fun `returning to the form while swap is still the current feature sends nothing and keeps the visit`() {
+        tracker.onEntry(SwapEntryPoint.ASSET_DETAILS)
+        tracker.onTabShown()
+
+        // Token selection or settings opened over the form, or the screen was recreated.
+        tracker.onTabHidden(tabStillSelected = true)
+        tracker.onTabShown()
+
+        assertEvents(screenOpened("asset_details"), swapFeatureOpened())
+        assertEquals(SwapSource.ASSET_DETAILS, tracker.onProceededToConfirmation())
+    }
+
+    @Test
     fun `switching to another tab without continue abandons the setup`() {
         tracker.onTabShown()
 
@@ -198,7 +223,9 @@ class SwapFormVisitTrackerTest {
 
     private fun screenOpened(source: String) = SentEvent("swap_screen_opened", mapOf("source" to source))
 
-    private fun swapFeatureOpened() = SentEvent("feature_opened", mapOf("feature_id" to "swap"))
+    private fun swapFeatureOpened() = featureOpened("swap")
+
+    private fun featureOpened(featureId: String) = SentEvent("feature_opened", mapOf("feature_id" to featureId))
 
     private fun setupAbandoned() = SentEvent("swap_abandoned", mapOf("stage" to "setup"))
 }

@@ -59,7 +59,8 @@ class SwapTabFragment : BaseSwapFormFragment() {
 
     override fun onDestroy() {
         // The tab can also be switched while a screen covers it and the view is already gone.
-        if (viewModelAttached && !requireActivity().isChangingConfigurations) {
+        val leftForGood = viewModelAttached && !requireActivity().isChangingConfigurations
+        if (leftForGood) {
             viewModel.onTabHidden()
         }
         super.onDestroy()

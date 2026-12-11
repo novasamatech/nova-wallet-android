@@ -41,11 +41,15 @@ class SwapFormVisitTracker(
 
     /**
      * The tab form is displayed. Without a visit in progress the bottom bar opened it; with one, the user came
-     * back from a screen opened over the form or the screen was recreated.
+     * back from a screen opened over the form or the screen was recreated. Such a return continues the visit, but
+     * it is an entry to swap again when the screen opened over the form belonged to another section (Get asset
+     * opens Receive, Buy or the DApp browser): [FeatureOpenedTracker] sends `feature_opened {swap}` only then.
      */
     fun onTabShown() {
         if (visitSource == null) {
             startVisit(SwapSource.SWAPS_TAB)
+        } else {
+            featureOpenedTracker.onFeatureOpened(FeatureId.SWAP)
         }
     }
 
