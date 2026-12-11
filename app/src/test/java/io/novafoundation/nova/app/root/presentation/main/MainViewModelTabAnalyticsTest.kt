@@ -24,6 +24,20 @@ import org.mockito.Mockito.mock
 
 class MainViewModelTabAnalyticsTest {
 
+    private val updateNotificationsInteractor = mock(UpdateNotificationsInteractor::class.java)
+
+    private val automaticInteractionGate = mock(AutomaticInteractionGate::class.java)
+
+    private val welcomePushNotificationsInteractor = mock(WelcomePushNotificationsInteractor::class.java)
+
+    private val legalConsentRepository = mock(LegalConsentRepository::class.java)
+
+    private val accountRepository = mock(AccountRepository::class.java)
+
+    private val rootRouter = mock(RootRouter::class.java)
+
+    private val chainMigrationDetailsSelectToShowUseCase = mock(ChainMigrationDetailsSelectToShowUseCase::class.java)
+
     private val analyticsService = RecordingAnalyticsService()
 
     private val featureOpenedTracker = RealFeatureOpenedTracker(analyticsService)
@@ -36,13 +50,13 @@ class MainViewModelTabAnalyticsTest {
         Dispatchers.setMain(StandardTestDispatcher())
 
         viewModel = MainViewModel(
-            updateNotificationsInteractor = mock(UpdateNotificationsInteractor::class.java),
-            automaticInteractionGate = mock(AutomaticInteractionGate::class.java),
-            welcomePushNotificationsInteractor = mock(WelcomePushNotificationsInteractor::class.java),
-            legalConsentRepository = mock(LegalConsentRepository::class.java),
-            accountRepository = mock(AccountRepository::class.java),
-            rootRouter = mock(RootRouter::class.java),
-            chainMigrationDetailsSelectToShowUseCase = mock(ChainMigrationDetailsSelectToShowUseCase::class.java),
+            updateNotificationsInteractor = updateNotificationsInteractor,
+            automaticInteractionGate = automaticInteractionGate,
+            welcomePushNotificationsInteractor = welcomePushNotificationsInteractor,
+            legalConsentRepository = legalConsentRepository,
+            accountRepository = accountRepository,
+            rootRouter = rootRouter,
+            chainMigrationDetailsSelectToShowUseCase = chainMigrationDetailsSelectToShowUseCase,
             analyticsService = analyticsService,
             featureOpenedTracker = featureOpenedTracker
         )

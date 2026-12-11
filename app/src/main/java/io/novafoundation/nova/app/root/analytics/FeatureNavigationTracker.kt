@@ -16,8 +16,9 @@ import javax.inject.Inject
  * in each host. The de-duplication is shared through [FeatureOpenedTracker]: repeated
  * entries to the current section are collapsed, whoever reports them.
  *
- * Swap is not mapped here: its form lives in a bottom tab, which these hosts do not see,
- * so the form reports its entries to the same [FeatureOpenedTracker] itself.
+ * Swap is not mapped here: the swap form, in its tab or as a standalone screen, reports its
+ * own entries to the same [FeatureOpenedTracker] through SwapFormVisitTracker, so the visit
+ * and the feature entry have one owner.
  */
 @FeatureScope
 class FeatureNavigationTracker @Inject constructor(

@@ -65,14 +65,15 @@ class MainViewModel(
         // The Swaps tab reports its own feature_opened; the other section tabs do not report theirs yet, so opening
         // one of them must let the next swap entry count again (iOS reports those tabs as features). Assets belongs
         // to no section, so a round trip through it leaves swap as the current feature, as on iOS.
-        if (destinationId != R.id.swapsTabFragment && destinationId != R.id.walletFragment) {
+        val openedAnotherSectionTab = tab != SWAPS_TAB && tab != ASSETS_TAB
+        if (openedAnotherSectionTab) {
             featureOpenedTracker.onFeatureLeft(FeatureId.SWAP)
         }
     }
 
     private fun tabNameFor(destinationId: Int): String? = when (destinationId) {
-        R.id.walletFragment -> "assets"
-        R.id.swapsTabFragment -> "swaps"
+        R.id.walletFragment -> ASSETS_TAB
+        R.id.swapsTabFragment -> SWAPS_TAB
         R.id.voteFragment -> "vote"
         R.id.dAppsFragment -> "dapps"
         R.id.stakingDashboardFragment -> "staking"
@@ -86,5 +87,10 @@ class MainViewModel(
         if (legalConsentRepository.isConsentRequired()) {
             rootRouter.openLegalConsent()
         }
+    }
+
+    private companion object {
+        const val ASSETS_TAB = "assets"
+        const val SWAPS_TAB = "swaps"
     }
 }
