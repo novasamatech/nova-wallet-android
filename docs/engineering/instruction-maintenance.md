@@ -39,5 +39,7 @@ During this baseline, master is the code-style source and RC is the source of ex
 
 Only add a nested AGENTS when a directory has durable, genuinely local rules; avoid a forest of overrides.
 Keep examples outside the root. Remove stale counts, versions and duplicate prose; link to executable config.
+Write a rule as a short positive imperative scoped to where it applies, in the prose style of its topic.
+Keep incident stories, PR numbers, people's names and dates out of rule text.
 When renaming/removing docs, update routes and links, run the checker and review the resulting read paths.
 Use [the migration record](migration.md) to audit the initial move; it is history, not a second rulebook.

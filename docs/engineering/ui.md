@@ -10,6 +10,10 @@ When applying TextAppearance during view binding, preserve the text's semantic c
 
 Use injected `FiatFormatter` for fiat amounts, not deprecated `formatAsCurrency` extensions. Read native-token symbols and precision from the actual chain asset; never hardcode display tickers in Kotlin, runtime XML text, or string resources. This includes rates, amount presets, currency switches, and descriptions; pass symbols as formatting parameters. Subnet-token symbols come from subnet metadata, not the native asset.
 
+Build a list item or a screen model with several formatted fields in a formatter class injected into the ViewModel, as [SwapChartFormatter](../../feature-swap-impl/src/main/java/io/novafoundation/nova/feature_swap_impl/presentation/main/chart/SwapChartFormatter.kt) does. A single formatted value can stay in the ViewModel.
+
+Bind an optional value with its view's hide-when-absent helper: `setTextOrHide`, `showValueOrHide`, `setMessageOrHide`, or `letOrHide` for another setter. Use `setVisible(condition)` for a container that groups several values.
+
 Define chart-formatting extension points as named interfaces alongside the shared chart component rather than exposing formatting lambdas. Keep feature-specific formatting implementations outside the shared chart code.
 
 Reuse `ExternalActions.showAddressActions` and `setupExternalActions` for address information: they provide the standard sheet with copying and explorer actions. In selection lists, the information action must not also select the row or confirm the selection.
@@ -20,7 +24,7 @@ Use the standard `RadioButton` with `wrap_content` dimensions, following existin
 
 Keep resource values in `common/src/main/res/values`, including values used by only one feature. Define colors in `common/src/main/res/values/colors.xml`; do not create feature-local `colors.xml` files. When changing such definitions within a task, move them to `common` and preserve their names and values.
 
-Keep string resources in `strings.xml`, not feature-specific resource files. During feature development, add source strings only to `common/src/main/res/values/strings.xml`. Do not add manual translations to locale-specific resources: translations are handled by the established pre-release pipeline.
+Keep string resources in `strings.xml`, not feature-specific resource files. During feature development, add source strings only to `common/src/main/res/values/strings.xml`. Name a new key `<feature>_<area>_<meaning>`, as in `swap_select_pay_title`; for a generic word such as Retry or Failed, reuse the existing `common_*` key. Do not add manual translations to locale-specific resources: translations are handled by the established pre-release pipeline.
 
 ## Tables inside cards
 
