@@ -34,6 +34,7 @@ class SwapNavigationModule {
     @Provides
     fun provideRouter(
         navigationHoldersRegistry: NavigationHoldersRegistry,
-        commonDelegate: Navigator
-    ): SwapRouter = SwapNavigator(navigationHoldersRegistry, commonDelegate)
+        commonDelegate: Navigator,
+        swapTabNavigator: SwapTabNavigator
+    ): SwapRouter = SwapNavigator(navigationHoldersRegistry, commonDelegate, swapTabNavigator)
 }

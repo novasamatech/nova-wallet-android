@@ -9,6 +9,7 @@ import dagger.multibindings.IntoMap
 import io.novafoundation.nova.app.root.presentation.RootRouter
 import io.novafoundation.nova.app.root.presentation.main.MainViewModel
 import io.novafoundation.nova.analytics.AnalyticsService
+import io.novafoundation.nova.analytics.FeatureOpenedTracker
 import io.novafoundation.nova.common.data.legal.LegalConsentRepository
 import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
@@ -36,7 +37,8 @@ class MainFragmentModule {
         legalConsentRepository: LegalConsentRepository,
         accountRepository: AccountRepository,
         rootRouter: RootRouter,
-        analyticsService: AnalyticsService
+        analyticsService: AnalyticsService,
+        featureOpenedTracker: FeatureOpenedTracker
     ): ViewModel {
         return MainViewModel(
             updateNotificationsInteractor,
@@ -46,7 +48,8 @@ class MainFragmentModule {
             accountRepository,
             rootRouter,
             chainMigrationDetailsSelectToShowUseCase,
-            analyticsService
+            analyticsService,
+            featureOpenedTracker
         )
     }
 

@@ -17,6 +17,7 @@ import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPa
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
 import java.math.BigInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -98,7 +99,7 @@ class SwapTabNavigatorTest {
             navigator.openSwaps(settings)
             verifyNoInteractions(tabController)
             navigator.attach(tabController)
-            navigator.detach()
+            navigator.detach(tabController)
             navigator.attach(tabController)
 
             val saved = ArgumentCaptor.forClass(SwapSettingsPayload::class.java)
@@ -137,12 +138,77 @@ class SwapTabNavigatorTest {
     }
 
     @Test
+    fun `swaps tab is reported selected while it is the current tab`() {
+        `when`(tabDestination.id).thenReturn(R.id.swapsTabFragment)
+        navigator.attach(tabController)
+
+        assertTrue(navigator.isSwapsTabSelected())
+    }
+
+    @Test
+    fun `swaps tab is not reported selected after switching to another tab`() {
+        navigator.attach(tabController)
+
+        assertFalse(navigator.isSwapsTabSelected())
+    }
+
+    @Test
+    fun `swaps tab is not reported selected when tabs were never attached`() {
+        `when`(tabDestination.id).thenReturn(R.id.swapsTabFragment)
+
+        assertFalse(navigator.isSwapsTabSelected())
+    }
+
+    @Test
+    fun `swaps tab stays selected while a screen covers the main screen`() {
+        `when`(tabDestination.id).thenReturn(R.id.swapsTabFragment)
+        navigator.attach(tabController)
+
+        navigator.detach(tabController)
+
+        assertTrue(navigator.isSwapsTabSelected())
+    }
+
+    @Test
+    fun `another tab selected before the tabs were detached is remembered`() {
+        `when`(tabDestination.id).thenReturn(R.id.swapsTabFragment)
+        navigator.attach(tabController)
+        `when`(tabDestination.id).thenReturn(R.id.voteFragment)
+
+        navigator.detach(tabController)
+
+        assertFalse(navigator.isSwapsTabSelected())
+    }
+
+    @Test
+    fun `detaching an old tab controller keeps the attached one`() {
+        `when`(tabDestination.id).thenReturn(R.id.swapsTabFragment)
+        navigator.attach(tabController)
+
+        navigator.detach(mock(NavController::class.java))
+
+        assertTrue(navigator.isSwapsTabSelected())
+    }
+
+    @Test
+    fun `a reattached controller answers from its own state`() {
+        `when`(tabDestination.id).thenReturn(R.id.swapsTabFragment)
+        navigator.attach(tabController)
+        navigator.detach(tabController)
+        `when`(tabDestination.id).thenReturn(R.id.walletFragment)
+
+        navigator.attach(tabController)
+
+        assertFalse(navigator.isSwapsTabSelected())
+    }
+
+    @Test
     fun `opening swaps without a token is queued until the tabs are attached`() {
         mockConstruction(Bundle::class.java).use { bundles ->
             navigator.openSwaps()
             verifyNoInteractions(tabController)
             navigator.attach(tabController)
-            navigator.detach()
+            navigator.detach(tabController)
             navigator.attach(tabController)
 
             val bundle = bundles.constructed().single()

@@ -1,6 +1,9 @@
 package io.novafoundation.nova.app.root.navigation.navigators.swap
 
+import androidx.arch.core.executor.ArchTaskExecutor
+import androidx.lifecycle.SavedStateHandle
 import androidx.navigation.NavAction
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination
 import io.novafoundation.nova.app.R
@@ -9,13 +12,24 @@ import io.novafoundation.nova.app.root.navigation.holders.SplitScreenNavigationH
 import io.novafoundation.nova.app.root.navigation.navigators.NavigationHoldersRegistry
 import io.novafoundation.nova.app.root.navigation.navigators.Navigator
 import io.novafoundation.nova.common.resources.ContextManager
+import io.novafoundation.nova.test_shared.ImmediateTaskExecutor
+import io.novafoundation.nova.test_shared.whenever
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
-import org.mockito.Mockito.`when`
 
 class SwapCompletionNavigationTest {
 
@@ -33,14 +47,63 @@ class SwapCompletionNavigationTest {
 
     private val destination = mock(NavDestination::class.java)
 
-    private val navigator = SwapNavigator(registry, commonNavigator)
+    private val mainEntry = mock(NavBackStackEntry::class.java)
+
+    private val mainSavedState = SavedStateHandle()
+
+    private val swapTabNavigator = SwapTabNavigator(registry)
+
+    private val navigator = SwapNavigator(registry, commonNavigator, swapTabNavigator)
 
     @Before
     fun setup() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        ArchTaskExecutor.getInstance().setDelegate(ImmediateTaskExecutor())
+
         splitHolder.attach(controller)
-        `when`(controller.currentDestination).thenReturn(destination)
-        `when`(destination.getAction(R.id.action_finish_swap_flow)).thenReturn(NavAction(0))
-        `when`(controller.popBackStack()).thenReturn(true)
+        whenever(controller.currentDestination).thenReturn(destination)
+        whenever(destination.getAction(R.id.action_finish_swap_flow)).thenReturn(NavAction(0))
+        whenever(controller.popBackStack()).thenReturn(true)
+        whenever(controller.getBackStackEntry(R.id.mainFragment)).thenReturn(mainEntry)
+        whenever(mainEntry.savedStateHandle).thenReturn(mainSavedState)
+    }
+
+    @After
+    fun tearDown() {
+        ArchTaskExecutor.getInstance().setDelegate(null)
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `tab completion is delivered to the main screen once and then cleared`() = runTest(UnconfinedTestDispatcher()) {
+        // A swap screen is the current entry, as when execution finishes: delivery has to go through the main entry.
+        whenever(controller.currentBackStackEntry).thenReturn(mock(NavBackStackEntry::class.java))
+        navigator.finishSwap(returnToTab = true)
+
+        var completions = 0
+        navigator.observeSwapCompletions()
+            .onEach { completions++ }
+            .launchIn(backgroundScope)
+
+        assertEquals(1, completions)
+        assertTrue(hasNoPendingMark())
+    }
+
+    @Test
+    fun `standalone completion leaves no completion mark`() {
+        navigator.finishSwap(returnToTab = false)
+
+        assertTrue(hasNoPendingMark())
+    }
+
+    @Test
+    fun `tab completion without the main screen in the back stack still closes the flow`() {
+        whenever(controller.getBackStackEntry(R.id.mainFragment)).thenThrow(IllegalArgumentException())
+
+        navigator.finishSwap(returnToTab = true)
+
+        verify(controller).popBackStack()
+        assertTrue(hasNoPendingMark())
     }
 
     @Test
@@ -58,4 +121,6 @@ class SwapCompletionNavigationTest {
         verify(controller, never()).popBackStack()
         verifyNoInteractions(commonNavigator)
     }
+
+    private fun hasNoPendingMark(): Boolean = mainSavedState.keys().all { mainSavedState.get<Any?>(it) == null }
 }

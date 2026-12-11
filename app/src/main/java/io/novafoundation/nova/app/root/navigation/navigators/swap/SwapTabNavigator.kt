@@ -12,6 +12,9 @@ class SwapTabNavigator(registry: NavigationHoldersRegistry) : BaseNavigator(regi
 
     private var tabNavController: NavController? = null
 
+    /** The tab selected when the controller was last detached; the selection survives a screen opened over main. */
+    private var detachedTabId: Int? = null
+
     private var pendingNavigation: PendingNavigation? = null
 
     fun attach(navController: NavController) {
@@ -22,8 +25,12 @@ class SwapTabNavigator(registry: NavigationHoldersRegistry) : BaseNavigator(regi
         }
     }
 
-    fun detach() {
-        tabNavController = null
+    /** Ignores a controller that is no longer the attached one, so a late detach of an old view keeps the new one. */
+    fun detach(navController: NavController) {
+        if (tabNavController == navController) {
+            detachedTabId = navController.currentDestination?.id
+            tabNavController = null
+        }
     }
 
     fun openSwaps(payload: SwapSettingsPayload? = null) {
@@ -37,8 +44,14 @@ class SwapTabNavigator(registry: NavigationHoldersRegistry) : BaseNavigator(regi
         }
     }
 
+    fun isSwapsTabSelected(): Boolean {
+        val controller = tabNavController ?: return detachedTabId == R.id.swapsTabFragment
+
+        return controller.isOnSwapsTab()
+    }
+
     private fun navigateToTab(controller: NavController, navigation: PendingNavigation) {
-        if (controller.currentDestination?.id == R.id.swapsTabFragment && navigation.payload == null) return
+        if (controller.isOnSwapsTab() && navigation.payload == null) return
 
         val options = NavOptions.Builder()
             .setLaunchSingleTop(true)
@@ -46,6 +59,8 @@ class SwapTabNavigator(registry: NavigationHoldersRegistry) : BaseNavigator(regi
             .build()
         controller.navigate(R.id.swapsTabFragment, SwapTabFragment.getBundle(navigation.payload), options)
     }
+
+    private fun NavController.isOnSwapsTab(): Boolean = currentDestination?.id == R.id.swapsTabFragment
 
     private class PendingNavigation(val payload: SwapSettingsPayload?)
 }

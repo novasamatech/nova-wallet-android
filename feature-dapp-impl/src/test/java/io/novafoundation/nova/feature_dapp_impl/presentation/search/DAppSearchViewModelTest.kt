@@ -1,10 +1,6 @@
 package io.novafoundation.nova.feature_dapp_impl.presentation.search
 
 import androidx.arch.core.executor.ArchTaskExecutor
-import androidx.arch.core.executor.TaskExecutor
-import io.novafoundation.nova.analytics.AnalyticsEvent
-import io.novafoundation.nova.analytics.AnalyticsFlushReason
-import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.analytics.StakingFlowSource
 import io.novafoundation.nova.common.data.network.AppLinksProvider
 import io.novafoundation.nova.common.di.modules.CommonModule
@@ -20,6 +16,8 @@ import io.novafoundation.nova.feature_dapp_impl.domain.search.DappSearchResult
 import io.novafoundation.nova.feature_dapp_impl.domain.search.DappSearchResultDetails
 import io.novafoundation.nova.feature_dapp_impl.domain.search.SearchDappInteractor
 import io.novafoundation.nova.feature_dapp_impl.presentation.DAppRouter
+import io.novafoundation.nova.test_shared.ImmediateTaskExecutor
+import io.novafoundation.nova.test_shared.RecordingAnalyticsService
 import io.novafoundation.nova.test_shared.any
 import io.novafoundation.nova.test_shared.argThat
 import io.novafoundation.nova.test_shared.eq
@@ -415,26 +413,4 @@ class DAppSearchViewModelTest {
         isFavourite = false,
         favoriteIndex = null
     )
-
-    private class RecordingAnalyticsService : AnalyticsService {
-
-        override var isEnabled = true
-
-        val events = mutableListOf<AnalyticsEvent>()
-
-        override fun track(event: AnalyticsEvent) {
-            events += event
-        }
-
-        override suspend fun flush(reason: AnalyticsFlushReason) = Unit
-    }
-
-    private class ImmediateTaskExecutor : TaskExecutor() {
-
-        override fun executeOnDiskIO(runnable: Runnable) = runnable.run()
-
-        override fun postToMainThread(runnable: Runnable) = runnable.run()
-
-        override fun isMainThread() = true
-    }
 }

@@ -25,8 +25,6 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.PriceImpactThreshold
 import io.novafoundation.nova.feature_swap_impl.presentation.common.PriceImpactFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatToken
-import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.toAnalyticsSource
-import io.novafoundation.nova.analytics.SwapStage
 import io.novafoundation.nova.analytics.AmountBucket
 import io.novafoundation.nova.analytics.AnalyticsEvent
 import io.novafoundation.nova.analytics.AnalyticsService
@@ -69,6 +67,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.swapRateDescriptionM
 import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.SwapRateDescriptionMode
 import io.novafoundation.nova.feature_swap_api.domain.model.totalTime
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapEntryPoint
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.mapFromModel
 import io.novafoundation.nova.feature_swap_api.presentation.state.SwapSettings
@@ -178,6 +177,8 @@ class SwapMainSettingsViewModel(
     private val priceImpactThresholds: PriceImpactThresholds,
     private val getAssetOptionsMixinFactory: GetAssetOptionsMixin.Factory,
     private val analyticsService: AnalyticsService,
+    private val visitTracker: SwapFormVisitTracker,
+    private val routerEntries: SwapFormRouterEntries,
     private val usdRateRepository: UsdRateRepository,
     swapAmountInputMixinFactory: SwapAmountInputMixinFactory,
     feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
@@ -390,20 +391,12 @@ class SwapMainSettingsViewModel(
 
     private var quotingJob: Job? = null
 
-    /** Set when the user moves on to confirmation; anything else counts as leaving the flow. */
-    @Volatile
-    private var proceededToConfirmation = false
-
     init {
-        analyticsService.track(AnalyticsEvent.SwapScreenOpened(payload.source.toAnalyticsSource()))
+        visitTracker.onFormCreated(display, payload.source)
 
         observeWallet()
         observeSelections()
-        swapRouter.observeSwapRetries().onEach { retry ->
-            val account = selectedAccountUseCase.getSelectedMetaAccount()
-            if (retry.metaAccountId != null && retry.metaAccountId != account.id) return@onEach
-            entryPayload.value = retry
-        }.launchIn(viewModelScope)
+        routerEntries.launchIn(viewModelScope) { retry -> entryPayload.value = retry }
 
         launch { swapInteractor.warmUpSwapCommonlyUsedChains(swapFlowScope) }
 
@@ -428,9 +421,21 @@ class SwapMainSettingsViewModel(
     fun applyTabPayload(payload: SwapSettingsPayload) {
         if (entryPayload.value === payload) return
 
-        analyticsService.track(AnalyticsEvent.SwapScreenOpened(payload.source.toAnalyticsSource()))
         chart.onEntry(collapsed = payload != SwapSettingsPayload.Restore)
         entryPayload.value = payload
+    }
+
+    /** Navigation opened the tab from [entryPoint]: a new entry even when the tab was already selected. */
+    fun onTabOpened(entryPoint: SwapEntryPoint) {
+        visitTracker.onEntry(entryPoint)
+    }
+
+    fun onTabShown() {
+        visitTracker.onTabShown()
+    }
+
+    fun onTabHidden() {
+        visitTracker.onTabHidden(tabStillSelected = swapRouter.isSwapsTabSelected())
     }
 
     private fun selectToken(selectingPay: Boolean) = launchUnit {
@@ -519,9 +524,11 @@ class SwapMainSettingsViewModel(
         ) { validPayload ->
             _validationProgress.value = false
 
-            proceededToConfirmation = true
+            // The checks can finish after the user switched to another tab: confirmation must not open over it.
+            // A screen opened over the main screen keeps the Swaps tab selected, so Continue still proceeds there.
+            if (!display.canOpenConfirmation(swapRouter.isSwapsTabSelected())) return@requireValid
 
-            trackSwapInitiated(entryPayload.value.source.toAnalyticsSource())
+            visitTracker.onProceededToConfirmation()?.let(::trackSwapInitiated)
             openSwapConfirmation(validPayload)
         }
     }
@@ -1007,9 +1014,7 @@ class SwapMainSettingsViewModel(
     private fun Flow<Asset?>.token(): Flow<Token?> = map { it?.token }
 
     override fun onCleared() {
-        if (!proceededToConfirmation) {
-            analyticsService.track(AnalyticsEvent.SwapAbandoned(SwapStage.SETUP))
-        }
+        visitTracker.onFormCleared()
 
         super.onCleared()
     }

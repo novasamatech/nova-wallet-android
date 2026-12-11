@@ -66,6 +66,7 @@ import io.novafoundation.nova.runtime.multiNetwork.connection.ChainConnection
 import kotlinx.coroutines.flow.MutableStateFlow
 import io.novafoundation.nova.analytics.AnalyticsOptOutManager
 import io.novafoundation.nova.analytics.AnalyticsService
+import io.novafoundation.nova.analytics.FeatureOpenedTracker
 
 interface RootDependencies {
 
@@ -200,4 +201,6 @@ interface RootDependencies {
     fun analyticsService(): AnalyticsService
 
     fun analyticsOptOutManager(): AnalyticsOptOutManager
+
+    fun featureOpenedTracker(): FeatureOpenedTracker
 }

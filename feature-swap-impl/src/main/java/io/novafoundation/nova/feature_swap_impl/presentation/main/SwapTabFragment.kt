@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
 import android.os.Bundle
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapEntryPoint
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
 
 class SwapTabFragment : BaseSwapFormFragment() {
@@ -17,7 +18,14 @@ class SwapTabFragment : BaseSwapFormFragment() {
 
     private var creationPayload: SwapSettingsPayload = SwapSettingsPayload.Restore
 
+    /** Set when navigation passed a payload; the bottom bar opens the tab without one. */
+    private var navigationEntryPoint: SwapEntryPoint? = null
+
+    /** The ViewModel is injected with the first view; a fragment removed without one never reached it. */
+    private var viewModelAttached = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        navigationEntryPoint = tabPayload()?.source
         if (savedInstanceState == null && tabPayload() == null) {
             arguments = getBundle(SwapSettingsPayload.Restore)
         }
@@ -34,11 +42,28 @@ class SwapTabFragment : BaseSwapFormFragment() {
     override fun initialPayload(): SwapSettingsPayload = creationPayload
 
     override fun initViews() {
+        viewModelAttached = true
         tabPayload()?.let { payload ->
             arguments?.remove(PAYLOAD)
+            navigationEntryPoint?.let(viewModel::onTabOpened)
             viewModel.applyTabPayload(payload)
         }
+        viewModel.onTabShown()
         super.initViews()
+    }
+
+    override fun onDestroyView() {
+        viewModel.onTabHidden()
+        super.onDestroyView()
+    }
+
+    override fun onDestroy() {
+        // The tab can also be switched while a screen covers it and the view is already gone.
+        val leftForGood = viewModelAttached && !requireActivity().isChangingConfigurations
+        if (leftForGood) {
+            viewModel.onTabHidden()
+        }
+        super.onDestroy()
     }
 
     private fun tabPayload(): SwapSettingsPayload? = argumentOrNull(PAYLOAD)

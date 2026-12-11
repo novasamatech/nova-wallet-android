@@ -487,7 +487,8 @@ enum class SwapSource(val value: String) {
     ASSET_DETAILS("asset_details"),
     MAIN_SCREEN("main_screen"),
     OPERATION_DETAILS("operation_details"),
-    RETRY("retry")
+    RETRY("retry"),
+    SWAPS_TAB("swaps_tab")
 }
 
 enum class SwapFailureReason(val value: String) {

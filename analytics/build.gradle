@@ -32,4 +32,5 @@ dependencies {
 
     testImplementation jUnitDep
     testImplementation coroutinesTestDep
+    testImplementation project(':test-shared')
 }

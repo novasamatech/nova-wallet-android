@@ -1,7 +1,11 @@
 package io.novafoundation.nova.app.root.navigation.navigators.swap
 
 import androidx.lifecycle.asFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
@@ -18,7 +22,8 @@ import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 
 class SwapNavigator(
     navigationHoldersRegistry: NavigationHoldersRegistry,
-    private val commonDelegate: Navigator
+    private val commonDelegate: Navigator,
+    private val swapTabNavigator: SwapTabNavigator
 ) : BaseNavigator(navigationHoldersRegistry), SwapRouter {
 
     override fun openSwapRoute(payload: SwapOperationPayload) {
@@ -58,12 +63,29 @@ class SwapNavigator(
         back()
     }
 
+    override fun isSwapsTabSelected(): Boolean {
+        return swapTabNavigator.isSwapsTabSelected()
+    }
+
+    override fun observeSwapCompletions(): Flow<Unit> {
+        val savedState = findBackStackEntry(R.id.mainFragment)?.savedStateHandle ?: return emptyFlow()
+        return savedState.getLiveData<Boolean?>(COMPLETION_KEY)
+            .asFlow()
+            .filter { it == true }
+            .onEach { savedState[COMPLETION_KEY] = null }
+            .map { }
+    }
+
     private companion object {
         const val RETRY_KEY = "swap.retry"
+
+        const val COMPLETION_KEY = "swap.completed"
     }
 
     override fun finishSwap(returnToTab: Boolean) {
         if (returnToTab) {
+            // The tab form lives under the main screen whatever finished the swap (confirmation or execution).
+            findBackStackEntry(R.id.mainFragment)?.savedStateHandle?.set(COMPLETION_KEY, true)
             back()
         } else {
             navigationBuilder().action(R.id.action_finish_swap_flow)
