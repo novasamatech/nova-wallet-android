@@ -55,8 +55,6 @@ import io.novafoundation.nova.feature_account_impl.presentation.startCreateWalle
 import io.novafoundation.nova.feature_account_impl.presentation.startCreateWallet.StartCreateWalletPayload
 import io.novafoundation.nova.feature_account_impl.presentation.startCreateWallet.StartCreateWalletPayload.FlowType
 import io.novafoundation.nova.feature_account_impl.presentation.watchOnly.change.ChangeWatchAccountFragment
-import io.novafoundation.nova.feature_ahm_impl.presentation.migrationDetails.ChainMigrationDetailsFragment
-import io.novafoundation.nova.feature_ahm_impl.presentation.migrationDetails.ChainMigrationDetailsPayload
 import io.novafoundation.nova.feature_assets.presentation.AssetsRouter
 import io.novafoundation.nova.feature_assets.presentation.balance.detail.BalanceDetailFragment
 import io.novafoundation.nova.feature_assets.presentation.flow.network.NetworkFlowFragment
@@ -483,21 +481,6 @@ class Navigator(
             .navigateInFirstAttachedContext()
     }
 
-    override fun openNovaCard() {
-        navigationBuilder().action(R.id.action_open_novaCard)
-            .navigateInFirstAttachedContext()
-    }
-
-    override fun openAwaitingCardCreation() {
-        navigationBuilder().action(R.id.action_open_awaiting_card_creation)
-            .navigateInFirstAttachedContext()
-    }
-
-    override fun closeNovaCard() {
-        navigationBuilder().action(R.id.action_close_nova_card_from_waiting_dialog)
-            .navigateInFirstAttachedContext()
-    }
-
     override fun openSendNetworks(payload: NetworkFlowPayload) {
         navigationBuilder().action(R.id.action_sendFlow_to_sendFlowNetwork)
             .setArgs(NetworkFlowFragment.createPayload(payload))
@@ -585,11 +568,6 @@ class Navigator(
         swapTabNavigator.openSwaps(payload)
     }
 
-    override fun returnToMainScreen() {
-        navigationBuilder().action(R.id.action_returnToMainScreen)
-            .navigateInFirstAttachedContext()
-    }
-
     override fun openNfts() {
         navigationBuilder().action(R.id.action_mainFragment_to_nfts_nav_graph)
             .navigateInFirstAttachedContext()
@@ -635,12 +613,6 @@ class Navigator(
     override fun openCloudBackupSettings() {
         navigationBuilder().action(R.id.action_open_cloudBackupSettings)
             .navigateInFirstAttachedContext()
-    }
-
-    override fun openChainMigrationDetails(chainId: String) {
-        navigationBuilder().action(R.id.action_open_chain_migration_details)
-            .setArgs(ChainMigrationDetailsFragment.createPayload(ChainMigrationDetailsPayload(chainId)))
-            .navigateInRoot()
     }
 
     override fun returnToWallet() {

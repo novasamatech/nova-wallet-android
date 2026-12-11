@@ -16,7 +16,7 @@
         app:homeButtonIcon="@drawable/ic_close" />
 
     <TextView
-        android:id="@+id/topUpCardTitle"
+        android:id="@+id/topUpAddressTitle"
         style="@style/TextAppearance.NovaFoundation.Bold.Title2"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -24,7 +24,7 @@
         android:layout_marginTop="16dp"
         android:includeFontPadding="false"
         android:textColor="@color/text_primary"
-        tools:text="@string/fragment_top_up_card_title" />
+        tools:text="@string/fragment_sell_token_title" />
 
     <FrameLayout
         android:layout_width="match_parent"
@@ -66,7 +66,7 @@
         android:layout_marginEnd="16dp" />
 
     <io.novafoundation.nova.feature_wallet_api.presentation.view.FeeView
-        android:id="@+id/topUpCardFee"
+        android:id="@+id/topUpAddressFee"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginStart="16dp"

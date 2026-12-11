@@ -34,8 +34,6 @@ private val STAKING_DEEP_LINK_BROWSE_SCREENS = setOf(
     R.id.nfts_nav_graph,
     R.id.nftListFragment,
     R.id.nftDetailsFragment,
-    R.id.nova_card_graph,
-    R.id.novaCardFragment,
     // Governance and crowdloans
     R.id.referendum_details_graph,
     R.id.referendumDetailsFragment,

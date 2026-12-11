@@ -406,13 +406,6 @@ sealed class AnalyticsEvent(
         )
     )
 
-    // Nova Card
-
-    object NovaCardOpened : AnalyticsEvent(
-        name = "nova_card_opened",
-        properties = mapOf()
-    )
-
     // NFT
 
     class NftSectionOpened(nftCountBucket: NftCountBucket) : AnalyticsEvent(

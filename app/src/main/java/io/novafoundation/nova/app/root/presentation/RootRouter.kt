@@ -18,6 +18,4 @@ interface RootRouter {
     fun finishAnalyticsConsent(next: DelayedNavigation)
 
     fun openCloudBackupSettings()
-
-    fun openChainMigrationDetails(chainId: String)
 }

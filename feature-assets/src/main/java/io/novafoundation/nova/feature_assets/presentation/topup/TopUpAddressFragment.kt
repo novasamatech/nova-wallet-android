@@ -33,7 +33,7 @@ class TopUpAddressFragment : BaseFragment<TopUpAddressViewModel, FragmentTopUpAd
             requireContext(),
             AssetsFeatureApi::class.java
         )
-            .topUpCardComponentFactory()
+            .topUpAddressComponentFactory()
             .create(this, payload())
             .inject(this)
     }
@@ -41,13 +41,13 @@ class TopUpAddressFragment : BaseFragment<TopUpAddressViewModel, FragmentTopUpAd
     override fun subscribe(viewModel: TopUpAddressViewModel) {
         observeValidations(viewModel)
 
-        viewModel.feeMixin.setupFeeLoading(binder.topUpCardFee)
+        viewModel.feeMixin.setupFeeLoading(binder.topUpAddressFee)
 
         setupAmountChooser(viewModel.amountChooserMixin, binder.topUpAddressAmount)
         setupAddressInput(viewModel.addressInputMixin, binder.topUpAddressRecipient)
 
         viewModel.titleFlow.observe {
-            binder.topUpCardTitle.text = it
+            binder.topUpAddressTitle.text = it
         }
 
         viewModel.continueButtonState.observe(binder.topUpAddressContinue::setState)

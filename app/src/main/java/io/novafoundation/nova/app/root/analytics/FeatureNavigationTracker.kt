@@ -25,10 +25,6 @@ class FeatureNavigationTracker @Inject constructor(
     private var currentFeature: FeatureId? = null
 
     fun onDestinationChanged(destinationId: Int) {
-        if (destinationId == R.id.novaCardFragment) {
-            analyticsService.track(AnalyticsEvent.NovaCardOpened)
-        }
-
         val feature = featureFor(destinationId)
 
         // Screens outside any tracked section leave the current one in place, so

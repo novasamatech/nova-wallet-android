@@ -73,15 +73,7 @@ interface AssetsRouter {
 
     fun openSwapTab(payload: SwapSettingsPayload? = null)
 
-    fun returnToMainScreen()
-
     fun closeSendFlow()
-
-    fun openNovaCard()
-
-    fun openAwaitingCardCreation()
-
-    fun closeNovaCard()
 
     fun openSendNetworks(payload: NetworkFlowPayload)
 

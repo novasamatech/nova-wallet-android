@@ -219,9 +219,6 @@ claimed</string>
 
     <string name="multisig_operations_placeholder">No transactions yet.\nSigning requests will show up here</string>
 
-    <string name="proxied_card_not_supported_title">Debit Card is not supported for this Proxied wallet</string>
-    <string name="proxied_card_not_supported_message">To manage your Debit Card, please switch to a different wallet with Polkadot network.</string>
-
     <string name="common_call_hash">Call hash</string>
 
     <string name="common_copy_call_data">Copy call data</string>
@@ -276,9 +273,6 @@ claimed</string>
 
     <string name="multisig_wallet_details_info_warning_other_signatories">Other signatories:</string>
     <string name="multisig_wallet_details_info_warning_title">Threshold %d out of %d</string>
-
-    <string name="multisig_card_not_supported_title">Debit Card is not supported for Multisig</string>
-    <string name="multisig_card_not_supported_message">To manage your Debit Card, please switch to a different type of wallet.</string>
 
     <string name="multisig_sell_not_supported_title">Sell is not supported for Multisig</string>
     <string name="multisig_sell_not_supported_message">To sell crypto for fiat, please switch to a different type of wallet.</string>
@@ -435,18 +429,6 @@ claimed</string>
     <string name="unified_address_format_new_badge">new format</string>
     <string name="unified_address_format_legacy_badge">legacy format</string>
     <string name="unified_address_format_checkbox_warning">Do not show this again.\nYou can find legacy address in Receive.</string>
-
-    <string name="waiting_top_up_card_timer">Estimated %s</string>
-    <string name="waiting_initial_top_up_card_title">Your card is being issued!</string>
-    <string name="waiting_existing_card_top_up_card_title">Your card is being funded!</string>
-    <string name="waiting_top_up_card_description">It can take up to 5 minutes.\nThis window will be closed automatically.</string>
-
-    <string name="fragment_waiting_top_up_time_out_error_title">Contact support</string>
-    <string name="fragment_waiting_top_up_time_out_error_message">Please contact support@novawallet.io. Include email address that you have used for issuing the card.</string>
-
-    <string name="fragment_assets_nova_card">Manage Debit Card</string>
-
-    <string name="fragment_top_up_card_title">Top up card with %s</string>
 
     <string name="price_charts_period_today">Today</string>
     <string name="price_charts_period_week">Last Week</string>
