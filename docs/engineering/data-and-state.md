@@ -12,7 +12,7 @@ states at the boundary when their meaning affects business logic or presentation
 
 ## Independent loading
 
-Load interactor data with `flowOf { ... }` or an interactor-provided Flow and share it with `shareInBackground()` when reused. Derive loading and presentation values with the established flow operators instead of copying them into `MutableStateFlow` from `init`. Keep mutable flows for user-editable state and explicit operation/retry controls, not redundant copies of loaded data. Name selections after the selected entity. Keep entity lookup by ID in the interactor rather than filtering its catalogue in the ViewModel.
+Load interactor data with `flowOf { ... }` or an interactor-provided Flow and share it with `shareInBackground()` when reused. Derive loading and presentation values with the established flow operators instead of copying them into `MutableStateFlow` from `init`. Keep mutable flows for user-editable state and explicit operation/retry controls, not redundant copies of loaded data. Name selections after the selected entity. Name a new function that returns a Flow `observeX()`; in an existing interface, follow its naming. Keep entity lookup by ID in the interactor rather than filtering its catalogue in the ViewModel.
 
 Use the existing `ExtendedLoadingState<T>` for loading, loaded data and failure; do not introduce local
 `Loading` / `Loaded` / `Failed` state hierarchies with the same meaning. Reuse `withSafeLoading()`,
@@ -36,7 +36,7 @@ External staking balances belong to the existing wallet balance update lifecycle
 
 ## API models and mapping
 
-Model known JSON API and configuration contracts with typed remote DTOs returned directly by Retrofit. Keep domain mapping and semantic validation in repositories or mappers; do not traverse `JsonObject`, `JsonElement`, or untyped maps for responses with a known schema. Reserve raw JSON for genuinely dynamic payloads.
+Model known JSON API and configuration contracts with typed remote DTOs returned directly by Retrofit. Declare a `*Remote` DTO as a plain `class` with nullable fields, and reject a missing required value in the source or mapper, so Gson defaults never stand in for absent data. Keep domain mapping and semantic validation in repositories or mappers; do not traverse `JsonObject`, `JsonElement`, or untyped maps for responses with a known schema. Reserve raw JSON for genuinely dynamic payloads.
 
 When a source encapsulates cached backend access, expose endpoint-specific methods. Keep URL construction,
 response types, transport callbacks and endpoint cache policy inside that source. When several sources
