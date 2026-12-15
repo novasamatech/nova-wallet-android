@@ -115,6 +115,14 @@ class SwapExecutionInteractorTest {
         whenever(it.changeNowSimulation()).thenReturn(ChangeNowSimulation.DISABLED)
     }
 
+    private val externalExecutionInteractor = ExternalSwapExecutionInteractor(
+        session = session,
+        orderInteractor = orderInteractor,
+        executionTracker = executionTracker,
+        continuationInteractor = continuationInteractor,
+        chainStateRepository = chainStateRepository,
+    )
+
     private val interactor = SwapExecutionInteractor(
         debugSettings = debugSettings,
         session = session,
@@ -123,9 +131,7 @@ class SwapExecutionInteractorTest {
         preparationInteractor = preparationInteractor,
         continuationInteractor = continuationInteractor,
         executionJournalFactory = executionJournalFactory,
-        orderInteractor = orderInteractor,
-        executionTracker = executionTracker,
-        chainStateRepository = chainStateRepository,
+        externalExecutionInteractor = externalExecutionInteractor,
         showReceivedAssetUseCase = showReceivedAssetUseCase,
     )
 
@@ -278,10 +284,13 @@ class SwapExecutionInteractorTest {
         var submissions = 0
 
         val result = async {
-            this@runTest.awaitDepositState(observe = { state }) {
-                submissions++
-                rpc.await()
-            }
+            this@runTest.awaitDepositState(
+                observe = { state },
+                submit = {
+                    submissions++
+                    rpc.await()
+                }
+            )
         }
         runCurrent()
         assertFalse(result.isCompleted)
@@ -514,7 +523,7 @@ class SwapExecutionInteractorTest {
         }
 
         assertSame(error, result.exceptionOrNull())
-        assertSame(progress, (received.single() as SwapExecutionProgress.Transaction).progress)
+        assertSame(progress.step, (received.single() as SwapExecutionProgress.Transaction.Started).step)
         whenever(swapService.swap(payload.fee, executionObserver)).thenReturn(flowOf(SwapProgress.Done))
 
         assertEquals(listOf(SwapExecutionProgress.Result.Completed), interactor.startSwap(payload, visible = flowOf(true)).toList())
@@ -543,7 +552,7 @@ class SwapExecutionInteractorTest {
     }
 
     @Test
-    fun `signed single-step transport failure keeps its outcome unknown`() = runTest {
+    fun `confirm and execution both keep a signed transport failure unknown`() = runTest {
         val payload = payload()
         val step = mock(SwapProgressStep::class.java)
         val error = IOException("Receipt unavailable")
@@ -558,6 +567,24 @@ class SwapExecutionInteractorTest {
 
         assertSame(error, result.error)
         assertEquals(FailureStage.UNKNOWN, result.stage)
+
+        val tracked = payload(edges = 2, segments = 2)
+        whenever(swapService.swap(tracked.fee, executionObserver)).thenReturn(
+            flowOf(
+                SwapProgress.StepStarted(step),
+                SwapProgress.TransactionTracked(step = step, transaction = transaction),
+                SwapProgress.Failure(error = error, attemptedStep = step, transaction = transaction)
+            )
+        )
+        val updates = interactor.startSwap(tracked, visible = flowOf(true)).toList()
+        val failure = updates.last() as SwapExecutionProgress.TransactionFailed
+
+        assertSame(step, (updates.first() as SwapExecutionProgress.Transaction.Started).step)
+        assertSame(transaction, (updates[1] as SwapExecutionProgress.Transaction.Tracked).transaction)
+        assertSame(transaction, failure.transaction)
+        assertSame(step, failure.step)
+        assertSame(error, failure.failure.error)
+        assertEquals(result.stage, failure.failure.stage)
         verifyNoInteractions(showReceivedAssetUseCase)
     }
 
@@ -670,9 +697,12 @@ class SwapExecutionInteractorTest {
         whenever(executionJournalFactory.create("swap", 7, requireFinality = true)).thenReturn(executionObserver)
         whenever(swapService.swap(any(), eq<SwapExecutionObserver>(executionObserver))).thenReturn(flowOf(failure))
 
-        val result = interactor.startSwap(original, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Transaction
+        val result = interactor.startSwap(original, visible = flowOf(true)).toList().single() as SwapExecutionProgress.TransactionFailed
 
-        assertSame(failure, result.progress)
+        assertEquals(FailureStage.UNKNOWN, result.failure.stage)
+        assertSame(failure.error, result.failure.error)
+        assertSame(failure.attemptedStep, result.step)
+        assertSame(failure.transaction, result.transaction)
         verify(continuationInteractor, never()).review(any(), any())
         verifyNoInteractions(orderInteractor, executionTracker)
     }

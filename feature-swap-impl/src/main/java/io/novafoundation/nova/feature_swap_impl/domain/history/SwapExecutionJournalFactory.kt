@@ -3,7 +3,6 @@ package io.novafoundation.nova.feature_swap_impl.domain.history
 import io.novafoundation.nova.feature_swap_impl.data.SwapFinalitySource
 import io.novafoundation.nova.feature_account_api.data.signer.CallExecutionType
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
-import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicDispatch
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicExecutionResult
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionCorrection
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionObserver
@@ -76,14 +75,7 @@ class SwapExecutionJournalFactory @Inject constructor(
                 )
                 finalitySource.awaitFinalized(operation.assetIn.chainId, result.blockHash)
             }
-            val outcome = when (result.outcome) {
-                is ExtrinsicDispatch.Ok -> when (executionType) {
-                    CallExecutionType.IMMEDIATE -> SwapStepExecution.State.OriginExecuted
-                    CallExecutionType.DELAYED -> SwapStepExecution.State.AwaitingExecution
-                }
-                is ExtrinsicDispatch.Failed -> SwapStepExecution.State.Failed
-                ExtrinsicDispatch.Unknown -> SwapStepExecution.State.SubmissionUnknown
-            }
+            val outcome = result.outcome.toSwapStepState(executionType)
             executionRepository.record(swapId, sessionId, outcome, hash = result.extrinsicHash, blockHash = result.blockHash)
             state = outcome
             if (executionType == CallExecutionType.DELAYED) executionRepository.release(sessionId)

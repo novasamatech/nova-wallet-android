@@ -1,5 +1,14 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
+import io.novafoundation.nova.common.utils.Fraction
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapState
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState.Status
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapProgressModel.StepStatus
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationDisplayData
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.TokenSymbol
 import io.novafoundation.nova.common.utils.asPrecision
@@ -66,16 +75,68 @@ class SwapExecutionProgressFormatterTest {
         }
     }
 
+    private val onChainFormatter = OnChainSwapExecutionFormatter(
+        resourceManager = resourceManager,
+        chainRegistry = chainRegistry,
+        tokenFormatter = tokenFormatter,
+    )
+
     private val formatter = SwapExecutionProgressFormatter(
         resourceManager = resourceManager,
         chainRegistry = chainRegistry,
         externalFormatter = externalFormatter,
+        onChainFormatter = onChainFormatter,
         tokenFormatter = tokenFormatter,
     )
 
     private val assets = mock(SwapAssetsView.Model::class.java)
 
     private val route = SwapRouteModel(stops = emptyList())
+
+    @Test
+    fun `live and restored outcomes distinguish rejected delivery and unknown transactions`() = runTest {
+        val fee = mock(SwapFee::class.java)
+        val quote = mock(SwapQuote::class.java)
+        val state = SwapState(quote = quote, fee = fee, slippage = Fraction.ZERO)
+        val asset = mock(Chain.Asset::class.java)
+        val chain = mock(Chain::class.java)
+        whenever(asset.precision).thenReturn(6.asPrecision())
+        whenever(asset.symbol).thenReturn(TokenSymbol("DOT"))
+        whenever(chain.name).thenReturn("Asset Hub")
+        whenever(chain.assetsById).thenReturn(mapOf(0 to asset))
+        whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(mapOf("hub" to chain)))
+        val amount = ChainAssetIdWithAmount(chainAssetId = FullChainAssetId(chainId = "hub", assetId = 0), amount = BigInteger.TEN)
+        val display = AtomicOperationDisplayData.Exchange(from = amount, to = amount, providerName = "Provider")
+        val operation = mock(AtomicSwapOperation::class.java)
+        val netFlow = mock(SwapFee.SwapSegment.SegmentNetFlow::class.java)
+        val segment = mock(SwapFee.SwapSegment::class.java)
+        whenever(segment.operation).thenReturn(operation)
+        whenever(segment.netFlow).thenReturn(netFlow)
+        whenever(operation.constructDisplayData(netFlow)).thenReturn(display)
+        whenever(fee.segments).thenReturn(listOf(segment, segment, segment))
+        val checkpoint = SwapExecutionSavedState(
+            status = Status.FAILED,
+            stepIndex = 1,
+            at = 123L,
+            reason = "Rejected",
+            transactionChainId = "hub",
+            transactionHash = "hash",
+        )
+
+        val rejected = formatter.outcome(state, checkpoint)
+        val deliveryFailed = formatter.outcome(state, checkpoint.copy(status = Status.DELIVERY_FAILED, reason = "Delivery failed"))
+        val unknown = formatter.outcome(state, checkpoint.copy(status = Status.RUNNING))
+
+        assertEquals(Action.Retry, rejected.primaryButton?.action)
+        assertEquals("Rejected", rejected.progress)
+        assertEquals(Action.Close, deliveryFailed.primaryButton?.action)
+        assertEquals("Delivery failed", deliveryFailed.progress)
+        assertEquals(Action.Close, unknown.primaryButton?.action)
+        assertEquals(R.string.swap_execution_interrupted.toString(), unknown.progress)
+        assertEquals(listOf(StepStatus.COMPLETED, StepStatus.UNKNOWN, StepStatus.PENDING), unknown.steps.map { it.status })
+        assertEquals(listOf(false, true, false), unknown.steps.map { it.hasTransaction })
+        assertEquals(StepStatus.FAILED, rejected.steps[1].status)
+    }
 
     @Test
     fun `a simulated retry without usable amounts closes instead of opening support`() {

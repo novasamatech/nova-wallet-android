@@ -33,10 +33,8 @@ class SwapHistoryInteractor @Inject constructor(
             record?.createdOrderKeys().orEmpty()
         }.trackOnChain { record -> listOfNotNull(record?.takeIf { it.needsRecovery() }?.id) }
 
-    private fun SwapHistoryRecord.needsRecovery(): Boolean = steps.filterIsInstance<SwapHistoryStep.OnChain>().any { step ->
-        val state = step.execution?.state
-        val unresolved = state == SwapStepExecution.State.SubmissionUnknown || state == SwapStepExecution.State.OriginExecuted
-        step.execution?.signedHash != null && unresolved || state == SwapStepExecution.State.Signing
+    private fun SwapHistoryRecord.needsRecovery(): Boolean {
+        return steps.any { it is SwapHistoryStep.OnChain && it.execution?.needsRecovery == true }
     }
 
     private fun <T> Flow<T>.trackOnChain(identities: (T) -> List<SwapHistoryItemId>): Flow<T> =

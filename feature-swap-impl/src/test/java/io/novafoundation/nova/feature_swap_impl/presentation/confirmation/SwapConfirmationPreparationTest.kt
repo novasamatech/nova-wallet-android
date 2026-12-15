@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.confirmation
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
 import android.util.Log
 import androidx.arch.core.executor.ArchTaskExecutor
 import androidx.arch.core.executor.TaskExecutor
@@ -395,6 +396,11 @@ class SwapConfirmationPreparationTest {
         test: suspend (SwapConfirmationViewModel) -> Unit,
     ) {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val executionAnalytics = SwapExecutionAnalytics(
+            analyticsService = analyticsService,
+            usdRateRepository = usdRateRepository,
+            chainRegistry = chainRegistry,
+        )
         val viewModel = SwapConfirmationViewModel(
             swapRouter = swapRouter,
             swapInteractor = swapInteractor,
@@ -415,8 +421,7 @@ class SwapConfirmationPreparationTest {
             swapConfirmationDetailsFormatter = swapConfirmationDetailsFormatter,
             resourceManager = resourceManager,
             extrinsicNavigationWrapper = extrinsicNavigationWrapper,
-            analyticsService = analyticsService,
-            usdRateRepository = usdRateRepository,
+            executionAnalytics = executionAnalytics,
             termsPreferences = termsPreferences,
             executionInteractor = executionInteractor,
             operationPayload = operation,

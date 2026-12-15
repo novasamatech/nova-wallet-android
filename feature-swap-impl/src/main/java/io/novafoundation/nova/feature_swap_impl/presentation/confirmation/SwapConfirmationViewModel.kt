@@ -5,12 +5,6 @@ import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.utils.LOG_TAG
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
-import io.novafoundation.nova.analytics.SwapStage
-import io.novafoundation.nova.analytics.AmountBucket
-import io.novafoundation.nova.analytics.AnalyticsEvent
-import io.novafoundation.nova.analytics.AnalyticsService
-import io.novafoundation.nova.analytics.DurationBucket
-import io.novafoundation.nova.analytics.SlippageBucket
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.address.AddressModel
 import io.novafoundation.nova.common.base.BaseViewModel
@@ -60,8 +54,6 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toSwapState
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SlippageAlertMixinFactory
-import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.toSwapFailureReason
-import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.trackSwapEvent
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.createForSwap
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
@@ -91,8 +83,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
-import io.novafoundation.nova.feature_wallet_api.data.repository.UsdRateRepository
-import io.novafoundation.nova.feature_wallet_api.data.repository.planksToUsd
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
 
 private data class SwapConfirmationState(
     val swapQuoteArgs: SwapQuoteArgs,
@@ -127,8 +118,7 @@ class SwapConfirmationViewModel(
     private val swapConfirmationDetailsFormatter: SwapConfirmationDetailsFormatter,
     private val resourceManager: ResourceManager,
     private val extrinsicNavigationWrapper: ExtrinsicNavigationWrapper,
-    private val analyticsService: AnalyticsService,
-    private val usdRateRepository: UsdRateRepository,
+    private val executionAnalytics: SwapExecutionAnalytics,
     private val termsPreferences: SwapTermsPreferences,
     private val executionInteractor: SwapExecutionInteractor,
 ) : BaseViewModel(),
@@ -364,7 +354,7 @@ class SwapConfirmationViewModel(
 
     override fun onCleared() {
         if (!confirmed) {
-            analyticsService.track(AnalyticsEvent.SwapAbandoned(SwapStage.CONFIRM))
+            executionAnalytics.abandonedOnConfirm()
         }
 
         super.onCleared()
@@ -380,7 +370,7 @@ class SwapConfirmationViewModel(
             try {
                 confirmed = true
                 val confirmedAt = System.currentTimeMillis()
-                trackSwapConfirmed(validPayload)
+                executionAnalytics.confirmed(validPayload)
                 if (executionInteractor.requiresTracking(validPayload)) {
                     val operation = operationMapper.toPayload(
                         state = validPayload.toSwapState(),
@@ -393,13 +383,13 @@ class SwapConfirmationViewModel(
                     when (val result = executionInteractor.executeSingleSwap(validPayload)) {
                         SwapExecutionProgress.Result.Completed -> {
                             executionState.value = ExecutionState.BLOCKED
-                            trackSwapCompleted(validPayload.swapQuote, confirmedAt)
+                            executionAnalytics.completed(validPayload.swapQuote, confirmedAt)
                             showToast(resourceManager.getString(R.string.common_transaction_submitted))
                             swapRouter.finishSwap(returnToTab = operationPayload.returnToTab)
                         }
                         is SwapExecutionProgress.Result.Submitted -> {
                             executionState.value = ExecutionState.BLOCKED
-                            trackSwapCompleted(validPayload.swapQuote, confirmedAt)
+                            executionAnalytics.completed(validPayload.swapQuote, confirmedAt)
                             showToast(resourceManager.getString(R.string.common_transaction_submitted))
                             startNavigation(result.result.submissionHierarchy) {
                                 swapRouter.finishSwap(returnToTab = operationPayload.returnToTab)
@@ -408,7 +398,7 @@ class SwapConfirmationViewModel(
                         is SwapExecutionProgress.Result.Failed -> {
                             if (result.stage != FailureStage.BEFORE_SUBMISSION) executionState.value = ExecutionState.BLOCKED
                             if (!shouldIgnore(result.error)) {
-                                analyticsService.trackSwapEvent { AnalyticsEvent.SwapFailed(result.error.toSwapFailureReason()) }
+                                executionAnalytics.failed(result.error)
                                 when (result.stage) {
                                     FailureStage.BEFORE_SUBMISSION -> showFirstSwapStepFailure(result.error)
                                     FailureStage.REJECTED -> showError(resourceManager.getString(R.string.common_failed))
@@ -424,7 +414,7 @@ class SwapConfirmationViewModel(
             } catch (error: Exception) {
                 if (!shouldIgnore(error)) {
                     Log.e(LOG_TAG, "Failed to start confirmed swap", error)
-                    analyticsService.trackSwapEvent { AnalyticsEvent.SwapFailed(error.toSwapFailureReason()) }
+                    executionAnalytics.failed(error)
                     showError(resourceManager.getString(R.string.common_undefined_error_message))
                 }
             } finally {
@@ -432,31 +422,6 @@ class SwapConfirmationViewModel(
                 _validationInProgress.value = false
             }
         }
-    }
-
-    private suspend fun trackSwapConfirmed(payload: SwapPayload) = analyticsService.trackSwapEvent {
-        val quote = payload.swapQuote
-        val usdAmount = usdRateRepository.planksToUsd(quote.assetIn, quote.planksIn)
-        AnalyticsEvent.SwapConfirmed(
-            amountBucket = AmountBucket.fromOrUnknown(usdAmount),
-            slippageBucket = SlippageBucket.from(payload.slippage.inPercents),
-            assetIn = quote.assetIn.symbol.value,
-            assetOut = quote.assetOut.symbol.value,
-            networkIn = chainRegistry.getChain(quote.assetIn.chainId).name,
-            networkOut = chainRegistry.getChain(quote.assetOut.chainId).name
-        )
-    }
-
-    private suspend fun trackSwapCompleted(quote: SwapQuote, confirmedAt: Long) = analyticsService.trackSwapEvent {
-        val usdAmount = usdRateRepository.planksToUsd(quote.assetIn, quote.planksIn)
-        AnalyticsEvent.SwapCompleted(
-            amountBucket = AmountBucket.fromOrUnknown(usdAmount),
-            durationBucket = DurationBucket.from(System.currentTimeMillis() - confirmedAt),
-            assetIn = quote.assetIn.symbol.value,
-            assetOut = quote.assetOut.symbol.value,
-            networkIn = chainRegistry.getChain(quote.assetIn.chainId).name,
-            networkOut = chainRegistry.getChain(quote.assetOut.chainId).name
-        )
     }
 
     private fun showFirstSwapStepFailure(error: Throwable) {

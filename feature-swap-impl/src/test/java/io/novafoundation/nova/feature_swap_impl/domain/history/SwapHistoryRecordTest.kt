@@ -9,6 +9,8 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.test_shared.whenever
 import java.math.BigDecimal
 import java.math.BigInteger
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.mockito.Mockito.mock
@@ -51,6 +53,23 @@ class SwapHistoryRecordTest {
         val record = record(onChain(SwapStepExecution.State.SubmissionUnknown))
 
         assertEquals(SwapHistoryRecord.Status.UNKNOWN, record.status)
+    }
+
+    @Test
+    fun `origin lookup requires an unresolved submission with a hash`() {
+        val unknown = execution(SwapStepExecution.State.SubmissionUnknown)
+        val executed = execution(SwapStepExecution.State.OriginExecuted)
+        val signing = execution(SwapStepExecution.State.Signing).copy(signedHash = null)
+
+        assertTrue(unknown.needsOriginLookup)
+        assertTrue(executed.needsOriginLookup)
+        assertFalse(unknown.copy(signedHash = null).needsRecovery)
+        assertFalse(executed.copy(signedHash = null).needsRecovery)
+        assertFalse(signing.needsOriginLookup)
+        assertTrue(signing.needsRecovery)
+        assertFalse(execution(SwapStepExecution.State.AwaitingExecution).needsRecovery)
+        assertFalse(execution(SwapStepExecution.State.DeliveryFailed).needsRecovery)
+        assertFalse(execution(SwapStepExecution.State.Completed(BigInteger.TEN)).needsRecovery)
     }
 
     @Test

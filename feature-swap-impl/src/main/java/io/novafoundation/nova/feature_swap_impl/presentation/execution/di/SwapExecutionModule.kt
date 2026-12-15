@@ -12,22 +12,18 @@ import io.novafoundation.nova.common.utils.CopyValueMixin
 import dagger.Module
 import dagger.Provides
 import dagger.multibindings.IntoMap
-import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
-import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionViewModel
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
-import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.FeeLoaderMixinV2
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
-import io.novafoundation.nova.feature_wallet_api.data.repository.UsdRateRepository
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionTerms
 
 @Module(includes = [ViewModelModule::class])
 class SwapExecutionModule {
@@ -45,16 +41,12 @@ class SwapExecutionModule {
         copyValueMixin: CopyValueMixin,
         savedState: SwapExecutionSavedState,
         externalActions: ExternalActions.Presentation,
-        swapInteractor: SwapInteractor,
+        termsFactory: SwapExecutionTerms.Factory,
         resourceManager: ResourceManager,
         router: SwapRouter,
         chainRegistry: ChainRegistry,
-        tokenFormatter: TokenFormatter,
-        confirmationDetailsFormatter: SwapConfirmationDetailsFormatter,
-        feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
         descriptionBottomSheetLauncher: DescriptionBottomSheetLauncher,
-        analyticsService: AnalyticsService,
-        usdRateRepository: UsdRateRepository,
+        executionAnalytics: SwapExecutionAnalytics,
     ): ViewModel {
         return SwapExecutionViewModel(
             operationLoader = operationLoader,
@@ -66,16 +58,12 @@ class SwapExecutionModule {
             copyValueMixin = copyValueMixin,
             savedState = savedState,
             externalActions = externalActions,
-            swapInteractor = swapInteractor,
+            termsFactory = termsFactory,
             resourceManager = resourceManager,
             router = router,
             chainRegistry = chainRegistry,
-            tokenFormatter = tokenFormatter,
-            confirmationDetailsFormatter = confirmationDetailsFormatter,
-            feeLoaderMixinFactory = feeLoaderMixinFactory,
             descriptionBottomSheetLauncher = descriptionBottomSheetLauncher,
-            analyticsService = analyticsService,
-            usdRateRepository = usdRateRepository
+            executionAnalytics = executionAnalytics
         )
     }
 

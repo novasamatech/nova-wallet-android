@@ -1,8 +1,10 @@
 package io.novafoundation.nova.feature_swap_impl.domain.history
 
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
+import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import java.math.BigDecimal
 
@@ -33,10 +35,9 @@ data class CreateSwapHistoryEntryParams(
     data class Fee(
         val segmentIndex: Int,
         val asset: FullChainAssetId,
-        val amountInPlanks: String,
+        val amountInPlanks: Balance,
         val kind: Kind,
-        val executingAccount: String?,
-        val signingAccount: String?,
+        val submissionOrigin: SubmissionOrigin?,
     ) {
 
         enum class Kind { SUBMISSION, PAID_BY_ACCOUNT, PAID_FROM_AMOUNT, SERVICE_COMMISSION }

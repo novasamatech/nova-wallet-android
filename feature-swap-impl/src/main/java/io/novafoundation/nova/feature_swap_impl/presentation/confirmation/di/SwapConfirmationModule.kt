@@ -6,7 +6,6 @@ import androidx.lifecycle.ViewModelProvider
 import dagger.Module
 import dagger.Provides
 import dagger.multibindings.IntoMap
-import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
@@ -32,7 +31,7 @@ import io.novafoundation.nova.feature_wallet_api.domain.ArbitraryAssetUseCase
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.FeeLoaderMixinV2
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
-import io.novafoundation.nova.feature_wallet_api.data.repository.UsdRateRepository
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
 
 @Module(includes = [ViewModelModule::class])
 class SwapConfirmationModule {
@@ -61,8 +60,7 @@ class SwapConfirmationModule {
         confirmationDetailsFormatter: SwapConfirmationDetailsFormatter,
         resourceManager: ResourceManager,
         extrinsicNavigationWrapper: ExtrinsicNavigationWrapper,
-        analyticsService: AnalyticsService,
-        usdRateRepository: UsdRateRepository,
+        executionAnalytics: SwapExecutionAnalytics,
         termsPreferences: SwapTermsPreferences,
         executionInteractor: SwapExecutionInteractor,
     ): ViewModel {
@@ -87,8 +85,7 @@ class SwapConfirmationModule {
             swapConfirmationDetailsFormatter = confirmationDetailsFormatter,
             resourceManager = resourceManager,
             extrinsicNavigationWrapper = extrinsicNavigationWrapper,
-            analyticsService = analyticsService,
-            usdRateRepository = usdRateRepository,
+            executionAnalytics = executionAnalytics,
             termsPreferences = termsPreferences,
             executionInteractor = executionInteractor,
         )

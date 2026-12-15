@@ -1,10 +1,10 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
 import androidx.arch.core.executor.ArchTaskExecutor
 import androidx.arch.core.executor.TaskExecutor
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.Observer
-import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.common.mixin.api.ValidationFailureUi
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.CopyValueMixin
@@ -19,7 +19,11 @@ import io.novafoundation.nova.common.validation.ValidationStatus
 import io.novafoundation.nova.common.validation.ValidationSystem
 import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
+import io.novafoundation.nova.feature_wallet_api.presentation.model.fullChainAssetId
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapDirectionParcel
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapEntryPoint
@@ -46,8 +50,6 @@ import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.Swa
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionButton
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState.Status
-import io.novafoundation.nova.feature_wallet_api.data.repository.UsdRateRepository
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeModel
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeStatus
@@ -114,17 +116,20 @@ class SwapExecutionViewModelTest {
 
     private val chainRegistry = mock(ChainRegistry::class.java)
 
-    private val tokenFormatter = mock(TokenFormatter::class.java)
-
     private val feeLoaderMixinFactory = mock(FeeLoaderMixinV2.Factory::class.java)
 
     private val confirmationDetailsFormatter = mock(SwapConfirmationDetailsFormatter::class.java)
 
     private val descriptionBottomSheetLauncher = mock(DescriptionBottomSheetLauncher::class.java)
 
-    private val analyticsService = mock(AnalyticsService::class.java)
+    private val executionAnalytics = mock(SwapExecutionAnalytics::class.java)
 
-    private val usdRateRepository = mock(UsdRateRepository::class.java)
+    private val termsFactory = SwapExecutionTerms.Factory(
+        feeLoaderMixinFactory = feeLoaderMixinFactory,
+        swapInteractor = swapInteractor,
+        chainRegistry = chainRegistry,
+        confirmationDetailsFormatter = confirmationDetailsFormatter
+    )
 
     private val quote = mock(SwapQuote::class.java)
 
@@ -218,6 +223,65 @@ class SwapExecutionViewModelTest {
     }
 
     @Test
+    fun `restoring a transaction displays the saved outcome without new execution or analytics`() = runTest {
+        val outcome = SwapExecutionProgressModel(title = "Recovered")
+        whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any()))
+            .thenReturn(flowOf(SwapExecutionProgress.RestoreCheckpoint))
+        whenever(progressFormatter.outcome(eq(state), any())).thenReturn(outcome)
+
+        for (status in listOf(Status.RUNNING, Status.COMPLETED, Status.DELIVERY_FAILED)) {
+            withViewModel(status = status) { viewModel ->
+                viewModel.progress.first { it === outcome }
+                val checkpoint = viewModel.saveExecutionState()
+                assertEquals(status, checkpoint.status)
+                assertEquals("known-hash", checkpoint.transactionHash)
+                verify(progressFormatter).outcome(state, checkpoint)
+            }
+        }
+        verify(executionInteractor, never()).startSwap(any(), any())
+        verifyNoInteractions(executionAnalytics)
+    }
+
+    @Test
+    fun `retry after restoring a rejected second step opens only the failed operation`() = runTest {
+        val first = mock(SwapFee.SwapSegment::class.java)
+        val second = mock(SwapFee.SwapSegment::class.java)
+        val failed = mock(AtomicSwapOperation::class.java)
+        val intermediate = FullChainAssetId(chainId = "intermediate", assetId = 1)
+        val limit = SwapLimit.SpecifiedOut(amountOut = BigInteger.TWO, amountInQuote = BigInteger.TEN, amountInMax = BigInteger.TEN)
+        whenever(fee.segments).thenReturn(listOf(first, second))
+        whenever(second.operation).thenReturn(failed)
+        whenever(failed.assetIn).thenReturn(intermediate)
+        whenever(failed.assetOut).thenReturn(receive.fullChainAssetId)
+        whenever(failed.estimatedSwapLimit).thenReturn(limit)
+        val outcome = SwapExecutionProgressModel(
+            title = "Failed",
+            primaryButton = SwapExecutionButton(label = "Retry", action = Action.Retry)
+        )
+        whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any()))
+            .thenReturn(flowOf(SwapExecutionProgress.RestoreCheckpoint))
+        whenever(progressFormatter.outcome(eq(state), any())).thenReturn(outcome)
+
+        withViewModel(
+            status = Status.FAILED,
+            stepIndex = 1
+        ) { viewModel ->
+            viewModel.progress.first { it === outcome }
+            viewModel.actionClicked(Action.Retry)
+
+            verify(router).openRetrySwap(
+                argThat { payload ->
+                    payload.assetIn.fullChainAssetId == intermediate && payload.assetOut.fullChainAssetId == receive.fullChainAssetId &&
+                        payload.direction == SwapDirectionParcel.SPECIFIED_OUT && payload.amount == limit.amountOut &&
+                        payload.metaAccountId == operation.metaAccountId && payload.source == SwapEntryPoint.RETRY
+                }
+            )
+            verify(executionInteractor, never()).startSwap(any(), any())
+            verifyNoInteractions(executionAnalytics)
+        }
+    }
+
+    @Test
     fun `new execution starts once using the loaded confirmed terms`() = runTest {
         withViewModel(status = Status.NEW) { viewModel ->
             viewModel.progress.first { it === missing }
@@ -274,7 +338,7 @@ class SwapExecutionViewModelTest {
             }
         }
         val validationSystem = ValidationSystem(validation = validation)
-        whenever(swapInteractor.validationSystem(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(validationSystem)
+        whenever(executionInteractor.validationSystem(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(validationSystem)
         whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(
             flowOf(SwapExecutionProgress.Deposit.AWAITING_CONFIRMATION)
         )
@@ -287,7 +351,7 @@ class SwapExecutionViewModelTest {
             verify(executionInteractor, never()).startSwap(any(), any())
             releaseValidation.complete(Unit)
             viewModel.progress.first { it === missing }
-            verify(swapInteractor).validationSystem(operation.metaAccountId)
+            verify(executionInteractor).validationSystem(operation.metaAccountId, emptySet())
             verify(executionInteractor).startSwap(eq(validated), any())
             verifyNoInteractions(router)
         }
@@ -303,7 +367,7 @@ class SwapExecutionViewModelTest {
             }
         }
         val validationSystem = ValidationSystem(validation = validation)
-        whenever(swapInteractor.validationSystem(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(validationSystem)
+        whenever(executionInteractor.validationSystem(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(validationSystem)
         whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(
             flowOf(SwapExecutionProgress.Deposit.AWAITING_CONFIRMATION)
         )
@@ -345,7 +409,7 @@ class SwapExecutionViewModelTest {
                 }
             )
             verify(executionInteractor, never()).startSwap(any(), any())
-            verify(swapInteractor, never()).validationSystem(anyLong(), any())
+            verify(executionInteractor, never()).validationSystem(anyLong(), any())
         }
     }
 
@@ -353,7 +417,7 @@ class SwapExecutionViewModelTest {
     fun `late warning proceed revalidates conditions and leaves result close available`() = runTest {
         val validations = AtomicInteger()
         val validationSystem = highPriceImpactValidation(validations)
-        whenever(swapInteractor.validationSystem(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(validationSystem)
+        whenever(executionInteractor.validationSystem(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(validationSystem)
         whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any()))
             .thenReturn(flowOf(SwapExecutionProgress.Deposit.AWAITING_CONFIRMATION))
         withViewModel(status = Status.RUNNING) { viewModel ->
@@ -395,7 +459,7 @@ class SwapExecutionViewModelTest {
                 emit(SwapExecutionProgress.OrderMissing)
             }
         }
-        whenever(swapInteractor.validationSystem(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(validationSystem)
+        whenever(executionInteractor.validationSystem(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(validationSystem)
         whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any()))
             .thenReturn(flowOf(SwapExecutionProgress.Deposit.AWAITING_CONFIRMATION))
         whenever(executionInteractor.startSwap(any(), any())).thenReturn(updates)
@@ -430,7 +494,7 @@ class SwapExecutionViewModelTest {
     fun `late warning proceed cannot start payment after the screen closes`() = runTest {
         val validations = AtomicInteger()
         val validationSystem = highPriceImpactValidation(validations)
-        whenever(swapInteractor.validationSystem(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(validationSystem)
+        whenever(executionInteractor.validationSystem(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(validationSystem)
         whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any()))
             .thenReturn(flowOf(SwapExecutionProgress.Deposit.AWAITING_CONFIRMATION))
         withViewModel(status = Status.RUNNING) { viewModel ->
@@ -472,12 +536,16 @@ class SwapExecutionViewModelTest {
         return ValidationSystem(validation = validation)
     }
 
-    private suspend fun TestScope.withViewModel(status: Status, block: suspend (SwapExecutionViewModel) -> Unit) {
+    private suspend fun TestScope.withViewModel(
+        status: Status,
+        stepIndex: Int = 0,
+        block: suspend (SwapExecutionViewModel) -> Unit,
+    ) {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val savedState = if (status == Status.NEW) {
             SwapExecutionSavedState(status = status)
         } else {
-            SwapExecutionSavedState(status = status, transactionChainId = "hub", transactionHash = "known-hash")
+            SwapExecutionSavedState(status = status, stepIndex = stepIndex, transactionChainId = "hub", transactionHash = "known-hash")
         }
         val viewModel = SwapExecutionViewModel(
             operationLoader = operationLoader,
@@ -489,16 +557,12 @@ class SwapExecutionViewModelTest {
             copyValueMixin = copyValueMixin,
             savedState = savedState,
             externalActions = externalActions,
-            swapInteractor = swapInteractor,
             resourceManager = resourceManager,
             router = router,
             chainRegistry = chainRegistry,
-            tokenFormatter = tokenFormatter,
-            feeLoaderMixinFactory = feeLoaderMixinFactory,
-            confirmationDetailsFormatter = confirmationDetailsFormatter,
+            termsFactory = termsFactory,
             descriptionBottomSheetLauncher = descriptionBottomSheetLauncher,
-            analyticsService = analyticsService,
-            usdRateRepository = usdRateRepository,
+            executionAnalytics = executionAnalytics,
         )
         try {
             block(viewModel)

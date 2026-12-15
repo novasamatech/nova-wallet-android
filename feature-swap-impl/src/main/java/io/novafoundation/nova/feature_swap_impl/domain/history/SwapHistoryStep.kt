@@ -31,14 +31,7 @@ sealed interface SwapHistoryStep {
     ) : SwapHistoryStep {
 
         override val status: Status
-            get() = when (execution?.state) {
-                null, SwapStepExecution.State.NotSubmitted -> Status.NOT_STARTED
-                SwapStepExecution.State.Signing, SwapStepExecution.State.AwaitingExecution,
-                SwapStepExecution.State.OriginExecuted -> Status.PENDING
-                SwapStepExecution.State.SubmissionUnknown -> Status.UNKNOWN
-                SwapStepExecution.State.Failed, SwapStepExecution.State.DeliveryFailed -> Status.FAILED
-                is SwapStepExecution.State.Completed -> Status.COMPLETED
-            }
+            get() = execution?.historyStatus ?: Status.NOT_STARTED
 
         override fun receive(estimatedAmount: BigDecimal): SwapHistoryReceive = when (val state = execution?.state) {
             is SwapStepExecution.State.Completed -> {

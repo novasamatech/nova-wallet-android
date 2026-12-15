@@ -33,8 +33,7 @@ class SwapOnChainRecoveryInteractor @Inject constructor(
                 executionRepository.record(swapId = swapId, sessionId = step.sessionId, state = SwapStepExecution.State.NotSubmitted)
                 continue
             }
-            val unresolved = execution.state == SwapStepExecution.State.SubmissionUnknown || execution.state == SwapStepExecution.State.OriginExecuted
-            if (!unresolved || execution.signedHash == null || step.callExecutionType != CallExecutionType.IMMEDIATE) continue
+            if (!execution.needsOriginLookup || step.callExecutionType != CallExecutionType.IMMEDIATE) continue
             when (val origin = recoverySource.findOrigin(step)) {
                 SwapRecoveryOrigin.Unknown -> Unit
                 is SwapRecoveryOrigin.Failed -> executionRepository.record(

@@ -27,13 +27,37 @@ import io.novafoundation.nova.runtime.multiNetwork.assetOrNull
 import io.novafoundation.nova.feature_wallet_api.domain.model.amountFromPlanks
 import java.math.BigDecimal
 import javax.inject.Inject
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
+import io.novafoundation.nova.common.utils.formatting.format
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgressStep
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapState
+import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatToken
+import io.novafoundation.nova.runtime.multiNetwork.asset
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 
 internal class SwapExecutionProgressFormatter @Inject constructor(
     private val resourceManager: ResourceManager,
     private val chainRegistry: ChainRegistry,
     private val externalFormatter: ExternalSwapExecutionFormatter,
+    private val onChainFormatter: OnChainSwapExecutionFormatter,
     private val tokenFormatter: TokenFormatter,
 ) {
+
+    fun simulationMessage(simulation: ChangeNowSimulation): String? {
+        if (simulation == ChangeNowSimulation.DISABLED) return null
+
+        return resourceManager.getString(R.string.swap_simulation_tracking_notice, simulation.name)
+    }
+
+    suspend fun inProgress(step: SwapProgressStep, state: SwapState): SwapExecutionProgressModel {
+        return onChain(onChainFormatter.inProgress(step, state))
+    }
+
+    suspend fun outcome(state: SwapState, checkpoint: SwapExecutionSavedState): SwapExecutionProgressModel {
+        return onChain(onChainFormatter.outcome(state, checkpoint))
+    }
+
+    suspend fun failureMessage(failure: SwapExecutionProgress.TransactionFailed): String = onChainFormatter.failureMessage(failure)
 
     fun onChain(model: SwapProgressModel): SwapExecutionProgressModel = when (model) {
         is SwapProgressModel.InProgress -> SwapExecutionProgressModel(
