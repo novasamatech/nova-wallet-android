@@ -2,17 +2,19 @@ package io.novafoundation.nova.feature_swap_impl.domain.swap
 
 import android.util.Log
 import io.novafoundation.nova.common.di.scope.FeatureScope
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapExecutionTracking
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
@@ -29,8 +31,9 @@ class ExternalSwapExecutionTracker @Inject constructor(
     // A list and a detail screen may both observe the same order during a navigation transition.
     private val visibleOrders = MutableStateFlow<Map<Any, Set<OrderAttemptKey>>>(emptyMap())
 
-    fun observeVisible(key: OrderAttemptKey): Flow<ExternalSwapExecution?> =
-        trackWhileVisible(orderRepository.observeExecution(key)) { setOf(key) }
+    private val unavailableOrdersState = MutableStateFlow<Set<OrderAttemptKey>>(emptySet())
+
+    internal val unavailableOrders: StateFlow<Set<OrderAttemptKey>> = unavailableOrdersState.asStateFlow()
 
     internal fun <T> trackWhileVisible(source: Flow<T>, orderKeys: (T) -> Set<OrderAttemptKey>): Flow<T> = flow {
         val observer = Any()
@@ -45,55 +48,72 @@ class ExternalSwapExecutionTracker @Inject constructor(
         }
     }
 
-    override suspend fun trackWhileForeground(): Unit = coroutineScope {
-        val trackedOrders = mutableSetOf<OrderAttemptKey>()
-        fun track(key: OrderAttemptKey) {
-            if (trackedOrders.add(key)) launch { trackOrder(key) }
-        }
-
+    override suspend fun trackWhileForeground() {
         try {
-            orderRepository.unfinishedOrderKeys().forEach(::track)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            Log.w("Swaps", "Could not load unfinished external orders", failure)
-        }
+            coroutineScope {
+                val trackedOrders = mutableSetOf<OrderAttemptKey>()
+                fun track(key: OrderAttemptKey) {
+                    if (trackedOrders.add(key)) launch { trackOrder(key) }
+                }
 
-        visibleOrders.collect { observers -> observers.values.forEach { it.forEach(::track) } }
+                runCatchingCancellable {
+                    orderRepository.unfinishedOrderKeys().forEach(::track)
+                }.onFailure { failure ->
+                    Log.w("Swaps", "Could not load unfinished external orders", failure)
+                }
+
+                visibleOrders.collect { observers -> observers.values.forEach { it.forEach(::track) } }
+            }
+        } finally {
+            unavailableOrdersState.value = emptySet()
+        }
     }
 
     private suspend fun trackOrder(key: OrderAttemptKey) {
-        while (true) {
-            val interval = try {
-                val execution = orderRepository.getExecution(key) ?: return
-                if (execution.isFinished) return
+        try {
+            while (true) {
+                val interval = runCatchingCancellable {
+                    val execution = orderRepository.getExecution(key) ?: return
+                    if (execution.isFinished) return
 
-                refreshSafely("provider status") { orderRepository.refreshExecution(key) }
-                if (!execution.isSimulated) refreshSafely("deposit transaction") { depositReconciler.reconcile(key) }
+                    refreshStatus(key)
+                    if (!execution.isSimulated) refreshSafely("deposit transaction") { depositReconciler.reconcile(key) }
 
-                val updated = orderRepository.getExecution(key) ?: return
-                if (updated.isFinished) return
+                    val updated = orderRepository.getExecution(key) ?: return
+                    if (updated.isFinished) return
 
-                updated.pollAfterSeconds?.takeIf { it > 0 }?.seconds ?: DEFAULT_POLL_INTERVAL
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                Log.w("Swaps", "Could not load external order for tracking", failure)
-                DEFAULT_POLL_INTERVAL
+                    updated.pollAfterSeconds?.takeIf { it > 0 }?.seconds ?: DEFAULT_POLL_INTERVAL
+                }.getOrElse { failure ->
+                    Log.w("Swaps", "Could not load external order for tracking", failure)
+                    DEFAULT_POLL_INTERVAL
+                }
+
+                delay(interval)
+                visibleOrders.first { observers -> observers.values.any { key in it } }
             }
+        } finally {
+            unavailableOrdersState.update { it - key }
+        }
+    }
 
-            delay(interval)
-            visibleOrders.first { observers -> observers.values.any { key in it } }
+    private suspend fun refreshStatus(key: OrderAttemptKey) {
+        runCatchingCancellable {
+            currentCoroutineContext().ensureActive()
+            orderRepository.refreshExecution(key)
+            currentCoroutineContext().ensureActive()
+        }.onSuccess {
+            unavailableOrdersState.update { it - key }
+        }.onFailure { failure ->
+            unavailableOrdersState.update { it + key }
+            Log.w("Swaps", "Could not refresh external order provider status (${failure.javaClass.simpleName})")
         }
     }
 
     private suspend inline fun refreshSafely(source: String, refresh: () -> Unit) {
-        currentCoroutineContext().ensureActive()
-        try {
+        runCatchingCancellable {
+            currentCoroutineContext().ensureActive()
             refresh()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
+        }.onFailure { failure ->
             Log.w("Swaps", "Could not refresh external order $source (${failure.javaClass.simpleName})")
         }
     }

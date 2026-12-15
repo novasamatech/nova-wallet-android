@@ -4,6 +4,8 @@ import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetIdWithAmount
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
 import java.math.BigDecimal
 
 data class SwapHistoryRecord(
@@ -14,7 +16,28 @@ data class SwapHistoryRecord(
     val steps: List<SwapHistoryStep>,
     val slippage: Double = 0.0,
     val submissionFees: Map<Int, ChainAssetIdWithAmount> = emptyMap(),
+    val isTrackingUnavailable: Boolean = false,
 ) {
+
+    val latestOrderAttempt: SwapHistoryStep.ExchangerA.OrderAttempt?
+        get() = (steps.last() as? SwapHistoryStep.ExchangerA)?.latestAttempt
+
+    val externalExecution: ExternalSwapExecution?
+        get() = (latestOrderAttempt?.state as? ExternalSwapHistoryState.Created)?.execution
+
+    val needsTrackingRecovery: Boolean
+        get() {
+            val order = externalExecution ?: return false
+            if (order.isFinished || order.hasProviderDeposit) return false
+            if (order.status == ExternalSwapExecution.Status.UNKNOWN) return true
+            if (order.status != ExternalSwapExecution.Status.AWAITING_DEPOSIT) return false
+            if (order.signedHash == null) return false
+
+            return isTrackingUnavailable || order.depositState == ExternalSwapExecution.DepositState.SubmissionUnknown
+        }
+
+    val completedOnChainSteps: List<SwapHistoryStep.OnChain>
+        get() = steps.filterIsInstance<SwapHistoryStep.OnChain>().takeWhile { it.status == Status.COMPLETED }
 
     val simulation: ChangeNowSimulation
         get() = (steps.lastOrNull() as? SwapHistoryStep.ExchangerA)?.simulation ?: ChangeNowSimulation.DISABLED

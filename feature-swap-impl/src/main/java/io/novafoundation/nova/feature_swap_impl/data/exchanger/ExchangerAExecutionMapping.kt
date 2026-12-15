@@ -76,7 +76,15 @@ private fun ExchangerAOrderWithStatus.depositState(): DepositState {
     val submission = order.submission
     val created = order.created
     if (created != null && isSimulatedOrderId(created.orderId)) return DepositState.Simulated
-    if (status?.depositClosed == true) return DepositState.Closed
+    val provider = status
+    if (provider?.depositClosed == true) {
+        // A later unknown status retains the deposit already acknowledged by the provider.
+        return when (provider.state) {
+            State.FAILED, State.EXPIRED -> DepositState.Closed
+            State.AWAITING_DEPOSIT, State.CONFIRMING, State.EXCHANGING, State.COMPLETED,
+            State.REFUNDED, State.ON_HOLD, State.UNKNOWN -> DepositState.ProviderConfirmed
+        }
+    }
 
     return when (submission?.state) {
         Submission.State.BROADCASTING -> DepositState.SubmissionUnknown

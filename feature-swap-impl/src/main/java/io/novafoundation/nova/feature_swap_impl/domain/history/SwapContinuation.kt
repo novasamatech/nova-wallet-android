@@ -2,7 +2,6 @@ package io.novafoundation.nova.feature_swap_impl.domain.history
 
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.utils.isNonPositive
-import io.novafoundation.nova.common.utils.isPositive
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
@@ -42,7 +41,7 @@ internal fun SwapHistoryRecord.resolveContinuation(): SwapContinuation {
     if (external.simulation == ChangeNowSimulation.UNSUPPORTED) return SwapContinuation.Unavailable
     val prefix = steps.dropLast(1)
     if (prefix.any { it !is SwapHistoryStep.OnChain }) return SwapContinuation.Unavailable
-    val completed = prefix.takeWhile { it.status == SwapHistoryRecord.Status.COMPLETED }
+    val completed = completedOnChainSteps
     val remaining = prefix.drop(completed.size)
     if (remaining.any { it.status != SwapHistoryRecord.Status.NOT_STARTED }) return SwapContinuation.Unavailable
     if (remaining.filterIsInstance<SwapHistoryStep.OnChain>().any { it.execution?.signedHash != null }) return SwapContinuation.Unavailable
@@ -59,7 +58,7 @@ internal fun SwapHistoryRecord.resolveContinuation(): SwapContinuation {
             val execution = state.execution
             if (execution.depositState != ExternalSwapExecution.DepositState.ReadyToSubmit) return SwapContinuation.Unavailable
             if (execution.status != ExternalSwapExecution.Status.AWAITING_DEPOSIT || execution.signedHash != null) return SwapContinuation.Unavailable
-            if (execution.depositTxHash != null || execution.actualPayAmount?.isPositive == true) return SwapContinuation.Unavailable
+            if (execution.hasProviderDeposit) return SwapContinuation.Unavailable
             if (execution.payAsset != external.assetIn.id || execution.receiveAsset != external.assetOut.id) return SwapContinuation.Unavailable
 
             SwapContinuation.Order.Unpaid(key = attempt.key, execution = execution)
@@ -69,7 +68,7 @@ internal fun SwapHistoryRecord.resolveContinuation(): SwapContinuation {
         if (prefix.isNotEmpty() || attempt == null) return SwapContinuation.Unavailable
         SwapContinuation.Funding.Direct
     } else {
-        val last = completed.last() as SwapHistoryStep.OnChain
+        val last = completed.last()
         val receipt = last.execution?.state as? SwapStepExecution.State.Completed ?: return SwapContinuation.Unavailable
         if (receipt.receivedAmountInPlanks.isNonPositive) return SwapContinuation.Unavailable
 

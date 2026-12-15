@@ -81,7 +81,7 @@ class ExternalSwapExecutionTrackerTest {
         verify(orderRepository, never()).refreshExecution(first)
 
         val list = backgroundScope.launch { history.observeHistory(first.metaAccountId).collect() }
-        backgroundScope.launch { tracker.observeVisible(first).collect() }
+        backgroundScope.launch { tracker.trackWhileVisible(orderRepository.observeExecution(first)) { setOf(first) }.collect() }
         runCurrent()
         verify(orderRepository).refreshExecution(first)
 
@@ -196,8 +196,8 @@ class ExternalSwapExecutionTrackerTest {
         val watchingFirst = stubActive(first, 15)
         stubActive(second, 30)
         whenever(orderRepository.unfinishedOrderKeys()).thenReturn(listOf(first, second))
-        val firstScreen = backgroundScope.launch { tracker.observeVisible(first).collect() }
-        val secondScreen = backgroundScope.launch { tracker.observeVisible(first).collect() }
+        val firstScreen = backgroundScope.launch { tracker.trackWhileVisible(orderRepository.observeExecution(first)) { setOf(first) }.collect() }
+        val secondScreen = backgroundScope.launch { tracker.trackWhileVisible(orderRepository.observeExecution(first)) { setOf(first) }.collect() }
 
         val foregroundSession = backgroundScope.launch { tracker.trackWhileForeground() }
         runCurrent()
@@ -220,7 +220,7 @@ class ExternalSwapExecutionTrackerTest {
         verify(orderRepository).refreshExecution(second)
 
         foregroundSession.cancelAndJoin()
-        backgroundScope.launch { tracker.observeVisible(first).collect() }
+        backgroundScope.launch { tracker.trackWhileVisible(orderRepository.observeExecution(first)) { setOf(first) }.collect() }
         runCurrent()
         verify(orderRepository, times(2)).refreshExecution(first)
         assertTrue(watchingFirst.subscriptionCount.value > 0)
@@ -238,7 +238,7 @@ class ExternalSwapExecutionTrackerTest {
         runCurrent()
         verify(orderRepository, never()).refreshExecution(first)
 
-        backgroundScope.launch { tracker.observeVisible(first).collect() }
+        backgroundScope.launch { tracker.trackWhileVisible(orderRepository.observeExecution(first)) { setOf(first) }.collect() }
         runCurrent()
         verify(orderRepository).refreshExecution(first)
 
@@ -258,14 +258,134 @@ class ExternalSwapExecutionTrackerTest {
     fun `a temporary status error still checks the deposit and retries on the next poll`() = runTest {
         stubActive(first, 15)
         whenever(orderRepository.unfinishedOrderKeys()).thenReturn(listOf(first))
-        doAnswer { throw IOException("temporarily unavailable") }.`when`(orderRepository).refreshExecution(first)
+        var unavailable = true
+        doAnswer {
+            if (unavailable) throw IOException("temporarily unavailable")
+            Unit
+        }.`when`(orderRepository).refreshExecution(first)
         mockStatic(Log::class.java).use {
-            backgroundScope.launch { tracker.observeVisible(first).collect() }
+            backgroundScope.launch { tracker.trackWhileVisible(orderRepository.observeExecution(first)) { setOf(first) }.collect() }
             backgroundScope.launch { tracker.trackWhileForeground() }
             runCurrent()
             verify(depositReconciler).reconcile(first)
+            assertEquals(setOf(first), tracker.unavailableOrders.value)
+
+            unavailable = false
             advanceTimeBy(15_000)
             runCurrent()
+            verify(orderRepository, times(2)).refreshExecution(first)
+            assertEquals(emptySet<OrderAttemptKey>(), tracker.unavailableOrders.value)
+        }
+    }
+
+    @Test
+    fun `details keep the same financial status and clear the warning after a successful poll`() = runTest {
+        val order = requireNotNull(stubActive(first, 10).value)
+        whenever(order.status).thenReturn(ExternalSwapExecution.Status.CONFIRMING)
+        val attempt = SwapHistoryStep.ExchangerA.OrderAttempt(
+            attemptIndex = 0,
+            key = first,
+            state = ExternalSwapHistoryState.Created(order),
+        )
+        val saved = historyRecord(first)
+        val edge = saved.steps.single().route.single().copy(exchangeType = SwapExchangeType.EXCHANGER_A)
+        val external = SwapHistoryStep.ExchangerA(route = listOf(edge), attempts = listOf(attempt))
+        val record = saved.copy(steps = listOf(external))
+        val history = SwapHistoryInteractor(
+            historyRepository = historyRepository,
+            executionTracker = tracker,
+            recoveryInteractor = recoveryInteractor,
+        )
+        val records = MutableStateFlow(record)
+        whenever(historyRepository.observeDetails(first.metaAccountId, record.id.swapId)).thenReturn(records)
+        whenever(orderRepository.unfinishedOrderKeys()).thenReturn(emptyList())
+        val observed = mutableListOf<SwapHistoryRecord?>()
+        var unavailable = true
+        doAnswer {
+            if (unavailable) throw IOException("temporarily unavailable")
+            Unit
+        }.`when`(orderRepository).refreshExecution(first)
+
+        mockStatic(Log::class.java).use {
+            backgroundScope.launch { history.observeDetails(first.metaAccountId, record.id.swapId).collect(observed::add) }
+            runCurrent()
+            backgroundScope.launch { tracker.trackWhileForeground() }
+            runCurrent()
+            assertEquals(listOf(record, record.copy(isTrackingUnavailable = true)), observed)
+
+            unavailable = false
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(listOf(record, record.copy(isTrackingUnavailable = true), record), observed)
+            assertTrue(observed.all { it?.status == SwapHistoryRecord.Status.PENDING })
+        }
+    }
+
+    @Test
+    fun `provider errors are isolated from other orders and deposit reconciliation failures`() = runTest {
+        stubActive(first, 10)
+        stubActive(second, 10)
+        whenever(orderRepository.unfinishedOrderKeys()).thenReturn(listOf(first, second))
+        doAnswer { throw IOException("status unavailable") }.`when`(orderRepository).refreshExecution(first)
+        doAnswer { throw IOException("network unavailable") }.`when`(depositReconciler).reconcile(second)
+
+        mockStatic(Log::class.java).use {
+            backgroundScope.launch { tracker.trackWhileForeground() }
+            runCurrent()
+
+            assertEquals(setOf(first), tracker.unavailableOrders.value)
+            verify(orderRepository).refreshExecution(second)
+            verify(depositReconciler).reconcile(first)
+            verify(depositReconciler).reconcile(second)
+        }
+    }
+
+    @Test
+    fun `a completed order clears its previous tracking error`() = runTest {
+        val statuses = stubActive(first, 10)
+        val completed = mock(ExternalSwapExecution::class.java)
+        whenever(completed.isFinished).thenReturn(true)
+        whenever(orderRepository.unfinishedOrderKeys()).thenReturn(listOf(first))
+        doAnswer { throw IOException("status unavailable") }.`when`(orderRepository).refreshExecution(first)
+
+        mockStatic(Log::class.java).use {
+            backgroundScope.launch { tracker.trackWhileVisible(orderRepository.observeExecution(first)) { setOf(first) }.collect() }
+            backgroundScope.launch { tracker.trackWhileForeground() }
+            runCurrent()
+            assertEquals(setOf(first), tracker.unavailableOrders.value)
+
+            statuses.value = completed
+            advanceTimeBy(10_000)
+            runCurrent()
+
+            assertEquals(emptySet<OrderAttemptKey>(), tracker.unavailableOrders.value)
+            verify(orderRepository).refreshExecution(first)
+        }
+    }
+
+    @Test
+    fun `leaving foreground clears tracking errors before the next session`() = runTest {
+        stubActive(first, 10)
+        whenever(orderRepository.unfinishedOrderKeys()).thenReturn(listOf(first))
+        var unavailable = true
+        doAnswer {
+            if (unavailable) throw IOException("status unavailable")
+            Unit
+        }.`when`(orderRepository).refreshExecution(first)
+
+        mockStatic(Log::class.java).use {
+            val foreground = backgroundScope.launch { tracker.trackWhileForeground() }
+            runCurrent()
+            assertEquals(setOf(first), tracker.unavailableOrders.value)
+
+            foreground.cancelAndJoin()
+            assertEquals(emptySet<OrderAttemptKey>(), tracker.unavailableOrders.value)
+
+            unavailable = false
+            backgroundScope.launch { tracker.trackWhileForeground() }
+            runCurrent()
+
+            assertEquals(emptySet<OrderAttemptKey>(), tracker.unavailableOrders.value)
             verify(orderRepository, times(2)).refreshExecution(first)
         }
     }
@@ -278,11 +398,12 @@ class ExternalSwapExecutionTrackerTest {
         lateinit var session: Job
         doAnswer { session.cancel() }.`when`(orderRepository).refreshExecution(first)
 
-        backgroundScope.launch { tracker.observeVisible(first).collect() }
+        backgroundScope.launch { tracker.trackWhileVisible(orderRepository.observeExecution(first)) { setOf(first) }.collect() }
         session = backgroundScope.launch { tracker.trackWhileForeground() }
         runCurrent()
         verify(orderRepository).refreshExecution(first)
         verify(depositReconciler, never()).reconcile(first)
+        assertEquals(emptySet<OrderAttemptKey>(), tracker.unavailableOrders.value)
 
         advanceTimeBy(30_000)
         runCurrent()

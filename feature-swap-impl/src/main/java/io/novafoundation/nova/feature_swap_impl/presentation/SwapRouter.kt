@@ -14,6 +14,8 @@ interface SwapRouter : ReturnableRouter {
 
     fun openSwapHistoryDetails(id: SwapHistoryItemId)
 
+    fun showSwapInHistory(id: SwapHistoryItemId)
+
     fun openSwapConfirmation(payload: SwapOperationPayload)
 
     fun openSwapRoute(payload: SwapOperationPayload)

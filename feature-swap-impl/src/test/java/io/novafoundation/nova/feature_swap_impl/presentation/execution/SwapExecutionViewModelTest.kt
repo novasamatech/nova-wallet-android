@@ -34,7 +34,7 @@ import io.novafoundation.nova.feature_swap_api.presentation.model.SwapQuotePaylo
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapExecutionInteractor
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
-import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapDustCheckFee
@@ -391,12 +391,35 @@ class SwapExecutionViewModelTest {
     }
 
     @Test
+    fun `a tracking error opens the same swap in history once without repeating the deposit`() = runTest {
+        val order = mock(SwapExecutionProgress.Order::class.java)
+        val id = SwapHistoryItemId(metaAccountId = operation.metaAccountId, swapId = "swap")
+        val action = Action.ShowHistory(id)
+        val button = SwapExecutionButton(label = "History", action = action)
+        val unavailable = SwapExecutionProgressModel(title = "Status unavailable", primaryButton = button)
+        whenever(progressFormatter.order(any(), eq(operation), anyLong())).thenReturn(unavailable)
+        whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any()))
+            .thenReturn(flowOf(order))
+
+        withViewModel(status = Status.RUNNING) { viewModel ->
+            viewModel.progress.first { it === unavailable }
+            viewModel.actionClicked(Action.Confirm)
+            viewModel.actionClicked(Action.Retry)
+            viewModel.actionClicked(action)
+            viewModel.actionClicked(action)
+            verify(router).showSwapInHistory(id)
+            verify(router, never()).openRetrySwap(any())
+            verify(executionInteractor, never()).startSwap(any(), any())
+        }
+    }
+
+    @Test
     fun `retry opens a new swap form while confirm actions outside the pending state are ignored`() = runTest {
-        val execution = mock(ExternalSwapExecution::class.java)
+        val order = mock(SwapExecutionProgress.Order::class.java)
         val retry = SwapExecutionProgressModel(title = "Expired", primaryButton = SwapExecutionButton(label = "Retry", action = Action.Retry), canClose = true)
         whenever(progressFormatter.order(any(), eq(operation), anyLong())).thenReturn(retry)
         whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any()))
-            .thenReturn(flowOf(SwapExecutionProgress.Order(execution = execution)))
+            .thenReturn(flowOf(order))
         withViewModel(status = Status.RUNNING) { viewModel ->
             viewModel.progress.first { it === retry }
             viewModel.actionClicked(Action.Confirm)

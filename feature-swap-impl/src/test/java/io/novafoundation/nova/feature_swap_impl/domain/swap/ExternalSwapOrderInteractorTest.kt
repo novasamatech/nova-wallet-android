@@ -712,11 +712,17 @@ class ExternalSwapOrderInteractorTest {
             val durable = requireNotNull(orderDao.find(WALLET, REVIEW.value)?.submission)
             assertEquals(ExchangerAOrderLocal.Submission.State.BROADCASTING, durable.state)
             assertEquals(TX_HASH, durable.transactionHash)
+            val key = OrderAttemptKey(metaAccountId = WALLET, attemptId = REVIEW)
+            val active = orderRepository.observeHistoryState(key).first() as ExternalSwapHistoryState.Created
+            assertEquals(ExternalSwapExecution.DepositState.Submitting, active.execution.depositState)
             throw IOException("Connection closed during submit")
         }
 
         val quote = quote()
         assertEquals(ExternalSwapOrderState.DepositSubmissionUnknown, subject.confirm(quote))
+        val key = OrderAttemptKey(metaAccountId = WALLET, attemptId = REVIEW)
+        val dropped = orderRepository.observeHistoryState(key).first() as ExternalSwapHistoryState.Created
+        assertEquals(ExternalSwapExecution.DepositState.SubmissionUnknown, dropped.execution.depositState)
         val restored = reopened()
         assertEquals(ExternalSwapOrderState.DepositSubmissionUnknown, restored.observeState(WALLET, REVIEW).first())
         assertEquals(ExternalSwapOrderState.DepositSubmissionUnknown, restored.confirm(quote))

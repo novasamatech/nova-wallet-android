@@ -25,7 +25,20 @@ class SwapHistoryFormatter @Inject constructor(
     fun format(record: SwapHistoryRecord, chains: Map<ChainId, Chain>): SwapHistoryItemModel {
         val paySymbol = symbol(record.assetIn, chains)
         val receiveSymbol = symbol(record.assetOut, chains)
-        val amount = when (val receive = record.receive) {
+        return SwapHistoryItemModel(
+            id = record.id,
+            pair = resourceManager.getString(R.string.swap_history_pair, paySymbol.value, receiveSymbol.value),
+            amount = formatAmount(record, chains),
+            status = status(record.status, simulated = record.simulation != ChangeNowSimulation.DISABLED),
+            date = record.createdAt?.let { resourceManager.formatTime(it) },
+            createdAt = record.createdAt,
+        )
+    }
+
+    fun formatAmount(record: SwapHistoryRecord, chains: Map<ChainId, Chain>): CharSequence {
+        val paySymbol = symbol(record.assetIn, chains)
+        val receiveSymbol = symbol(record.assetOut, chains)
+        return when (val receive = record.receive) {
             is SwapHistoryReceive.Received -> tokenFormatter.formatToken(
                 receive.amount,
                 receiveSymbol,
@@ -42,15 +55,6 @@ class SwapHistoryFormatter @Inject constructor(
                 Status.NOT_STARTED, Status.PENDING, Status.FAILED, Status.ON_HOLD, Status.EXPIRED, Status.UNKNOWN -> formatPay(record.pay, paySymbol)
             }
         }
-
-        return SwapHistoryItemModel(
-            id = record.id,
-            pair = resourceManager.getString(R.string.swap_history_pair, paySymbol.value, receiveSymbol.value),
-            amount = amount,
-            status = status(record.status, simulated = record.simulation != ChangeNowSimulation.DISABLED),
-            date = record.createdAt?.let { resourceManager.formatTime(it) },
-            createdAt = record.createdAt,
-        )
     }
 
     fun group(items: List<SwapHistoryItemModel>): Map<SwapHistoryDay, List<SwapHistoryItemModel>> {

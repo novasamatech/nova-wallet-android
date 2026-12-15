@@ -35,16 +35,21 @@ import io.novafoundation.nova.feature_swap_impl.domain.history.SwapPreparationIn
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapContinuationInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapContinuationReview
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryInteractor
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
 import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
 import io.novafoundation.nova.test_shared.eq
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepReference
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
-import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecutionTracker
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrderInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrderState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapRemainingRoute
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress.Result.FailureStage
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapSession
@@ -57,6 +62,7 @@ import io.novafoundation.nova.test_shared.any
 import io.novafoundation.nova.test_shared.thenThrowUnsafe
 import io.novafoundation.nova.test_shared.whenever
 import java.io.IOException
+import java.math.BigDecimal
 import java.math.BigInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -101,7 +107,7 @@ class SwapExecutionInteractorTest {
 
     private val orderInteractor = mock(ExternalSwapOrderInteractor::class.java)
 
-    private val executionTracker = mock(ExternalSwapExecutionTracker::class.java)
+    private val historyInteractor = mock(SwapHistoryInteractor::class.java)
 
     private val showReceivedAssetUseCase = mock(ShowReceivedAssetUseCase::class.java)
 
@@ -118,7 +124,7 @@ class SwapExecutionInteractorTest {
     private val externalExecutionInteractor = ExternalSwapExecutionInteractor(
         session = session,
         orderInteractor = orderInteractor,
-        executionTracker = executionTracker,
+        historyInteractor = historyInteractor,
         continuationInteractor = continuationInteractor,
         chainStateRepository = chainStateRepository,
     )
@@ -168,7 +174,7 @@ class SwapExecutionInteractorTest {
         order.verify(swapService).swap(payload.fee, executionObserver)
         order.verify(showReceivedAssetUseCase).onOwnFundsReceivedByWallet(7, payload.swapQuote.assetOut.fullId)
         verify(swapService, never()).submitFirstSwapStep(any(), any())
-        verifyNoInteractions(orderInteractor, executionTracker)
+        verifyNoInteractions(orderInteractor, historyInteractor)
     }
 
     @Test
@@ -185,7 +191,7 @@ class SwapExecutionInteractorTest {
         assertSame(submission, result.result)
         assertSame(hierarchy, result.result.submissionHierarchy)
         verify(swapService, never()).swap(any(), any())
-        verifyNoInteractions(orderInteractor, executionTracker)
+        verifyNoInteractions(orderInteractor, historyInteractor)
     }
 
     @Test
@@ -198,7 +204,7 @@ class SwapExecutionInteractorTest {
 
         assertSame(error, result.error)
         assertEquals(FailureStage.BEFORE_SUBMISSION, result.stage)
-        verifyNoInteractions(executionJournalFactory, orderInteractor, executionTracker, showReceivedAssetUseCase)
+        verifyNoInteractions(executionJournalFactory, orderInteractor, historyInteractor, showReceivedAssetUseCase)
         verify(swapService, never()).swap(any(), any())
         verify(swapService, never()).submitFirstSwapStep(any(), any())
     }
@@ -214,7 +220,7 @@ class SwapExecutionInteractorTest {
 
         assertTrue(result.exceptionOrNull() is CancellationException)
         assertEquals(cancellation.message, result.exceptionOrNull()?.message)
-        verifyNoInteractions(executionJournalFactory, orderInteractor, executionTracker, showReceivedAssetUseCase)
+        verifyNoInteractions(executionJournalFactory, orderInteractor, historyInteractor, showReceivedAssetUseCase)
         verify(swapService, never()).swap(any(), any())
         verify(swapService, never()).submitFirstSwapStep(any(), any())
     }
@@ -227,7 +233,7 @@ class SwapExecutionInteractorTest {
 
         assertTrue(result.error is IllegalArgumentException)
         assertEquals(FailureStage.UNKNOWN, result.stage)
-        verifyNoInteractions(preparationInteractor, executionJournalFactory, swapService, orderInteractor, executionTracker, showReceivedAssetUseCase)
+        verifyNoInteractions(preparationInteractor, executionJournalFactory, swapService, orderInteractor, historyInteractor, showReceivedAssetUseCase)
     }
 
     @Test
@@ -238,7 +244,7 @@ class SwapExecutionInteractorTest {
 
         val progress = interactor.startSwap(payload, visible = flowOf(true))
 
-        verifyNoInteractions(preparationInteractor, orderInteractor, executionTracker)
+        verifyNoInteractions(preparationInteractor, orderInteractor, historyInteractor)
         assertEquals(listOf(SwapExecutionProgress.Deposit.AWAITING_CONFIRMATION), progress.toList())
         val order = inOrder(preparationInteractor, orderInteractor)
         order.verify(preparationInteractor).prepare("swap", 7, payload.swapQuote, payload.fee, payload.slippage)
@@ -250,7 +256,7 @@ class SwapExecutionInteractorTest {
             reviewedLimit = limit,
             fee = payload.fee.initialSubmissionFee,
         )
-        verifyNoInteractions(executionTracker, swapService, executionJournalFactory)
+        verifyNoInteractions(historyInteractor, swapService, executionJournalFactory)
     }
 
     @Test
@@ -258,14 +264,14 @@ class SwapExecutionInteractorTest {
         val payload = payload(external = true)
         val limit = payload.reviewedSwapLimit()
         val key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("attempt"))
-        val execution = mock(ExternalSwapExecution::class.java)
+        val execution = externalExecution()
         whenever(submitDeposit(payload)).thenReturn(ExternalSwapOrderState.DepositSubmissionUnknown)
-        whenever(executionTracker.observeVisible(key)).thenReturn(flowOf(execution))
+        whenever(historyInteractor.observeDetails(key.metaAccountId, session.swapId)).thenReturn(flowOf(historyRecord(execution = execution, key = key)))
 
         val result = interactor.startSwap(payload, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Order
 
         assertSame(execution, result.execution)
-        val order = inOrder(orderInteractor, executionTracker)
+        val order = inOrder(orderInteractor, historyInteractor)
         order.verify(orderInteractor).submitDeposit(
             metaAccountId = 7,
             step = SwapStepReference(swapId = "swap", stepId = "0"),
@@ -274,7 +280,7 @@ class SwapExecutionInteractorTest {
             reviewedLimit = limit,
             fee = payload.fee.initialSubmissionFee,
         )
-        order.verify(executionTracker).observeVisible(key)
+        order.verify(historyInteractor).observeDetails(key.metaAccountId, session.swapId)
     }
 
     @Test
@@ -310,7 +316,7 @@ class SwapExecutionInteractorTest {
 
         assertTrue(interactor.startSwap(payload, visible = flowOf(false)).toList().isEmpty())
 
-        verifyNoInteractions(executionTracker)
+        verifyNoInteractions(historyInteractor)
     }
 
     @Test
@@ -318,10 +324,10 @@ class SwapExecutionInteractorTest {
         val payload = payload(external = true)
         val limit = payload.reviewedSwapLimit()
         val key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("attempt"))
-        val execution = mock(ExternalSwapExecution::class.java)
+        val execution = externalExecution()
         val visible = MutableStateFlow(true)
         whenever(submitDeposit(payload)).thenReturn(ExternalSwapOrderState.DepositSubmitted)
-        whenever(executionTracker.observeVisible(key)).thenReturn(flowOf(execution))
+        whenever(historyInteractor.observeDetails(key.metaAccountId, session.swapId)).thenReturn(flowOf(historyRecord(execution = execution, key = key)))
         val collection = launch { interactor.startSwap(payload, visible).toList() }
         runCurrent()
         visible.value = false
@@ -338,7 +344,7 @@ class SwapExecutionInteractorTest {
             reviewedLimit = limit,
             fee = payload.fee.initialSubmissionFee,
         )
-        verify(executionTracker, times(2)).observeVisible(key)
+        verify(historyInteractor, times(2)).observeDetails(key.metaAccountId, session.swapId)
         collection.cancelAndJoin()
     }
 
@@ -346,15 +352,15 @@ class SwapExecutionInteractorTest {
     fun `external submission error after a saved hash continues tracking the same order`() = runTest {
         val payload = payload(external = true)
         val key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("attempt"))
-        val execution = mock(ExternalSwapExecution::class.java)
+        val execution = externalExecution()
         whenever(submitDeposit(payload)).thenThrowUnsafe(IOException("Node response lost"))
         whenever(orderInteractor.observeState(7, key.attemptId)).thenReturn(flowOf(ExternalSwapOrderState.DepositSubmissionUnknown))
-        whenever(executionTracker.observeVisible(key)).thenReturn(flowOf(execution))
+        whenever(historyInteractor.observeDetails(key.metaAccountId, session.swapId)).thenReturn(flowOf(historyRecord(execution = execution, key = key)))
 
         val result = interactor.startSwap(payload, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Order
 
         assertSame(execution, result.execution)
-        verify(executionTracker).observeVisible(key)
+        verify(historyInteractor).observeDetails(key.metaAccountId, session.swapId)
     }
 
     @Test
@@ -373,7 +379,7 @@ class SwapExecutionInteractorTest {
             interactor.startSwap(payload, visible = flowOf(true)).toList()
         )
 
-        verifyNoInteractions(executionTracker)
+        verifyNoInteractions(historyInteractor)
     }
 
     @Test
@@ -387,7 +393,7 @@ class SwapExecutionInteractorTest {
         assertEquals(cancellation.message, failure?.message)
 
         verify(orderInteractor, never()).observeState(7, session.orderAttemptId)
-        verifyNoInteractions(executionTracker)
+        verifyNoInteractions(historyInteractor)
     }
 
     @Test
@@ -395,16 +401,16 @@ class SwapExecutionInteractorTest {
         val payload = payload(external = true)
         val limit = payload.reviewedSwapLimit()
         val key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("attempt"))
-        val execution = mock(ExternalSwapExecution::class.java)
+        val execution = externalExecution()
         whenever(submitDeposit(payload)).thenThrowUnsafe(SigningCancelledException()).thenReturn(ExternalSwapOrderState.DepositSubmitted)
         whenever(orderInteractor.observeState(7, key.attemptId)).thenReturn(flowOf(ExternalSwapOrderState.Created))
-        whenever(executionTracker.observeVisible(key)).thenReturn(flowOf(execution))
+        whenever(historyInteractor.observeDetails(key.metaAccountId, session.swapId)).thenReturn(flowOf(historyRecord(execution = execution, key = key)))
 
         assertEquals(
             listOf(SwapExecutionProgress.Deposit.AWAITING_CONFIRMATION),
             interactor.startSwap(payload, visible = flowOf(true)).toList()
         )
-        verifyNoInteractions(executionTracker)
+        verifyNoInteractions(historyInteractor)
         val result = interactor.startSwap(payload, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Order
 
         assertSame(execution, result.execution)
@@ -421,9 +427,9 @@ class SwapExecutionInteractorTest {
     @Test
     fun `recovery observes a signed order without preparing or submitting again`() = runTest {
         val key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("attempt"))
-        val execution = mock(ExternalSwapExecution::class.java)
+        val execution = externalExecution()
         whenever(orderInteractor.observeState(7, key.attemptId)).thenReturn(flowOf(ExternalSwapOrderState.DepositSubmissionUnknown))
-        whenever(executionTracker.observeVisible(key)).thenReturn(flowOf(execution))
+        whenever(historyInteractor.observeDetails(key.metaAccountId, session.swapId)).thenReturn(flowOf(historyRecord(execution = execution, key = key)))
 
         val result = interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Order
 
@@ -436,11 +442,11 @@ class SwapExecutionInteractorTest {
     @Test
     fun `recovery during signing waits for the owner without requesting another signature`() = runTest {
         val key = OrderAttemptKey(metaAccountId = 7, attemptId = session.orderAttemptId)
-        val execution = mock(ExternalSwapExecution::class.java)
+        val execution = externalExecution()
         whenever(orderInteractor.observeState(7, key.attemptId)).thenReturn(
             flowOf(ExternalSwapOrderState.DepositSigning, ExternalSwapOrderState.DepositSubmitted)
         )
-        whenever(executionTracker.observeVisible(key)).thenReturn(flowOf(execution))
+        whenever(historyInteractor.observeDetails(key.metaAccountId, session.swapId)).thenReturn(flowOf(historyRecord(execution = execution, key = key)))
 
         val progress = interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList()
 
@@ -452,7 +458,64 @@ class SwapExecutionInteractorTest {
     }
 
     @Test
+    fun `a superseded order attempt clears the tracked order without showing its replacement`() = runTest {
+        val key = OrderAttemptKey(metaAccountId = 7, attemptId = session.orderAttemptId)
+        val replacementKey = key.copy(attemptId = OrderAttemptId.fromString("replacement"))
+        val saved = historyRecord(execution = externalExecution(), key = key)
+        val replacement = historyRecord(execution = externalExecution().copy(orderId = "replacement-order"), key = replacementKey)
+        whenever(orderInteractor.observeState(7, key.attemptId)).thenReturn(flowOf(ExternalSwapOrderState.DepositSubmitted))
+        whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(flowOf(saved, replacement))
+
+        val updates = interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList()
+
+        assertSame(saved, (updates.first() as SwapExecutionProgress.Order).record)
+        assertSame(SwapExecutionProgress.OrderMissing, updates.last())
+        assertEquals(2, updates.size)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, showReceivedAssetUseCase)
+        verify(orderInteractor).observeState(7, key.attemptId)
+        verifyNoMoreInteractions(orderInteractor)
+    }
+
+    @Test
+    fun `a different wallet order attempt is never displayed by the current execution`() = runTest {
+        val key = OrderAttemptKey(metaAccountId = 7, attemptId = session.orderAttemptId)
+        val otherWallet = historyRecord(execution = externalExecution(), key = key.copy(metaAccountId = 8))
+        whenever(orderInteractor.observeState(7, key.attemptId)).thenReturn(flowOf(ExternalSwapOrderState.DepositSubmitted))
+        whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(flowOf(otherWallet))
+
+        val updates = interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList()
+
+        assertEquals(listOf(SwapExecutionProgress.OrderMissing), updates)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, showReceivedAssetUseCase)
+        verify(orderInteractor).observeState(7, key.attemptId)
+        verifyNoMoreInteractions(orderInteractor)
+    }
+
+    @Test
+    fun `restoring a mixed order preserves the original pair and receipt during a tracking error`() = runTest {
+        val key = OrderAttemptKey(metaAccountId = 7, attemptId = session.orderAttemptId)
+        val execution = externalExecution().copy(payAsset = asset(1).fullId, receiveAsset = asset(2).fullId)
+        val prefix = completedPrefix()
+        val saved = historyRecord(execution = execution, key = key, prefix = listOf(prefix)).copy(isTrackingUnavailable = true)
+        whenever(orderInteractor.observeState(7, key.attemptId)).thenReturn(flowOf(ExternalSwapOrderState.DepositSubmitted))
+        whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(flowOf(saved))
+
+        val update = interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Order
+
+        assertSame(saved, update.record)
+        assertTrue(update.record.isTrackingUnavailable)
+        assertEquals(asset(0).fullId, update.record.assetIn)
+        assertEquals(asset(2).fullId, update.record.assetOut)
+        assertEquals(listOf(prefix), update.record.completedOnChainSteps)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, showReceivedAssetUseCase)
+        verify(orderInteractor).observeState(7, key.attemptId)
+        verifyNoMoreInteractions(orderInteractor)
+    }
+
+    @Test
     fun `recovery of an unpaid order requires explicit confirmation`() = runTest {
+        val id = SwapHistoryItemId(metaAccountId = 7, swapId = "swap")
+        whenever(continuationInteractor.remainingRoute(id)).thenReturn(SwapRemainingRoute.Unavailable)
         whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.Created))
 
         assertEquals(
@@ -460,11 +523,13 @@ class SwapExecutionInteractorTest {
             interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList()
         )
 
-        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, executionTracker, showReceivedAssetUseCase)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, historyInteractor, showReceivedAssetUseCase)
     }
 
     @Test
     fun `recovery without a provider order leaves on-chain checkpoint restoration to the caller`() = runTest {
+        val id = SwapHistoryItemId(metaAccountId = 7, swapId = "swap")
+        whenever(continuationInteractor.remainingRoute(id)).thenReturn(SwapRemainingRoute.Unavailable)
         whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.NotStarted))
 
         assertEquals(
@@ -472,7 +537,7 @@ class SwapExecutionInteractorTest {
             interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList()
         )
 
-        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, executionTracker, showReceivedAssetUseCase)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, historyInteractor, showReceivedAssetUseCase)
     }
 
     @Test
@@ -618,11 +683,16 @@ class SwapExecutionInteractorTest {
     @Test
     fun `a simulated order resumes provider polling without a signed hash or deposit estimate`() = runTest {
         val key = OrderAttemptKey(metaAccountId = 7, attemptId = session.orderAttemptId)
-        val execution = mock(ExternalSwapExecution::class.java)
-        whenever(execution.isSimulated).thenReturn(true)
-        whenever(execution.status).thenReturn(ExternalSwapExecution.Status.AWAITING_DEPOSIT)
+        val execution = externalExecution().copy(
+            orderId = "simulated0123456789abcd",
+            actualPayAmount = null,
+            depositTxHash = null,
+            signedHash = null,
+            status = ExternalSwapExecution.Status.AWAITING_DEPOSIT,
+            depositState = ExternalSwapExecution.DepositState.Simulated,
+        )
         whenever(orderInteractor.observeState(7, key.attemptId)).thenReturn(flowOf(ExternalSwapOrderState.Simulated))
-        whenever(executionTracker.observeVisible(key)).thenReturn(flowOf(execution))
+        whenever(historyInteractor.observeDetails(key.metaAccountId, session.swapId)).thenReturn(flowOf(historyRecord(execution = execution, key = key)))
 
         val result = interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Order
 
@@ -652,7 +722,17 @@ class SwapExecutionInteractorTest {
         val afterReceipt = SwapSession(swapId = "swap", orderAttemptId = session.orderAttemptId, start = start)
         val review = SwapContinuationReview(payload = deposit, session = afterReceipt)
         val key = OrderAttemptKey(metaAccountId = 7, attemptId = session.orderAttemptId)
-        val execution = mock(ExternalSwapExecution::class.java)
+        val execution = externalExecution().copy(
+            orderId = if (simulation == ChangeNowSimulation.DISABLED) "order" else "simulated0123456789abcd",
+            payAsset = asset(1).fullId,
+            receiveAsset = asset(2).fullId,
+            payAmount = BigDecimal("0.2"),
+            actualPayAmount = BigDecimal("0.2"),
+            signedHash = if (simulation == ChangeNowSimulation.DISABLED) "signed-deposit" else null,
+            depositTxHash = if (simulation == ChangeNowSimulation.DISABLED) "provider-deposit" else null,
+        )
+        val prefix = completedPrefix()
+        val record = historyRecord(execution = execution, key = key, prefix = listOf(prefix))
         whenever(swapService.isDeepSwapAllowed(7)).thenReturn(true)
         whenever(executionJournalFactory.create("swap", 7, requireFinality = true)).thenReturn(executionObserver)
         whenever(swapService.swap(any(), eq<SwapExecutionObserver>(executionObserver))).thenAnswer {
@@ -667,11 +747,18 @@ class SwapExecutionInteractorTest {
         whenever(
             orderInteractor.submitDeposit(7, step, session.orderAttemptId, deposit.swapQuote, deposit.reviewedSwapLimit(), deposit.fee.initialSubmissionFee)
         ).thenReturn(orderState)
-        whenever(executionTracker.observeVisible(key)).thenReturn(flowOf(execution))
+        whenever(historyInteractor.observeDetails(key.metaAccountId, session.swapId)).thenReturn(flowOf(record))
 
         val result = interactor.startSwap(original, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Order
 
         assertSame(execution, result.execution)
+        assertSame(record, result.record)
+        assertEquals(asset(0).fullId, result.record.assetIn)
+        assertEquals(asset(2).fullId, result.record.assetOut)
+        assertEquals(listOf(prefix), result.record.completedOnChainSteps)
+        val completed = result.record.completedOnChainSteps.single()
+        assertEquals(BigInteger.TEN, completed.execution?.actualSpentAmountInPlanks)
+        assertEquals(SwapStepExecution.State.Completed(BigInteger.valueOf(20)), completed.execution?.state)
         val order = inOrder(preparationInteractor, swapService, continuationInteractor, orderInteractor)
         order.verify(preparationInteractor).prepare("swap", 7, original.swapQuote, original.fee, original.slippage)
         order.verify(swapService).swap(any(), eq<SwapExecutionObserver>(executionObserver))
@@ -689,6 +776,8 @@ class SwapExecutionInteractorTest {
 
     @Test
     fun `an unconfirmed transfer never requests the external quote or order`() = runTest {
+        val id = SwapHistoryItemId(metaAccountId = 7, swapId = "swap")
+        whenever(continuationInteractor.remainingRoute(id)).thenReturn(SwapRemainingRoute.Unavailable)
         val original = payload(edges = 2, segments = 2, external = true)
         val step = mock(SwapProgressStep::class.java)
         val transaction = SwapSubmittedTransaction(chainId = "chain", hash = "signed", failedOnChain = false)
@@ -704,7 +793,7 @@ class SwapExecutionInteractorTest {
         assertSame(failure.attemptedStep, result.step)
         assertSame(failure.transaction, result.transaction)
         verify(continuationInteractor, never()).review(any(), any())
-        verifyNoInteractions(orderInteractor, executionTracker)
+        verifyNoInteractions(orderInteractor, historyInteractor)
     }
 
     @Test
@@ -716,13 +805,14 @@ class SwapExecutionInteractorTest {
         whenever(executionJournalFactory.create("swap", 7, requireFinality = true)).thenReturn(executionObserver)
         whenever(swapService.swap(any(), eq<SwapExecutionObserver>(executionObserver))).thenReturn(flowOf(SwapProgress.Done))
         whenever(continuationInteractor.review(eq(id), any())).thenReturn(Result.failure(IOException()))
-        whenever(continuationInteractor.remainingCredit(id)).thenReturn(credit)
+        val remaining = SwapRemainingRoute.Available(record = pendingRecord(), credit = credit)
+        whenever(continuationInteractor.remainingRoute(id)).thenReturn(remaining)
 
         val result = interactor.startSwap(original, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Remaining
 
         assertEquals(id, result.id)
-        assertEquals(credit, result.credit)
-        verifyNoInteractions(orderInteractor, executionTracker)
+        assertEquals(credit, result.route.credit)
+        verifyNoInteractions(orderInteractor, historyInteractor)
     }
 
     @Test
@@ -730,12 +820,13 @@ class SwapExecutionInteractorTest {
         val id = SwapHistoryItemId(metaAccountId = 7, swapId = "swap")
         val credit = asset(1).fullId.withAmount(BigInteger.TEN)
         whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.NotStarted))
-        whenever(continuationInteractor.remainingCredit(id)).thenReturn(credit)
+        val remaining = SwapRemainingRoute.Available(record = pendingRecord(), credit = credit)
+        whenever(continuationInteractor.remainingRoute(id)).thenReturn(remaining)
 
         val result = interactor.restoreProgress(7, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Remaining
 
-        assertEquals(credit, result.credit)
-        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, executionTracker)
+        assertEquals(credit, result.route.credit)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, historyInteractor)
         verify(orderInteractor).observeState(7, session.orderAttemptId)
         verifyNoMoreInteractions(orderInteractor)
     }
@@ -748,6 +839,91 @@ class SwapExecutionInteractorTest {
         reviewedLimit = payload.reviewedSwapLimit(),
         fee = payload.fee.initialSubmissionFee,
     )
+
+    private fun externalExecution() = ExternalSwapExecution(
+        orderId = "order",
+        payAsset = asset(0).fullId,
+        receiveAsset = asset(1).fullId,
+        payAmount = BigDecimal("0.1"),
+        expectedReceiveAmount = BigDecimal("0.2"),
+        actualPayAmount = BigDecimal("0.1"),
+        actualReceiveAmount = null,
+        refundAmount = null,
+        depositAddress = "deposit",
+        payoutAddress = "recipient",
+        refundAddress = "refund",
+        signedHash = "signed-deposit",
+        depositTxHash = "provider-deposit",
+        payoutTxHash = null,
+        refundTxHash = null,
+        status = ExternalSwapExecution.Status.CONFIRMING,
+        pollAfterSeconds = null,
+        updatedAt = null,
+        depositState = ExternalSwapExecution.DepositState.Submitted,
+    )
+
+    private fun pendingRecord(): SwapHistoryRecord {
+        val execution = externalExecution().copy(payAsset = asset(1).fullId, receiveAsset = asset(2).fullId)
+        val key = OrderAttemptKey(metaAccountId = 7, attemptId = session.orderAttemptId)
+        val record = historyRecord(execution = execution, key = key)
+        val unpaid = (record.steps.last() as SwapHistoryStep.ExchangerA).copy(attempts = emptyList())
+        return record.copy(steps = listOf(completedPrefix(), unpaid))
+    }
+
+    private fun historyRecord(
+        execution: ExternalSwapExecution,
+        key: OrderAttemptKey,
+        prefix: List<SwapHistoryStep.OnChain> = emptyList(),
+    ): SwapHistoryRecord {
+        val external = SwapHistoryStep.ExchangerA(
+            route = listOf(
+                SwapHistoryStep.RouteEdge(
+                    exchangeType = SwapExchangeType.EXCHANGER_A,
+                    assetIn = historyAsset(execution.payAsset.assetId),
+                    assetOut = historyAsset(execution.receiveAsset.assetId),
+                    poolId = null,
+                )
+            ),
+            attempts = listOf(
+                SwapHistoryStep.ExchangerA.OrderAttempt(
+                    attemptIndex = 0,
+                    key = key,
+                    state = ExternalSwapHistoryState.Created(execution),
+                )
+            ),
+        )
+        return SwapHistoryRecord(
+            id = SwapHistoryItemId(metaAccountId = key.metaAccountId, swapId = session.swapId),
+            amountIn = BigDecimal("0.1"),
+            estimatedAmountOut = BigDecimal("0.2"),
+            createdAt = 1,
+            steps = prefix + external,
+        )
+    }
+
+    private fun completedPrefix() = SwapHistoryStep.OnChain(
+        route = listOf(
+            SwapHistoryStep.RouteEdge(
+                exchangeType = SwapExchangeType.HYDRATION,
+                assetIn = historyAsset(0),
+                assetOut = historyAsset(1),
+                poolId = null,
+            )
+        ),
+        execution = SwapStepExecution(
+            chainId = "chain",
+            createdAt = 1,
+            signedHash = "prefix-hash",
+            blockHash = "prefix-block",
+            state = SwapStepExecution.State.Completed(BigInteger.valueOf(20)),
+            actualSpentAmountInPlanks = BigInteger.TEN,
+        )
+    )
+
+    private fun historyAsset(id: Int): SwapHistoryStep.Asset {
+        val chainAsset = asset(id)
+        return SwapHistoryStep.Asset(id = chainAsset.fullId, chainAsset = chainAsset)
+    }
 
     private fun payload(
         edges: Int = 1,

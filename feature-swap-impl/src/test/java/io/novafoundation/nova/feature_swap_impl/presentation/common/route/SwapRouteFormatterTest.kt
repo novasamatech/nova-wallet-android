@@ -15,7 +15,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.mockito.Mockito.mock
-import org.mockito.Mockito.`when`
+import io.novafoundation.nova.test_shared.whenever
 import java.math.BigInteger
 
 class SwapRouteFormatterTest {
@@ -50,24 +50,23 @@ class SwapRouteFormatterTest {
     private suspend fun route(vararg chainIds: String, externalDeposit: Boolean = false): List<String>? {
         val chains = chainIds.distinct().associateWith { id ->
             mock(Chain::class.java).also {
-                `when`(it.id).thenReturn(id)
-                `when`(it.name).thenReturn(id)
+                whenever(it.id).thenReturn(id)
+                whenever(it.name).thenReturn(id)
             }
         }
-        `when`(registry.chainsById).thenReturn(MutableStateFlow(chains))
+        whenever(registry.chainsById).thenReturn(MutableStateFlow(chains))
 
         val edges = chainIds.toList().zipWithNext().mapIndexed { index, (from, to) ->
             val edge = mock(SwapGraphEdge::class.java)
-            `when`(edge.from).thenReturn(FullChainAssetId(from, 0))
-            `when`(edge.to).thenReturn(FullChainAssetId(to, 1))
-            if (externalDeposit && index == chainIds.size - 2) {
-                `when`(edge.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
-            }
+            whenever(edge.from).thenReturn(FullChainAssetId(from, 0))
+            whenever(edge.to).thenReturn(FullChainAssetId(to, 1))
+            val isDeposit = externalDeposit && index == chainIds.size - 2
+            whenever(edge.exchangeType).thenReturn(if (isDeposit) SwapExchangeType.EXCHANGER_A else SwapExchangeType.HYDRATION)
             QuotedEdge(BigInteger.ONE, BigInteger.ONE, edge)
         }
         val path = QuotedPath(SwapDirection.SPECIFIED_IN, edges, PathRoughFeeEstimation.zero(), netAmountOut = BigInteger.ONE)
         val quote = mock(SwapQuote::class.java)
-        `when`(quote.quotedPath).thenReturn(path)
+        whenever(quote.quotedPath).thenReturn(path)
 
         return formatter.formatSwapRoute(quote)?.stops?.map { it.name }
     }

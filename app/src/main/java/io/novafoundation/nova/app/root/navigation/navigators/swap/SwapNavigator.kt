@@ -37,6 +37,17 @@ class SwapNavigator(
             .navigateInFirstAttachedContext()
     }
 
+    override fun showSwapInHistory(id: SwapHistoryItemId) {
+        val controller = requireNotNull(navigationHoldersRegistry.firstAttachedNavController)
+        if (controller.currentDestination?.id != R.id.swapExecutionFragment) return
+        if (!controller.popBackStack()) return
+
+        // Continuing a swap from its history entry leaves that entry directly below execution.
+        if (controller.currentDestination?.id == R.id.swapHistoryDetailsFragment) return
+        if (controller.currentDestination?.id != R.id.swapHistoryFragment) openSwapHistory()
+        openSwapHistoryDetails(id)
+    }
+
     override fun openSwapRoute(payload: SwapOperationPayload) {
         navigationBuilder().action(R.id.action_open_swapRouteFragment)
             .setArgs(SwapRouteFragment.getBundle(payload))

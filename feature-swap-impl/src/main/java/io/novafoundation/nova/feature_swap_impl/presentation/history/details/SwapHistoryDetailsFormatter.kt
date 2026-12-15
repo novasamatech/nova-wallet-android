@@ -20,40 +20,40 @@ import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountModel
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
 import javax.inject.Inject
 
 internal class SwapHistoryDetailsFormatter @Inject constructor(
     private val resourceManager: ResourceManager,
     private val tokenFormatter: TokenFormatter,
     private val historyFormatter: SwapHistoryFormatter,
+    private val assetsFormatter: SwapRecordAssetsFormatter,
     private val externalDetailsFormatter: ExternalSwapDetailsFormatter,
 ) {
 
     fun format(record: SwapHistoryRecord, chains: Map<ChainId, Chain>): SwapHistoryDetailsModel {
-        val orderState = (record.steps.last() as? SwapHistoryStep.ExchangerA)?.latestAttempt?.state
-        val external = when (orderState) {
-            is ExternalSwapHistoryState.Created -> externalDetailsFormatter.format(orderState.execution, chains)
-            ExternalSwapHistoryState.Creating, ExternalSwapHistoryState.CreationPending, null -> null
-        }
+        val orderState = record.latestOrderAttempt?.state
+        val external = record.externalExecution?.let { externalDetailsFormatter.format(it, chains) }
         val pay = historyFormatter.formatPay(record.pay, historyFormatter.symbol(record.assetIn, chains))
         val rows = buildList {
             addAll(summaryRows(record, chains, pay))
             record.createdAt?.let { add(Row(title = R.string.common_date, value = resourceManager.formatDateTime(it))) }
-            record.steps.forEachIndexed { index, step -> addAll(stepRows(index, step, chains)) }
+            record.steps.forEachIndexed { index, step -> addAll(stepRows(index, step, chains, external)) }
         }
-        val message = when (orderState) {
+        val orderMessage = when (orderState) {
             ExternalSwapHistoryState.CreationPending -> resourceManager.getString(R.string.swap_order_creation_unknown)
             ExternalSwapHistoryState.Creating, is ExternalSwapHistoryState.Created, null -> external?.message
         }
+        val warning = if (record.isTrackingUnavailable) resourceManager.getString(R.string.swap_tracking_unavailable) else null
         val simulated = record.simulation != ChangeNowSimulation.DISABLED
         val simulationNotice = if (simulated) resourceManager.getString(R.string.swap_simulation_history_notice, record.simulation.name) else null
         return SwapHistoryDetailsModel(
             status = historyFormatter.status(record.status, simulated = simulated),
-            message = if (simulated) listOfNotNull(simulationNotice, message).joinToString("\n\n") else message,
+            message = listOfNotNull(simulationNotice, warning, orderMessage).joinToString("\n\n").ifEmpty { null },
             rows = rows,
             support = external?.support,
-            amount = external?.amount ?: AmountModel(token = pay, fiat = null),
-            assets = if (record.steps.size == 1) external?.assets else null,
+            amount = AmountModel(token = historyFormatter.formatAmount(record, chains), fiat = null),
+            assets = assetsFormatter.format(record, chains),
             button = button(record),
         )
     }
@@ -90,7 +90,12 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
         )
     }
 
-    private fun stepRows(index: Int, step: SwapHistoryStep, chains: Map<ChainId, Chain>): List<Row> = buildList {
+    private fun stepRows(
+        index: Int,
+        step: SwapHistoryStep,
+        chains: Map<ChainId, Chain>,
+        latestOrder: ExternalSwapDetails?,
+    ): List<Row> = buildList {
         val routeStart = step.route.map { historyFormatter.symbol(it.assetIn.id, chains).value }.reduce { path, symbol ->
             resourceManager.getString(R.string.swap_history_pair, path, symbol)
         }
@@ -111,17 +116,25 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
         when (step) {
             is SwapHistoryStep.OnChain -> addAll(transactionRows(step, chains))
             is SwapHistoryStep.ExchangerA -> step.attempts.sortedBy { it.attemptIndex }.forEach { attempt ->
-                addAll(orderAttemptRows(attempt, chains))
+                addAll(orderAttemptRows(attempt, chains, latestOrder.takeIf { attempt == step.latestAttempt }))
             }
         }
     }
 
-    private fun orderAttemptRows(attempt: SwapHistoryStep.ExchangerA.OrderAttempt, chains: Map<ChainId, Chain>): List<Row> = buildList {
+    private fun orderAttemptRows(
+        attempt: SwapHistoryStep.ExchangerA.OrderAttempt,
+        chains: Map<ChainId, Chain>,
+        latestOrder: ExternalSwapDetails?,
+    ): List<Row> = buildList {
         val state = attempt.state
-        val status = when (state) {
-            ExternalSwapHistoryState.Creating -> historyFormatter.status(SwapHistoryRecord.Status.PENDING)
-            ExternalSwapHistoryState.CreationPending -> resourceManager.getString(R.string.swap_order_creation_unknown)
-            is ExternalSwapHistoryState.Created -> externalDetailsFormatter.format(state.execution, chains).status
+        val details = when (state) {
+            ExternalSwapHistoryState.Creating, ExternalSwapHistoryState.CreationPending -> null
+            is ExternalSwapHistoryState.Created -> latestOrder ?: externalDetailsFormatter.format(state.execution, chains)
+        }
+        val status = when {
+            details != null -> details.status
+            state == ExternalSwapHistoryState.CreationPending -> resourceManager.getString(R.string.swap_order_creation_unknown)
+            else -> historyFormatter.status(SwapHistoryRecord.Status.PENDING)
         }
         add(
             Row(
@@ -130,10 +143,7 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
                 secondary = status,
             )
         )
-        when (state) {
-            ExternalSwapHistoryState.Creating, ExternalSwapHistoryState.CreationPending -> Unit
-            is ExternalSwapHistoryState.Created -> addAll(externalDetailsFormatter.format(state.execution, chains).rows)
-        }
+        details?.let { addAll(it.rows) }
     }
 
     private fun transactionRows(step: SwapHistoryStep.OnChain, chains: Map<ChainId, Chain>): List<Row> {
@@ -164,13 +174,12 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
                 )
             }
         }
-        val received = execution.state as? SwapStepExecution.State.Completed
+        val received = step.receivedAmount
         val asset = step.assetOut.chainAsset
         if (received != null && asset != null) {
-            val amount = received.receivedAmountInPlanks.toBigDecimal().movePointLeft(asset.precision.value)
             rows += Row(
                 title = R.string.swap_history_received,
-                value = tokenFormatter.formatToken(amount, asset.symbol),
+                value = tokenFormatter.formatToken(received, asset.symbol),
                 secondary = chains[asset.chainId]?.name ?: asset.chainId,
             )
         }

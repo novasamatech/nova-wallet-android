@@ -14,7 +14,9 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecutio
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
-import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountModel
+import io.novafoundation.nova.common.presentation.AssetIconProvider
+import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.AmountFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.history.SwapHistoryFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
@@ -51,11 +53,23 @@ class SwapHistoryDetailsFormatterTest {
 
     private val externalDetailsFormatter = mock(ExternalSwapDetailsFormatter::class.java)
 
+    private val assetIconProvider = mock(AssetIconProvider::class.java)
+
+    private val amountFormatter = mock(AmountFormatter::class.java)
+
+    private val assetsFormatter = SwapRecordAssetsFormatter(
+        assetIconProvider = assetIconProvider,
+        amountFormatter = amountFormatter,
+        tokenFormatter = tokenFormatter,
+        resourceManager = resourceManager,
+    )
+
     private val formatter = SwapHistoryDetailsFormatter(
         resourceManager = resourceManager,
         tokenFormatter = tokenFormatter,
         historyFormatter = historyFormatter,
         externalDetailsFormatter = externalDetailsFormatter,
+        assetsFormatter = assetsFormatter,
     )
 
     private val assets = listOf("DOT", "HDX", "USDT").mapIndexed { index, symbol ->
@@ -67,6 +81,8 @@ class SwapHistoryDetailsFormatterTest {
     private val chains = mapOf("chain" to chain)
 
     init {
+        whenever(chain.id).thenReturn("chain")
+        whenever(chain.name).thenReturn("Test")
         whenever(chain.assetsById).thenReturn(assets.associate { it.id.assetId to requireNotNull(it.chainAsset) })
     }
 
@@ -112,13 +128,11 @@ class SwapHistoryDetailsFormatterTest {
     @Test
     fun `all external attempts remain visible including interrupted creation and earlier expired order`() {
         val execution = externalExecution(ExternalSwapExecution.Status.EXPIRED)
-        val expiredDetails = SwapHistoryDetailsModel(
+        val expiredDetails = ExternalSwapDetails(
             status = "Expired",
             message = null,
             rows = listOf(SwapHistoryDetailsModel.Row(title = R.string.swap_external_exchange_id, value = "expired-id")),
             support = null,
-            amount = AmountModel(token = "5 USDT", fiat = null),
-            assets = null,
         )
         whenever(externalDetailsFormatter.format(execution, chains)).thenReturn(expiredDetails)
         val external = SwapHistoryStep.ExchangerA(
@@ -147,13 +161,11 @@ class SwapHistoryDetailsFormatterTest {
     @Test
     fun `mixed refund uses external input currency and preserves original input summary`() {
         val externalExecution = externalExecution(ExternalSwapExecution.Status.REFUNDED)
-        val externalDetails = SwapHistoryDetailsModel(
+        val externalDetails = ExternalSwapDetails(
             status = "Refunded",
             message = null,
             rows = emptyList(),
             support = null,
-            amount = AmountModel(token = "5 HDX", fiat = null),
-            assets = null,
         )
         whenever(externalDetailsFormatter.format(externalExecution, chains)).thenReturn(externalDetails)
         val external = SwapHistoryStep.ExchangerA(
@@ -172,7 +184,50 @@ class SwapHistoryDetailsFormatterTest {
 
         assertEquals("5 HDX", model.rows.single { it.title == R.string.swap_history_refund }.value)
         assertEquals("≈ 1 DOT", model.rows.single { it.title == R.string.swap_history_estimated_pay }.value)
-        assertEquals(null, model.assets)
+        val cards = requireNotNull(model.assets)
+        assertEquals("≈ 1 DOT", cards.assetIn.amount.token)
+        assertEquals("≈ 10 USDT", cards.assetOut.amount.token)
+        assertEquals("5 HDX", model.amount.token)
+    }
+
+    @Test
+    fun `both restored and active swaps use the full pair and confirmed input without current fiat`() {
+        val first = SwapHistoryStep.OnChain(
+            route = listOf(edge("DOT", "HDX")),
+            execution = execution("prefix").copy(actualSpentAmountInPlanks = BigInteger.TEN.pow(12)),
+        )
+        val final = SwapHistoryStep.ExchangerA(route = listOf(edge("HDX", "USDT")), attempts = emptyList())
+        val original = record(first, final)
+        val model = formatter.format(original, chains)
+        val cards = requireNotNull(model.assets)
+
+        assertEquals("1.000000000000 DOT", cards.assetIn.amount.token)
+        assertEquals("≈ 10 USDT", cards.assetOut.amount.token)
+        assertEquals(null, cards.assetIn.amount.fiat)
+        assertEquals(null, cards.assetOut.amount.fiat)
+        assertEquals(SwapHistoryDetailsModel.Button.Continue(original.id), model.button)
+        assertEquals(null, formatter.format(original, emptyMap()).assets)
+    }
+
+    @Test
+    fun `unknown payout stays unknown and a confirmed zero is shown as received`() {
+        val missing = externalExecution(ExternalSwapExecution.Status.COMPLETED).copy(actualReceiveAmount = null)
+        val zero = missing.copy(actualReceiveAmount = BigDecimal.ZERO)
+        for (order in listOf(missing, zero)) {
+            val attempt = SwapHistoryStep.ExchangerA.OrderAttempt(
+                attemptIndex = 0,
+                key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("order")),
+                state = ExternalSwapHistoryState.Created(order),
+            )
+            val step = SwapHistoryStep.ExchangerA(route = listOf(edge("HDX", "USDT")), attempts = listOf(attempt))
+            val details = ExternalSwapDetails(status = "Completed", message = null, rows = emptyList(), support = null)
+            whenever(externalDetailsFormatter.format(order, chains)).thenReturn(details)
+
+            val model = formatter.format(record(step), chains)
+            val expected = if (order == missing) "—" else "0 USDT"
+            assertEquals(expected, requireNotNull(model.assets).assetOut.amount.token)
+            assertEquals(expected, model.amount.token)
+        }
     }
 
     @Test

@@ -1,7 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain.history
 
 import io.novafoundation.nova.common.utils.isNonPositive
-import io.novafoundation.nova.common.utils.isPositive
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
@@ -39,7 +38,7 @@ private fun SwapHistoryRecord.initialInput(): SwapHistoryRepeat? {
 
 private fun SwapHistoryRecord.refundInput(): SwapHistoryRepeat? {
     val step = steps.lastOrNull() as? SwapHistoryStep.ExchangerA ?: return null
-    val execution = (step.latestAttempt?.state as? ExternalSwapHistoryState.Created)?.execution ?: return null
+    val execution = externalExecution ?: return null
     val payAsset = step.assetIn.chainAsset ?: return null
     return execution.repeatParams(payAsset)
 }
@@ -70,7 +69,6 @@ private fun SwapHistoryRecord.unspentInput(): SwapHistoryRepeat? {
 
 fun ExternalSwapExecution.repeatParams(payAsset: Chain.Asset): SwapHistoryRepeat? {
     if (payAsset.fullId != this.payAsset || this.payAsset == receiveAsset) return null
-    val hasProviderDeposit = depositTxHash != null || actualPayAmount?.isPositive == true
     val amount = when (status) {
         ExternalSwapExecution.Status.REFUNDED -> refundAmount
         ExternalSwapExecution.Status.DEPOSIT_FAILED -> payAmount.takeIf {

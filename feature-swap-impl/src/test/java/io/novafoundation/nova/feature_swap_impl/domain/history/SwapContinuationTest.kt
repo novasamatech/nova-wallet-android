@@ -53,6 +53,46 @@ class SwapContinuationTest {
     }
 
     @Test
+    fun `cancelling the second signature preserves the confirmed credit while a signed unknown step cannot continue`() {
+        val first = onChain(index = 0, state = SwapStepExecution.State.Completed(BigInteger.TEN))
+        val signed = onChain(index = 1, state = SwapStepExecution.State.SubmissionUnknown)
+        val cancelled = signed.copy(
+            execution = requireNotNull(signed.execution).copy(state = SwapStepExecution.State.NotSubmitted, signedHash = null, blockHash = null)
+        )
+        val last = external(index = 2)
+
+        val remaining = record(first, cancelled, last)
+        val submitted = record(first, signed, last)
+        val continuation = remaining.continuation as SwapContinuation.Available
+        assertEquals(listOf(first), remaining.completedOnChainSteps)
+        assertEquals(1, continuation.firstStep)
+        assertEquals(SwapContinuation.Funding.Received(assets[1].id.withAmount(BigInteger.TEN)), continuation.funding)
+        assertEquals(listOf(first), submitted.completedOnChainSteps)
+        assertEquals(SwapContinuation.Unavailable, submitted.continuation)
+        assertEquals(null, submitted.repeatParams())
+    }
+
+    @Test
+    fun `normal submission stays on deposit until the provider acknowledges it or tracking fails`() {
+        val order = execution(index = 0).copy(signedHash = "signed", depositState = DepositState.Submitted)
+        val waiting = record(external(index = 0, execution = order))
+        val unavailable = waiting.copy(isTrackingUnavailable = true)
+        val unknown = order.copy(depositState = DepositState.SubmissionUnknown)
+        val submitting = order.copy(depositState = DepositState.Submitting)
+        val confirmed = order.copy(status = ExternalSwapExecution.Status.CONFIRMING)
+
+        assertEquals(false, waiting.needsTrackingRecovery)
+        assertEquals(false, record(external(index = 0, execution = submitting)).needsTrackingRecovery)
+        assertEquals(true, record(external(index = 0, execution = unknown)).needsTrackingRecovery)
+        assertEquals(true, unavailable.needsTrackingRecovery)
+        assertEquals(waiting.status, unavailable.status)
+        assertEquals(waiting.receive, unavailable.receive)
+        assertEquals(SwapContinuation.Unavailable, unavailable.continuation)
+        assertEquals(null, unavailable.repeatParams())
+        assertEquals(false, record(external(index = 0, execution = confirmed)).copy(isTrackingUnavailable = true).needsTrackingRecovery)
+    }
+
+    @Test
     fun `an unpaid direct order retains its provider attempt`() {
         val execution = execution(index = 0)
         val continuation = record(external(index = 0, execution = execution)).continuation as SwapContinuation.Available

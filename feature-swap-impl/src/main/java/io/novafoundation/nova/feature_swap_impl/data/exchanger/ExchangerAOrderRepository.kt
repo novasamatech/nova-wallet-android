@@ -57,6 +57,8 @@ class ExchangerAOrderRepository @Inject constructor(
                 val signing = execution.depositState == ExternalSwapExecution.DepositState.Signing
                 val abandoned = signing && saved.order.submission?.signingOwner != owner
                 val current = when {
+                    owner != null && execution.depositState == ExternalSwapExecution.DepositState.SubmissionUnknown ->
+                        execution.copy(depositState = ExternalSwapExecution.DepositState.Submitting)
                     abandoned -> execution.copy(depositState = ExternalSwapExecution.DepositState.ReadyToSubmit)
                     owner != null && execution.depositState == ExternalSwapExecution.DepositState.ReadyToSubmit ->
                         execution.copy(depositState = ExternalSwapExecution.DepositState.Signing)

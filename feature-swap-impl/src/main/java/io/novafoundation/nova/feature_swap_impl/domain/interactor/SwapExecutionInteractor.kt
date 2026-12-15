@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain.interactor
 
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapRemainingRoute
 import io.novafoundation.nova.common.data.storage.DebugSettings
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.requireCurrentMode
 import android.util.Log
@@ -194,16 +195,18 @@ class SwapExecutionInteractor @Inject internal constructor(
         val failure = progress.error.toSwapFailure(progress.transaction)
         if (!requiresTracking(payload)) return failure
 
-        if (route is Route.Mixed) {
-            val id = SwapHistoryItemId(metaAccountId = payload.metaAccountId, swapId = session.swapId)
-            val credit = continuationInteractor.remainingCredit(id)
-            if (credit != null) return Remaining(id = id, credit = credit, reason = Remaining.Reason.REVIEW)
-        }
-        return SwapExecutionProgress.TransactionFailed(
+        val transactionFailure = SwapExecutionProgress.TransactionFailed(
             step = progress.attemptedStep,
             transaction = progress.transaction,
             failure = failure
         )
+        if (route !is Route.Mixed) return transactionFailure
+
+        val id = SwapHistoryItemId(metaAccountId = payload.metaAccountId, swapId = session.swapId)
+        return when (val remaining = continuationInteractor.remainingRoute(id)) {
+            is SwapRemainingRoute.Available -> Remaining(route = remaining, reason = Remaining.Reason.REVIEW)
+            SwapRemainingRoute.Unavailable -> transactionFailure
+        }
     }
 
     private suspend fun FlowCollector<SwapExecutionProgress>.finishPrefix(

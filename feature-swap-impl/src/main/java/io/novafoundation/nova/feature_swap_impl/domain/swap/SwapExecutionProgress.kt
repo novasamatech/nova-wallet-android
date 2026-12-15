@@ -3,7 +3,8 @@ package io.novafoundation.nova.feature_swap_impl.domain.swap
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmissionResult
 import java.math.BigDecimal
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
-import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetIdWithAmount
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapRemainingRoute
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgressStep
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmittedTransaction
 
@@ -24,9 +25,14 @@ sealed interface SwapExecutionProgress {
         val failure: Result.Failed,
     ) : SwapExecutionProgress
 
-    class Order(val execution: ExternalSwapExecution, val estimatedDepositMillis: Long? = null) : SwapExecutionProgress
+    class Order(val record: SwapHistoryRecord, val estimatedDepositMillis: Long? = null) : SwapExecutionProgress {
 
-    class Remaining(val id: SwapHistoryItemId, val credit: ChainAssetIdWithAmount, val reason: Reason) : SwapExecutionProgress {
+        val execution = requireNotNull(record.externalExecution)
+    }
+
+    class Remaining(val route: SwapRemainingRoute.Available, val reason: Reason) : SwapExecutionProgress {
+
+        val id = route.record.id
 
         enum class Reason { REVIEW, CREATION_UNKNOWN, REGION, BELOW_MINIMUM, ABOVE_MAXIMUM, UNAVAILABLE }
     }

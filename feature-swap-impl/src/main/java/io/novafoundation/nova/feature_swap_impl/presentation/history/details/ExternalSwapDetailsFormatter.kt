@@ -1,16 +1,12 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
-import io.novafoundation.nova.common.presentation.AssetIconProvider
 import io.novafoundation.nova.common.resources.ResourceManager
-import io.novafoundation.nova.feature_account_api.data.mappers.mapChainToUi
-import io.novafoundation.nova.feature_account_api.presenatation.chain.getAssetIconOrFallback
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
-import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountModel
-import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetView
-import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetsView
 import io.novafoundation.nova.common.utils.TokenSymbol
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
 import io.novafoundation.nova.feature_swap_impl.R
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryReceive
+import io.novafoundation.nova.feature_swap_impl.domain.history.historyReceive
 import io.novafoundation.nova.feature_swap_impl.domain.swap.toHistoryStatus
 import io.novafoundation.nova.feature_swap_impl.presentation.history.SwapHistoryFormatter
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
@@ -28,13 +24,12 @@ import javax.inject.Inject
 
 internal class ExternalSwapDetailsFormatter @Inject constructor(
     private val tokenFormatter: TokenFormatter,
-    private val assetIconProvider: AssetIconProvider,
     private val resourceManager: ResourceManager,
     private val executionFormatter: ExternalSwapExecutionFormatter,
     private val historyFormatter: SwapHistoryFormatter,
 ) {
 
-    fun format(execution: ExternalSwapExecution, chains: Map<ChainId, Chain>): SwapHistoryDetailsModel {
+    fun format(execution: ExternalSwapExecution, chains: Map<ChainId, Chain>): ExternalSwapDetails {
         val payChain = chains[execution.payAsset.chainId]
         val receiveChain = chains[execution.receiveAsset.chainId]
         val pay = formatAmount(execution.payAmount, execution.payAsset, payChain)
@@ -46,7 +41,6 @@ internal class ExternalSwapDetailsFormatter @Inject constructor(
             is Content.Running -> "${content.progress}\n${content.message}"
             is Content.Result -> content.message
         }
-        val assets = assetCards(execution, payChain, receiveChain)
         val rows = buildList {
             add(Row(title = R.string.swap_field_asset_from_title, value = pay, secondary = payChain?.name ?: execution.payAsset.chainId))
             execution.actualPayAmount?.let {
@@ -140,7 +134,7 @@ internal class ExternalSwapDetailsFormatter @Inject constructor(
             ExternalSwapExecution.Status.FAILED, ExternalSwapExecution.Status.ON_HOLD, ExternalSwapExecution.Status.DEPOSIT_BLOCKED -> true
             else -> false
         }
-        return SwapHistoryDetailsModel(
+        return ExternalSwapDetails(
             status = historyFormatter.status(execution.toHistoryStatus(), simulated = execution.isSimulated),
             message = message,
             rows = rows,
@@ -152,57 +146,23 @@ internal class ExternalSwapDetailsFormatter @Inject constructor(
             } else {
                 null
             },
-            amount = headerAmount(execution, payChain, receiveChain),
-            assets = assets,
-        )
-    }
-
-    private fun headerAmount(execution: ExternalSwapExecution, payChain: Chain?, receiveChain: Chain?): AmountModel {
-        val amount = when (execution.status) {
-            ExternalSwapExecution.Status.COMPLETED -> execution.actualReceiveAmount?.let { formatAmount(it, execution.receiveAsset, receiveChain) } ?: "—"
-            ExternalSwapExecution.Status.REFUNDED -> execution.refundAmount?.let { formatAmount(it, execution.payAsset, payChain) } ?: "—"
-            else -> formatAmount(execution.actualPayAmount ?: execution.payAmount, execution.payAsset, payChain)
-        }
-        return AmountModel(token = amount, fiat = null)
-    }
-
-    private fun assetCards(execution: ExternalSwapExecution, payChain: Chain?, receiveChain: Chain?): SwapAssetsView.Model? {
-        val payAsset = payChain?.assetsById?.get(execution.payAsset.assetId) ?: return null
-        val receiveAsset = receiveChain?.assetsById?.get(execution.receiveAsset.assetId) ?: return null
-        val receive = receiveRow(execution, receiveChain)
-        val receiveAmount = if (receive.title == R.string.swap_history_estimated_receive) {
-            "${resourceManager.getString(R.string.swap_approximation_sign)} ${receive.value}"
-        } else {
-            receive.value
-        }
-        return SwapAssetsView.Model(
-            assetIn = SwapAssetView.Model(
-                assetIcon = assetIconProvider.getAssetIconOrFallback(payAsset),
-                amount = AmountModel(token = formatAmount(execution.actualPayAmount ?: execution.payAmount, execution.payAsset, payChain), fiat = null),
-                chainUi = mapChainToUi(payChain),
-            ),
-            assetOut = SwapAssetView.Model(
-                assetIcon = assetIconProvider.getAssetIconOrFallback(receiveAsset),
-                amount = AmountModel(token = receiveAmount, fiat = null),
-                chainUi = mapChainToUi(receiveChain),
-            ),
         )
     }
 
     private fun receiveRow(execution: ExternalSwapExecution, chain: Chain?): Row {
-        val actualReceive = execution.actualReceiveAmount
-        return when {
-            actualReceive != null -> Row(
+        val network = chain?.name ?: execution.receiveAsset.chainId
+        return when (val receive = execution.historyReceive()) {
+            is SwapHistoryReceive.Received -> Row(
                 title = R.string.swap_history_received,
-                value = formatAmount(actualReceive, execution.receiveAsset, chain),
-                secondary = chain?.name ?: execution.receiveAsset.chainId,
+                value = formatAmount(receive.amount, execution.receiveAsset, chain),
+                secondary = network,
             )
-            execution.isFinished -> Row(title = R.string.swap_history_received, value = "—", secondary = chain?.name ?: execution.receiveAsset.chainId)
-            else -> Row(
+            is SwapHistoryReceive.Estimated -> Row(
                 title = R.string.swap_history_estimated_receive,
-                value = formatAmount(execution.expectedReceiveAmount, execution.receiveAsset, chain),
-                secondary = chain?.name ?: execution.receiveAsset.chainId,
+                value = formatAmount(receive.amount, execution.receiveAsset, chain),
+                secondary = network,
             )
+            is SwapHistoryReceive.Refunded, SwapHistoryReceive.Unknown -> Row(title = R.string.swap_history_received, value = "—", secondary = network)
         }
     }
 

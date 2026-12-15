@@ -487,6 +487,8 @@ claimed</string>
     <string name="common_failed">Failed</string>
 
     <string name="swap_external_continues">The swap continues. Follow it in History.</string>
+    <string name="swap_tracking_unavailable">ChangeNOW status is temporarily unavailable. We’ll keep checking. Do not send another deposit.</string>
+    <string name="swap_show_in_history">View in History</string>
     <string name="swap_external_view_token">View %s</string>
     <string name="swap_external_deposit_failed">The transfer of %s to ChangeNOW was not sent. Nothing was exchanged.</string>
     <string name="swap_external_refunded_amount">Refunded to your wallet: %s</string>

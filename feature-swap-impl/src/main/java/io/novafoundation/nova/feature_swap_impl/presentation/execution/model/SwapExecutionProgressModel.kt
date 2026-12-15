@@ -30,19 +30,28 @@ internal class SwapExecutionProgressModel(
     val summary: Summary = Summary.Review,
 ) {
 
-    val showOperationDetails = summary != Summary.Hidden
+    val showOperationDetails = summary == Summary.Review || summary is Details
 
     val showReviewedTerms = summary == Summary.Review
 
     val details = summary as? Details
 
+    val assets = when (summary) {
+        is Details -> summary.assets
+        is Summary.Remaining -> summary.assets
+        Summary.Hidden, Summary.Review -> null
+    }
+
     sealed interface Summary {
+        class Remaining(val assets: SwapAssetsView.Model?) : Summary
+
         data object Hidden : Summary
         data object Review : Summary
     }
 
     sealed interface Action {
         data object Close : Action
+        data class ShowHistory(val id: SwapHistoryItemId) : Action
         data object Retry : Action
 
         data class RetryOrder(val params: SwapHistoryRepeat) : Action
@@ -53,7 +62,7 @@ internal class SwapExecutionProgressModel(
     }
 
     class Details(
-        val assets: SwapAssetsView.Model,
+        val assets: SwapAssetsView.Model?,
         val rate: String,
         val estimatedRate: String?,
         val route: SwapRouteModel,

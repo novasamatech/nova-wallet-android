@@ -1,8 +1,28 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
-import io.novafoundation.nova.common.presentation.AssetIconProvider
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeAmountPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeePayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeSegmentPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapQuotePayload
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
+import io.novafoundation.nova.feature_swap_impl.domain.history.createHistoryAsset
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
+import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
+import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
+import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
+import io.novafoundation.nova.test_shared.whenever
+import java.math.BigInteger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.DepositState
@@ -13,7 +33,6 @@ import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.Ext
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Stage
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapProgressModel.StepStatus
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.AmountFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
@@ -29,15 +48,34 @@ import kotlin.time.Duration.Companion.seconds
 class ExternalSwapExecutionFormatterTest {
 
     private val resources = mock(ResourceManager::class.java) { call -> call.arguments.joinToString(" ") }
+
+    private val chainRegistry = mock(ChainRegistry::class.java)
+
+    private val assetsFormatter = mock(SwapRecordAssetsFormatter::class.java)
+
+    private val tokenRepository = mock(TokenRepository::class.java)
+
+    private val tokenFormatter = mock(TokenFormatter::class.java) { call -> call.arguments.first().toString() }
+
+    private val rateFormatter = mock(SwapRateFormatter::class.java)
+
+    private val executionTimeFormatter = SwapExecutionTimeFormatter(resources)
+
+    private val onChainFormatter = OnChainSwapExecutionFormatter(
+        resourceManager = resources,
+        chainRegistry = chainRegistry,
+        tokenFormatter = tokenFormatter,
+    )
+
     private val formatter = ExternalSwapExecutionFormatter(
-        mock(ChainRegistry::class.java),
-        mock(AssetIconProvider::class.java),
-        mock(TokenRepository::class.java),
-        mock(AmountFormatter::class.java),
-        mock(TokenFormatter::class.java),
-        mock(SwapRateFormatter::class.java),
-        SwapExecutionTimeFormatter(resources),
-        resources,
+        chainRegistry = chainRegistry,
+        assetsFormatter = assetsFormatter,
+        onChainFormatter = onChainFormatter,
+        tokenRepository = tokenRepository,
+        tokenFormatter = tokenFormatter,
+        swapRateFormatter = rateFormatter,
+        executionTimeFormatter = executionTimeFormatter,
+        resourceManager = resources,
     )
 
     private val execution = ExternalSwapExecution(
@@ -48,6 +86,65 @@ class ExternalSwapExecutionFormatterTest {
         refundTxHash = "refund-hash", status = Status.AWAITING_DEPOSIT, pollAfterSeconds = null, updatedAt = null,
         depositState = DepositState.SubmissionUnknown,
     )
+
+    @Test
+    fun `a mixed swap uses the actual starting spend for its live rate and keeps the completed transfer`() = runTest {
+        val from = createHistoryAsset(id = FullChainAssetId(chainId = "hydra", assetId = 1), symbol = "DOT", precision = 1)
+        val deposit = createHistoryAsset(id = execution.payAsset, symbol = "DOT", precision = 1)
+        val to = createHistoryAsset(id = execution.receiveAsset, symbol = "TAO", precision = 1)
+        val transfer = SwapHistoryStep.RouteEdge(exchangeType = SwapExchangeType.CROSS_CHAIN, assetIn = from, assetOut = deposit, poolId = null)
+        val exchange = SwapHistoryStep.RouteEdge(exchangeType = SwapExchangeType.EXCHANGER_A, assetIn = deposit, assetOut = to, poolId = null)
+        val receipt = SwapStepExecution(
+            chainId = "hydra",
+            createdAt = 1,
+            signedHash = "transfer",
+            blockHash = null,
+            state = SwapStepExecution.State.Completed(BigInteger.valueOf(100)),
+            actualSpentAmountInPlanks = BigInteger.valueOf(110),
+        )
+        val order = execution.copy(expectedReceiveAmount = BigDecimal("2.2"), depositState = DepositState.Submitted)
+        val attempt = SwapHistoryStep.ExchangerA.OrderAttempt(
+            attemptIndex = 0,
+            key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("order")),
+            state = ExternalSwapHistoryState.Created(order),
+        )
+        val record = SwapHistoryRecord(
+            id = SwapHistoryItemId(metaAccountId = 7, swapId = "swap"),
+            amountIn = BigDecimal("12"),
+            estimatedAmountOut = BigDecimal("2.3"),
+            createdAt = null,
+            steps = listOf(
+                SwapHistoryStep.OnChain(route = listOf(transfer), execution = receipt),
+                SwapHistoryStep.ExchangerA(route = listOf(exchange), attempts = listOf(attempt)),
+            ),
+            isTrackingUnavailable = true,
+        )
+        whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
+        whenever(rateFormatter.format(BigDecimal("0.2"), requireNotNull(from.chainAsset), requireNotNull(to.chainAsset))).thenReturn("rate")
+
+        val model = formatter.format(SwapExecutionProgress.Order(record = record), operation(), depositMillisRemaining = null)
+
+        assertEquals("rate", model.rate)
+        assertNull(model.executedRate)
+        assertEquals(listOf("hydra", "hub", "ChangeNOW", "bittensor"), model.route.stops.map { it.name })
+        assertEquals(StepStatus.COMPLETED, model.completedSteps.single().status)
+        assertEquals(Action.ShowHistory(record.id), (model.content as Content.Running).action)
+        assertNull(model.repeat)
+    }
+
+    private fun operation(): SwapOperationPayload {
+        val operation = mock(SwapOperationPayload::class.java)
+        val quote = mock(SwapQuotePayload::class.java)
+        val segment = mock(SwapFeeSegmentPayload::class.java)
+        val fee = mock(SwapFeePayload::class.java)
+        val amount = SwapFeeAmountPayload(asset = AssetPayload(chainId = "hub", chainAssetId = 0), amount = BigInteger.ONE)
+        whenever(segment.submissionFee).thenReturn(amount)
+        whenever(fee.segments).thenReturn(listOf(segment))
+        whenever(quote.executionMillis).thenReturn(null)
+        whenever(operation.quote).thenReturn(quote)
+        whenever(operation.fee).thenReturn(fee)
+        return operation
+    }
 
     @Test
     fun `the countdown ends after the deposit and the three stages retain their order`() {
@@ -85,13 +182,15 @@ class ExternalSwapExecutionFormatterTest {
         assertEquals(Action.ContactSupport, hold.action)
         assertEquals(R.string.swap_history_on_hold.toString(), hold.progress)
         assertTrue(hold.canClose)
-        assertEquals(Stage.UNKNOWN, (render(Status.UNKNOWN) as Content.Running).stage)
+        val unknown = render(Status.UNKNOWN) as Content.Running
+        assertEquals(Stage.UNKNOWN, unknown.stage)
+        assertFalse(unknown.canClose)
     }
 
     @Test
-    fun `a persisted signed hash allows closing while its outcome is unknown`() {
+    fun `a signed hash alone never unlocks normal close`() {
         val signed = render(Status.AWAITING_DEPOSIT) as Content.Running
-        assertTrue(signed.canClose)
+        assertFalse(signed.canClose)
         assertEquals(R.string.swap_order_deposit_unknown.toString(), signed.message)
 
         val unsigned = formatter.formatContent(
@@ -107,9 +206,21 @@ class ExternalSwapExecutionFormatterTest {
     }
 
     @Test
+    fun `an acknowledged deposit unlocks close even before the provider advances its status`() {
+        val waiting = execution.copy(depositState = DepositState.Submitted)
+        val orders = listOf(waiting, waiting.copy(depositTxHash = "seen"), waiting.copy(actualPayAmount = BigDecimal.TEN))
+
+        orders.forEach { order ->
+            val content = formatter.formatContent(order, "10 DOT", "TAO", null, null, null) as Content.Running
+            assertEquals(order != waiting, content.canClose)
+            assertEquals(if (order == waiting) Stage.DEPOSIT else Stage.CONFIRMATION, content.stage)
+        }
+    }
+
+    @Test
     fun `unknown provider status retains the known deposit fact`() {
         val content = formatter.formatContent(
-            order = execution.copy(status = Status.UNKNOWN, depositTxHash = "provider-hash"),
+            order = execution.copy(status = Status.UNKNOWN, depositState = DepositState.ProviderConfirmed),
             pay = "10 DOT",
             receiveSymbol = "TAO",
             refund = null,

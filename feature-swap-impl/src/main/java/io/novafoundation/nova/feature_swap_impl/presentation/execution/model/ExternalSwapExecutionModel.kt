@@ -5,10 +5,11 @@ import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRepeat
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Content
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Stage
 import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetsView
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import kotlin.time.Duration
 
 internal class ExternalSwapExecutionModel(
-    val assets: SwapAssetsView.Model,
+    val assets: SwapAssetsView.Model?,
     val rate: String,
     val executedRate: String?,
     val route: SwapRouteModel,
@@ -21,6 +22,8 @@ internal class ExternalSwapExecutionModel(
     val providerDepositTransaction: String? = null,
     val repeat: SwapHistoryRepeat? = null,
     val isSimulated: Boolean = false,
+    val completedSteps: List<SwapProgressModel.Step> = emptyList(),
+    val trackingUnavailable: Boolean = false,
 ) {
     sealed interface Content {
 
@@ -48,6 +51,8 @@ internal class ExternalSwapExecutionModel(
     sealed interface Action {
 
         class ViewToken(val label: String) : Action
+
+        data class ShowHistory(val id: SwapHistoryItemId) : Action
 
         data object Retry : Action
 

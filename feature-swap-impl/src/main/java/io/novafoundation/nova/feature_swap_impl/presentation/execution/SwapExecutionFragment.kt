@@ -150,7 +150,8 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
         }
         showCopyableValue(binder.swapExecutionSupportId, model.supportId)
 
-        binder.swapExecutionAssets.setVisible(model.showOperationDetails)
+        binder.swapExecutionAssets.setVisible(model.showReviewedTerms || model.assets != null)
+        model.assets?.let(binder.swapExecutionAssets::setModel)
         binder.swapExecutionDetails.setVisible(model.showOperationDetails)
         val showHeader = model.showOperationDetails && !model.showReviewedTerms
         if (showHeader != binder.swapExecutionDetailsHeader.isVisible) {
@@ -162,7 +163,6 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
         showCopyableValue(binder.swapExecutionExchangeId, model.details?.exchangeId)
         renderReviewedFee()
         model.details?.let { details ->
-            binder.swapExecutionAssets.setModel(details.assets)
             binder.swapExecutionRate.showValue(details.rate, details.estimatedRate)
             binder.swapExecutionRoute.setSwapRouteModel(details.route)
             binder.swapExecutionNetworkFee.setVisible(true)

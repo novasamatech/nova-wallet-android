@@ -2,8 +2,8 @@ package io.novafoundation.nova.feature_swap_impl.domain.history
 
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapRouteEdgeId
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord.Status
-import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
 import io.novafoundation.nova.feature_swap_impl.domain.swap.toHistoryStatus
@@ -33,15 +33,15 @@ sealed interface SwapHistoryStep {
         override val status: Status
             get() = execution?.historyStatus ?: Status.NOT_STARTED
 
-        override fun receive(estimatedAmount: BigDecimal): SwapHistoryReceive = when (val state = execution?.state) {
-            is SwapStepExecution.State.Completed -> {
-                val precision = assetOut.chainAsset?.precision
-                if (precision == null) {
-                    SwapHistoryReceive.Unknown
-                } else {
-                    SwapHistoryReceive.Received(state.receivedAmountInPlanks.toBigDecimal().movePointLeft(precision.value))
-                }
+        val receivedAmount: BigDecimal?
+            get() {
+                val receipt = execution?.state as? SwapStepExecution.State.Completed ?: return null
+                val precision = assetOut.chainAsset?.precision ?: return null
+                return receipt.receivedAmountInPlanks.toBigDecimal().movePointLeft(precision.value)
             }
+
+        override fun receive(estimatedAmount: BigDecimal): SwapHistoryReceive = when (execution?.state) {
+            is SwapStepExecution.State.Completed -> receivedAmount?.let(SwapHistoryReceive::Received) ?: SwapHistoryReceive.Unknown
             SwapStepExecution.State.Failed, SwapStepExecution.State.DeliveryFailed -> SwapHistoryReceive.Unknown
             null, SwapStepExecution.State.NotSubmitted, SwapStepExecution.State.Signing,
             SwapStepExecution.State.AwaitingExecution, SwapStepExecution.State.OriginExecuted,
@@ -68,20 +68,14 @@ sealed interface SwapHistoryStep {
 
         override fun receive(estimatedAmount: BigDecimal): SwapHistoryReceive = when (val state = latestAttempt?.state) {
             null, ExternalSwapHistoryState.Creating, ExternalSwapHistoryState.CreationPending -> SwapHistoryReceive.Estimated(estimatedAmount)
-            is ExternalSwapHistoryState.Created -> when (state.execution.status) {
-                ExternalSwapExecution.Status.COMPLETED -> state.execution.actualReceiveAmount?.let(SwapHistoryReceive::Received) ?: SwapHistoryReceive.Unknown
-                ExternalSwapExecution.Status.REFUNDED -> state.execution.refundAmount?.let(SwapHistoryReceive::Refunded) ?: SwapHistoryReceive.Unknown
-                ExternalSwapExecution.Status.FAILED, ExternalSwapExecution.Status.EXPIRED,
-                ExternalSwapExecution.Status.DEPOSIT_FAILED, ExternalSwapExecution.Status.DEPOSIT_BLOCKED -> SwapHistoryReceive.Unknown
-                ExternalSwapExecution.Status.AWAITING_DEPOSIT, ExternalSwapExecution.Status.CONFIRMING, ExternalSwapExecution.Status.EXCHANGING,
-                ExternalSwapExecution.Status.ON_HOLD, ExternalSwapExecution.Status.UNKNOWN ->
-                    SwapHistoryReceive.Estimated(state.execution.expectedReceiveAmount)
-            }
+            is ExternalSwapHistoryState.Created -> state.execution.historyReceive()
         }
 
         fun pay(estimatedAmount: BigDecimal): SwapHistoryPay = when (val state = latestAttempt?.state) {
             null, ExternalSwapHistoryState.Creating, ExternalSwapHistoryState.CreationPending -> SwapHistoryPay.Estimated(estimatedAmount)
-            is ExternalSwapHistoryState.Created -> state.execution.actualPayAmount?.let(SwapHistoryPay::Paid) ?: SwapHistoryPay.Estimated(estimatedAmount)
+            is ExternalSwapHistoryState.Created -> {
+                state.execution.actualPayAmount?.let(SwapHistoryPay::Paid) ?: SwapHistoryPay.Estimated(state.execution.payAmount)
+            }
         }
 
         fun createdOrderKeys(): Set<OrderAttemptKey> = attempts.filter { it.state is ExternalSwapHistoryState.Created }.mapTo(mutableSetOf()) { it.key }
@@ -92,4 +86,10 @@ sealed interface SwapHistoryStep {
     data class RouteEdge(val exchangeType: SwapExchangeType, val assetIn: Asset, val assetOut: Asset, val poolId: String?)
 
     data class Asset(val id: FullChainAssetId, val chainAsset: Chain.Asset?)
+}
+
+internal fun List<SwapHistoryStep>.route(): List<SwapRouteEdgeId> = flatMap { step ->
+    step.route.map { edge ->
+        SwapRouteEdgeId(from = edge.assetIn.id, to = edge.assetOut.id, exchangeType = edge.exchangeType, pool = edge.poolId)
+    }
 }

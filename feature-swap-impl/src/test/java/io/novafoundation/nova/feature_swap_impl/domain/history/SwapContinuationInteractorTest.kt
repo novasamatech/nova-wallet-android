@@ -47,7 +47,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
@@ -130,9 +129,12 @@ class SwapContinuationInteractorTest {
 
     @Test
     fun `remaining credit comes from the saved receipt without querying balances or creating orders`() = runTest {
-        whenever(historyRepository.observeDetails(7, "swap")).thenReturn(flowOf(record()))
+        val original = record()
+        whenever(historyRepository.observeDetails(7, "swap")).thenReturn(flowOf(original))
 
-        assertEquals(pay.id.withAmount(BigInteger.valueOf(100)), interactor.remainingCredit(id))
+        val remaining = interactor.remainingRoute(id) as SwapRemainingRoute.Available
+        assertEquals(original, remaining.record)
+        assertEquals(pay.id.withAmount(BigInteger.valueOf(100)), remaining.credit)
         verifyNoInteractions(orderRepository, tokenRepository, chainRegistry, swapInteractor)
     }
 
@@ -143,8 +145,8 @@ class SwapContinuationInteractorTest {
         val unknown = prefix.copy(execution = prefix.execution?.copy(state = SwapStepExecution.State.SubmissionUnknown))
         whenever(historyRepository.observeDetails(7, "swap")).thenReturn(flowOf(null), flowOf(saved.copy(steps = listOf(unknown, saved.steps.last()))))
 
-        assertNull(interactor.remainingCredit(id))
-        assertNull(interactor.remainingCredit(id))
+        assertEquals(SwapRemainingRoute.Unavailable, interactor.remainingRoute(id))
+        assertEquals(SwapRemainingRoute.Unavailable, interactor.remainingRoute(id))
         verifyNoInteractions(orderRepository, tokenRepository, chainRegistry, swapInteractor)
     }
 

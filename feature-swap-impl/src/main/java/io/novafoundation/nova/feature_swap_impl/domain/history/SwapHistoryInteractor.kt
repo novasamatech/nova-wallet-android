@@ -6,6 +6,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecutio
 import javax.inject.Inject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
@@ -31,7 +32,17 @@ class SwapHistoryInteractor @Inject constructor(
     fun observeDetails(metaAccountId: Long, swapId: String): Flow<SwapHistoryRecord?> =
         executionTracker.trackWhileVisible(historyRepository.observeDetails(metaAccountId, swapId)) { record ->
             record?.createdOrderKeys().orEmpty()
-        }.trackOnChain { record -> listOfNotNull(record?.takeIf { it.needsRecovery() }?.id) }
+        }
+            .trackOnChain { record -> listOfNotNull(record?.takeIf { it.needsRecovery() }?.id) }
+            .combine(executionTracker.unavailableOrders) { record, unavailable ->
+                val key = record?.latestOrderAttempt?.key
+                if (key in unavailable && record?.externalExecution?.isFinished == false) {
+                    record.copy(isTrackingUnavailable = true)
+                } else {
+                    record
+                }
+            }
+            .distinctUntilChanged()
 
     private fun SwapHistoryRecord.needsRecovery(): Boolean {
         return steps.any { it is SwapHistoryStep.OnChain && it.execution?.needsRecovery == true }

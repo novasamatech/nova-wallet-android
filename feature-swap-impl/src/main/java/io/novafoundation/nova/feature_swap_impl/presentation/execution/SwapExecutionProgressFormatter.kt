@@ -26,6 +26,8 @@ import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.assetOrNull
 import io.novafoundation.nova.feature_wallet_api.domain.model.amountFromPlanks
 import java.math.BigDecimal
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
+import io.novafoundation.nova.runtime.multiNetwork.chainsById
 import javax.inject.Inject
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
 import io.novafoundation.nova.common.utils.formatting.format
@@ -39,6 +41,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
     private val resourceManager: ResourceManager,
     private val chainRegistry: ChainRegistry,
     private val externalFormatter: ExternalSwapExecutionFormatter,
+    private val assetsFormatter: SwapRecordAssetsFormatter,
     private val onChainFormatter: OnChainSwapExecutionFormatter,
     private val tokenFormatter: TokenFormatter,
 ) {
@@ -100,7 +103,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
 
     suspend fun order(progress: SwapExecutionProgress.Order, operation: SwapOperationPayload, startedAt: Long): SwapExecutionProgressModel {
         val remaining = progress.estimatedDepositMillis?.let { (startedAt + it - System.currentTimeMillis()).coerceAtLeast(0) }
-        return external(externalFormatter.format(progress.execution, operation, remaining))
+        return external(externalFormatter.format(progress, operation, remaining))
     }
 
     fun external(model: ExternalSwapExecutionModel): SwapExecutionProgressModel = when (val content = model.content) {
@@ -137,9 +140,12 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
     }
 
     suspend fun remaining(state: SwapExecutionProgress.Remaining): SwapExecutionProgressModel {
-        val asset = chainRegistry.assetOrNull(state.credit.chainAssetId) ?: return interrupted()
-        val network = chainRegistry.getChain(asset.chainId).name
-        val amount = tokenFormatter.formatToken(asset.amountFromPlanks(state.credit.amount), asset.symbol, TokenConfig(useAbbreviation = false))
+        val chains = chainRegistry.chainsById()
+        val record = state.route.record
+        val credit = state.route.credit
+        val chain = chains[credit.chainAssetId.chainId] ?: return interrupted()
+        val asset = chain.assetsById[credit.chainAssetId.assetId] ?: return interrupted()
+        val amount = tokenFormatter.formatToken(asset.amountFromPlanks(credit.amount), asset.symbol, TokenConfig(useAbbreviation = false))
         val message = when (state.reason) {
             SwapExecutionProgress.Remaining.Reason.REVIEW -> R.string.swap_remaining_review
             SwapExecutionProgress.Remaining.Reason.CREATION_UNKNOWN -> R.string.swap_order_creation_unknown
@@ -149,12 +155,13 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
             SwapExecutionProgress.Remaining.Reason.UNAVAILABLE -> R.string.swap_remaining_unavailable
         }
         return SwapExecutionProgressModel(
-            title = resourceManager.getString(R.string.swap_remaining_credit, amount, network),
+            title = resourceManager.getString(R.string.swap_remaining_credit, amount, chain.name),
+            steps = onChainFormatter.completedSteps(record, chains),
             subtitle = resourceManager.getString(message),
             primaryButton = button(R.string.common_continue, Action.ReviewRemaining(state.id)),
             secondaryButton = button(R.string.common_close, Action.Close),
             canClose = true,
-            summary = Summary.Hidden
+            summary = Summary.Remaining(assetsFormatter.format(record, chains))
         )
     }
 
@@ -218,22 +225,31 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
             Stage.ON_HOLD -> R.string.swap_history_on_hold
         }
         val canClose = progress.canClose
-        val continues = canClose
-        val primaryButton = progress.action?.let(::externalAction) ?: if (canClose) button(R.string.common_close, Action.Close) else null
+        val showHistory = progress.action is ExternalSwapExecutionModel.Action.ShowHistory
+        val primaryButton = when {
+            progress.action != null -> externalAction(progress.action)
+            canClose -> button(R.string.common_close, Action.Close)
+            else -> null
+        }
+        val message = when {
+            model.trackingUnavailable -> resourceManager.getString(R.string.swap_tracking_unavailable)
+            canClose -> resourceManager.getString(R.string.swap_external_continues)
+            else -> null
+        }
         return SwapExecutionProgressModel(
-            title = resourceManager.getString(title),
+            title = resourceManager.getString(if (showHistory) R.string.swap_execution_unknown_title else title),
             subtitle = progress.message,
-            timer = progress.countdown?.let { ExecutionTimerView.State.CountdownTimer(it) },
+            timer = progress.countdown?.takeIf { !showHistory }?.let { ExecutionTimerView.State.CountdownTimer(it) },
             progress = progress.progress,
-            steps = progress.steps,
-            message = if (continues) resourceManager.getString(R.string.swap_external_continues) else null,
+            steps = model.completedSteps + progress.steps,
+            message = message,
             transaction = model.depositTransaction,
             providerTransaction = model.providerDepositTransaction,
             supportId = model.exchangeId.takeIf { progress.action == ExternalSwapExecutionModel.Action.ContactSupport },
             primaryButton = primaryButton,
             secondaryButton = if (canClose && progress.action != null) button(R.string.common_close, Action.Close) else null,
             canClose = canClose,
-            keepScreenOn = !canClose,
+            keepScreenOn = !canClose && !showHistory,
             summary = model.details(showResult = false),
         )
     }
@@ -253,6 +269,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
             subtitle = result.date,
             timer = if (success) ExecutionTimerView.State.Success else ExecutionTimerView.State.Error,
             message = result.message,
+            steps = model.completedSteps,
             transaction = result.transaction ?: model.depositTransaction,
             providerTransaction = model.providerDepositTransaction,
             supportId = model.exchangeId.takeIf { action.action is Action.ContactSupport },
@@ -264,6 +281,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
     }
 
     private fun externalAction(action: ExternalSwapExecutionModel.Action): SwapExecutionButton = when (action) {
+        is ExternalSwapExecutionModel.Action.ShowHistory -> button(R.string.swap_show_in_history, Action.ShowHistory(action.id))
         ExternalSwapExecutionModel.Action.Close -> button(R.string.common_done, Action.Close)
         is ExternalSwapExecutionModel.Action.ViewToken -> SwapExecutionButton(label = action.label, action = Action.ViewToken)
         ExternalSwapExecutionModel.Action.Retry, ExternalSwapExecutionModel.Action.ContactSupport -> button(

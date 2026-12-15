@@ -16,6 +16,10 @@ import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.TokenConfig
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetIdWithAmount
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapRemainingRoute
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
 import io.novafoundation.nova.common.view.ExecutionTimerView
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
@@ -52,6 +56,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 
 class SwapExecutionProgressFormatterTest {
@@ -81,10 +86,13 @@ class SwapExecutionProgressFormatterTest {
         tokenFormatter = tokenFormatter,
     )
 
+    private val assetsFormatter = mock(SwapRecordAssetsFormatter::class.java)
+
     private val formatter = SwapExecutionProgressFormatter(
         resourceManager = resourceManager,
         chainRegistry = chainRegistry,
         externalFormatter = externalFormatter,
+        assetsFormatter = assetsFormatter,
         onChainFormatter = onChainFormatter,
         tokenFormatter = tokenFormatter,
     )
@@ -240,11 +248,11 @@ class SwapExecutionProgressFormatterTest {
     }
 
     @Test
-    fun `a signed unknown deposit can close and preserves both transaction sources`() {
+    fun `a provider acknowledged deposit can close and preserves both transaction sources`() {
         val running = Content.Running(
             stage = Stage.DEPOSIT,
             progress = "Waiting",
-            message = "Deposit may have been sent",
+            message = "Deposit received",
             countdown = null,
             steps = emptyList(),
             canClose = true,
@@ -259,6 +267,29 @@ class SwapExecutionProgressFormatterTest {
         assertEquals("provider-hash", model.providerTransaction)
         assertEquals(R.string.swap_external_continues.toString(), model.message)
         assertEquals(R.string.swap_external_can_close.toString(), model.title)
+    }
+
+    @Test
+    fun `lost tracking gives a history exit and keeps the deposit reference without a retry`() {
+        val id = SwapHistoryItemId(metaAccountId = 7, swapId = "swap")
+        val running = Content.Running(
+            stage = Stage.DEPOSIT,
+            progress = "Waiting",
+            message = "Checking deposit",
+            countdown = null,
+            steps = emptyList(),
+            action = ExternalSwapExecutionModel.Action.ShowHistory(id),
+        )
+        val external = externalModel(content = running, signedHash = "signed", trackingUnavailable = true)
+        val model = formatter.external(external)
+
+        assertFalse(model.canClose)
+        assertFalse(model.keepScreenOn)
+        assertEquals(Action.ShowHistory(id), model.primaryButton?.action)
+        assertNull(model.secondaryButton)
+        assertEquals("signed", model.transaction)
+        assertEquals(R.string.swap_tracking_unavailable.toString(), model.message)
+        assertEquals(R.string.swap_execution_unknown_title.toString(), model.title)
     }
 
     @Test
@@ -461,16 +492,31 @@ class SwapExecutionProgressFormatterTest {
         whenever(chainRegistry.getChain("hub")).thenReturn(chain)
         whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(mapOf("hub" to chain)))
         tokenText = "1,234.50 DOT"
+        val record = mock(SwapHistoryRecord::class.java)
+        val id = SwapHistoryItemId(metaAccountId = 7, swapId = "swap")
+        whenever(record.id).thenReturn(id)
+        val step = mock(SwapHistoryStep.OnChain::class.java)
+        val output = SwapHistoryStep.Asset(id = assetId, chainAsset = asset)
+        whenever(step.assetOut).thenReturn(output)
+        whenever(step.receivedAmount).thenReturn(BigDecimal("1234.5"))
+        whenever(record.completedOnChainSteps).thenReturn(listOf(step))
+        whenever(assetsFormatter.format(record, mapOf("hub" to chain))).thenReturn(assets)
         val remaining = SwapExecutionProgress.Remaining(
-            id = SwapHistoryItemId(metaAccountId = 7, swapId = "swap"),
-            credit = ChainAssetIdWithAmount(chainAssetId = assetId, amount = BigInteger.valueOf(1_234_500_000)),
+            route = SwapRemainingRoute.Available(
+                record = record,
+                credit = ChainAssetIdWithAmount(chainAssetId = assetId, amount = BigInteger.valueOf(1_234_500_000)),
+            ),
             reason = SwapExecutionProgress.Remaining.Reason.REVIEW,
         )
 
-        formatter.remaining(remaining)
+        val model = formatter.remaining(remaining)
 
-        assertEquals(0, BigDecimal("1234.5").compareTo(formattedAmounts.single()))
-        verify(resourceManager).getString(R.string.swap_remaining_credit, "1,234.50 DOT", "Asset Hub")
+        assertSame(assets, model.assets)
+        assertEquals(Action.ReviewRemaining(id), model.primaryButton?.action)
+
+        assertEquals(StepStatus.COMPLETED, model.steps.single().status)
+        assertEquals(listOf("1234.5", "1234.5"), formattedAmounts.map { it.stripTrailingZeros().toPlainString() })
+        verify(resourceManager, times(2)).getString(R.string.swap_remaining_credit, "1,234.50 DOT", "Asset Hub")
     }
 
     private fun externalModel(
@@ -478,6 +524,7 @@ class SwapExecutionProgressFormatterTest {
         signedHash: String? = null,
         providerHash: String? = null,
         repeat: SwapHistoryRepeat? = null,
+        trackingUnavailable: Boolean = false,
     ): ExternalSwapExecutionModel = ExternalSwapExecutionModel(
         assets = assets,
         rate = "estimated rate",
@@ -491,6 +538,7 @@ class SwapExecutionProgressFormatterTest {
         depositTransaction = signedHash,
         providerDepositTransaction = providerHash,
         repeat = repeat,
+        trackingUnavailable = trackingUnavailable,
     )
 
     private fun operationPayload(sourceAsset: AssetPayload = AssetPayload(chainId = "chain", chainAssetId = 0)): SwapOperationPayload {

@@ -10,7 +10,6 @@ import io.novafoundation.nova.common.validation.ValidationStatus
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency.Asset.Companion.toFeePaymentCurrency
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapRouteEdgeId
 import io.novafoundation.nova.feature_swap_api.domain.model.amountOutMin
 import io.novafoundation.nova.feature_swap_api.domain.model.toExecuteArgs
 import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedEdge
@@ -29,7 +28,6 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapSession
 import io.novafoundation.nova.feature_swap_impl.domain.swap.reviewedSwapLimit
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
-import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetIdWithAmount
 import io.novafoundation.nova.feature_wallet_api.domain.model.planksFromAmount
 import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
 import io.novafoundation.nova.runtime.ext.fullId
@@ -71,10 +69,13 @@ class SwapContinuationInteractor @Inject constructor(
         return checkNotNull(historyRepository.observeDetails(id.metaAccountId, id.swapId).first())
     }
 
-    suspend fun remainingCredit(id: SwapHistoryItemId): ChainAssetIdWithAmount? {
-        val record = historyRepository.observeDetails(id.metaAccountId, id.swapId).first() ?: return null
-        val continuation = record.continuation as? SwapContinuation.Available ?: return null
-        return (continuation.funding as? Funding.Received)?.credit
+    suspend fun remainingRoute(id: SwapHistoryItemId): SwapRemainingRoute {
+        val record = historyRepository.observeDetails(id.metaAccountId, id.swapId).first() ?: return SwapRemainingRoute.Unavailable
+        val continuation = record.continuation as? SwapContinuation.Available ?: return SwapRemainingRoute.Unavailable
+        return when (val funding = continuation.funding) {
+            Funding.Direct -> SwapRemainingRoute.Unavailable
+            is Funding.Received -> SwapRemainingRoute.Available(record = record, credit = funding.credit)
+        }
     }
 
     // Re-read after Review. A new order, a hash or a changed segment must invalidate stale confirmations.
@@ -234,12 +235,6 @@ private fun SwapContinuation.Available.session(id: SwapHistoryItemId, newAttempt
         orderAttemptId = attemptId,
         start = SwapSession.Start.Continue(firstStep = firstStep, order = mode)
     )
-}
-
-private fun List<SwapHistoryStep>.route(): List<SwapRouteEdgeId> = flatMap { step ->
-    step.route.map { edge ->
-        SwapRouteEdgeId(from = edge.assetIn.id, to = edge.assetOut.id, exchangeType = edge.exchangeType, pool = edge.poolId)
-    }
 }
 
 private fun Chain.Asset.exactPlanks(amount: BigDecimal): Balance {

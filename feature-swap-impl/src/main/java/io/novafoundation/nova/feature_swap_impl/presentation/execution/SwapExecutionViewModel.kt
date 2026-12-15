@@ -191,7 +191,7 @@ class SwapExecutionViewModel internal constructor(
 
     fun rateClicked() = launchUnit {
         val mode = when (screen.value.summary) {
-            Summary.Hidden -> return@launchUnit
+            Summary.Hidden, is Summary.Remaining -> return@launchUnit
             Summary.Review -> terms.state().quote.swapRateDescriptionMode()
             is SwapExecutionProgressModel.Details -> SwapRateDescriptionMode.Floating(novaFeePercentDisplay = null)
         }
@@ -220,6 +220,10 @@ class SwapExecutionViewModel internal constructor(
 
         when (action) {
             Action.Close -> doneClicked()
+            is Action.ShowHistory -> {
+                closing = true
+                router.showSwapInHistory(action.id)
+            }
             Action.ViewToken -> router.openAssetDetails(operationPayload.quote.assetOut)
             is Action.ContactSupport -> externalActions.showBrowser(action.url)
             Action.Retry -> retryClicked()

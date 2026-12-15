@@ -64,9 +64,38 @@ class ExchangerAHistoryMappingTest {
     @Test
     fun `a provider-confirmed deposit closes submission readiness without a local hash`() {
         val saved = ExchangerAOrderWithStatus(order = order(), status = status(State.CONFIRMING))
-        assertEquals(DepositState.Closed, saved.toExecution()?.depositState)
+        assertEquals(DepositState.ProviderConfirmed, saved.toExecution()?.depositState)
         val unknown = ExchangerAOrderWithStatus(order = order(), status = status(State.UNKNOWN).copy(depositClosed = true))
-        assertEquals(DepositState.Closed, unknown.toExecution()?.depositState)
+        assertEquals(DepositState.ProviderConfirmed, unknown.toExecution()?.depositState)
+    }
+
+    @Test
+    fun `an unknown response keeps a previous deposit confirmation without requiring amounts or hashes`() {
+        val response = ExchangerAOrderStatusRemote(
+            orderId = "provider-id",
+            state = "new_provider_status",
+            pollAfterSeconds = 10,
+            payAmount = ExchangerAOrderStatusRemote.Amount(expected = null, actual = null),
+            receiveAmount = ExchangerAOrderStatusRemote.Amount(expected = null, actual = null),
+            depositAddress = null,
+            payoutAddress = null,
+            refundAddress = null,
+            depositTxHash = null,
+            payoutTxHash = null,
+            refund = ExchangerAOrderStatusRemote.Refund(amount = null, txHash = null),
+            createdAt = null,
+            updatedAt = null,
+        )
+
+        for (state in listOf(State.AWAITING_DEPOSIT, State.CONFIRMING, State.EXCHANGING)) {
+            val saved = ExchangerAOrderWithStatus(order = order(), status = status(state))
+            val updated = ExchangerAOrderWithStatus(order = saved.order, status = response.mapToStatus(saved))
+            val record = updated.toHistoryRecord("swap")
+
+            assertEquals(Status.UNKNOWN, record.status)
+            assertEquals(state != State.AWAITING_DEPOSIT, requireNotNull(record.externalExecution).hasProviderDeposit)
+            assertEquals(state == State.AWAITING_DEPOSIT, record.needsTrackingRecovery)
+        }
     }
 
     @Test
