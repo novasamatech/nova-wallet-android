@@ -10,6 +10,7 @@ fun mapSwapStepExecutionStateToLocal(state: SwapStepExecution.State): SwapStepEx
     SwapStepExecution.State.AwaitingExecution -> SwapStepExecutionLocal.State.AWAITING_EXECUTION
     SwapStepExecution.State.OriginExecuted -> SwapStepExecutionLocal.State.ORIGIN_EXECUTED
     SwapStepExecution.State.Failed -> SwapStepExecutionLocal.State.FAILED
+    SwapStepExecution.State.DeliveryFailed -> SwapStepExecutionLocal.State.DELIVERY_FAILED
     is SwapStepExecution.State.Completed -> SwapStepExecutionLocal.State.COMPLETED
 }
 
@@ -22,6 +23,7 @@ fun mapSwapStepExecutionFromLocal(execution: SwapStepExecutionLocal): SwapStepEx
         SwapStepExecutionLocal.State.AWAITING_EXECUTION -> SwapStepExecution.State.AwaitingExecution
         SwapStepExecutionLocal.State.ORIGIN_EXECUTED -> SwapStepExecution.State.OriginExecuted
         SwapStepExecutionLocal.State.FAILED -> SwapStepExecution.State.Failed
+        SwapStepExecutionLocal.State.DELIVERY_FAILED -> SwapStepExecution.State.DeliveryFailed
         SwapStepExecutionLocal.State.COMPLETED -> SwapStepExecution.State.Completed(checkNotNull(execution.receivedAmountInPlanks).toBigInteger())
     }
     return SwapStepExecution(
@@ -30,5 +32,8 @@ fun mapSwapStepExecutionFromLocal(execution: SwapStepExecutionLocal): SwapStepEx
         signedHash = execution.signedHash,
         blockHash = execution.blockHash,
         state = state,
+        actualSpentAmountInPlanks = execution.actualSpentAmountInPlanks?.toBigInteger(),
+        destinationChainId = execution.destinationChainId,
+        destinationBlockHash = execution.destinationBlockHash,
     )
 }

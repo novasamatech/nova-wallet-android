@@ -22,7 +22,7 @@ import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 
 class SwapNavigator(
-    navigationHoldersRegistry: NavigationHoldersRegistry,
+    private val navigationHoldersRegistry: NavigationHoldersRegistry,
     private val commonDelegate: Navigator
 ) : BaseNavigator(navigationHoldersRegistry), SwapRouter {
 
@@ -74,8 +74,22 @@ class SwapNavigator(
     }
 
     override fun openRetrySwap(payload: SwapSettingsPayload.RepeatOperation) {
+        if (previousBackStackEntry?.destination?.id == R.id.swapHistoryDetailsFragment) return repeatFromHistory(payload)
         requireNotNull(previousBackStackEntry).savedStateHandle[RETRY_KEY] = payload
         back()
+    }
+
+    override fun repeatFromHistory(payload: SwapSettingsPayload.RepeatOperation) {
+        val controller = requireNotNull(navigationHoldersRegistry.firstAttachedNavController)
+        if (controller.popBackStack(R.id.swapHistoryFragment, true)) {
+            controller.currentBackStackEntry?.savedStateHandle?.set(RETRY_KEY, payload)
+        }
+    }
+
+    override fun reviewRemainingSwap(payload: SwapOperationPayload) {
+        navigationBuilder().action(R.id.action_review_remaining_swap)
+            .setArgs(SwapConfirmationFragment.createPayload(payload))
+            .navigateInFirstAttachedContext()
     }
 
     private companion object {

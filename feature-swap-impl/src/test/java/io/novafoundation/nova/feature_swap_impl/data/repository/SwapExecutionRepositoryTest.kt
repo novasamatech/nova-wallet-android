@@ -13,10 +13,13 @@ import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
 import io.novafoundation.nova.feature_swap_api.domain.model.fee.SubmissionOnlyAtomicSwapOperationFee
+import io.novafoundation.nova.core_db.model.SwapStepExecutionLocal
 import io.novafoundation.nova.core_db.model.SwapRouteEdgeLocal
 import io.novafoundation.nova.core_db.model.AssetAndChainId
 import io.novafoundation.nova.feature_swap_impl.data.SwapSource
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainTransferArrival
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainTransferTracking
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.test_shared.any
@@ -31,6 +34,8 @@ import org.junit.Test
 import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.times
+import org.mockito.Mockito.verify
 
 class SwapExecutionRepositoryTest {
 
@@ -128,6 +133,64 @@ class SwapExecutionRepositoryTest {
         whenever(operation.assetOut).thenReturn(FullChainAssetId(chainId = "other", assetId = 1))
         assertTrue(runCatching { repository.start("swap", 7, 0, segment, limit) }.isFailure)
         assertEquals(null, step.execution)
+    }
+
+    @Test
+    fun `same destination checkpoint is idempotent and cannot move its cursor backwards`() = runTest {
+        val sessionId = repository.start("swap", 7, 0, segment, limit)
+        val tracking = CrossChainTransferTracking(
+            destinationChainId = "chain",
+            nextBlock = BigInteger.TEN,
+            messageId = "message",
+        )
+        repository.recordCrossChainTracking("swap", sessionId, tracking)
+        repository.recordCrossChainTracking("swap", sessionId, tracking)
+        repository.recordCrossChainTracking("swap", sessionId, tracking.copy(nextBlock = BigInteger.ONE))
+        assertEquals("10", step.execution?.nextDestinationBlock)
+        verify(swapSource, times(2)).updateExecution(any(), any())
+    }
+
+    @Test
+    fun `live delivery failure stores the destination block and cannot revert to pending`() = runTest {
+        val sessionId = repository.start("swap", 7, 0, segment, limit)
+        repository.recordSubmission("swap", sessionId, segment, limit, submission())
+        repository.record("swap", sessionId, SwapStepExecution.State.OriginExecuted)
+        val tracking = CrossChainTransferTracking(
+            destinationChainId = "chain",
+            nextBlock = BigInteger.TEN,
+            messageId = "message",
+            arrival = CrossChainTransferArrival.Failed(blockHash = "failed-block"),
+        )
+
+        repository.recordCrossChainTracking("swap", sessionId, tracking)
+
+        assertEquals(SwapStepExecutionLocal.State.DELIVERY_FAILED, step.execution?.state)
+        assertEquals("failed-block", step.execution?.destinationBlockHash)
+        assertEquals("10", step.execution?.actualSpentAmountInPlanks)
+        assertTrue(runCatching { repository.record("swap", sessionId, SwapStepExecution.State.OriginExecuted) }.isFailure)
+    }
+
+    @Test
+    fun `actual spent input is stored separately from its quote and completed state cannot regress`() = runTest {
+        val sessionId = repository.start("swap", 7, 0, segment, limit)
+        repository.recordSubmission("swap", sessionId, segment, limit, submission())
+        repository.record(
+            swapId = "swap",
+            sessionId = sessionId,
+            state = SwapStepExecution.State.Completed(BigInteger.TEN),
+            actualSpentAmountInPlanks = BigInteger.valueOf(8),
+        )
+        assertEquals("8", step.execution?.actualSpentAmountInPlanks)
+        assertEquals("10", step.execution?.amountInPlanks)
+        assertTrue(runCatching { repository.record("swap", sessionId, SwapStepExecution.State.SubmissionUnknown) }.isFailure)
+    }
+
+    @Test
+    fun `live journal owns its session until explicitly released`() = runTest {
+        val sessionId = repository.start("swap", 7, 0, segment, limit)
+        assertTrue(repository.isActive(sessionId))
+        repository.release(sessionId)
+        assertEquals(false, repository.isActive(sessionId))
     }
 
     private fun submission() = ExtrinsicSubmission(

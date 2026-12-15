@@ -5,6 +5,7 @@ import retrofit2.http.Headers
 import okhttp3.HttpUrl
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.Url
 
@@ -20,12 +21,20 @@ interface ExchangerAApi {
 
     @POST
     @OneShotRequest
-    suspend fun createOrder(@Url url: HttpUrl, @Body request: ExchangerAOrderRequest): ExchangerACreatedOrderRemote
+    suspend fun createOrder(
+        @Url url: HttpUrl,
+        @Body request: ExchangerAOrderRequest,
+        @Header("X-Nova-Simulation") simulation: String?,
+    ): ExchangerACreatedOrderRemote
 
     @GET
     @Headers("Cache-Control: no-cache, no-store")
-    suspend fun orderStatus(@Url url: HttpUrl): ExchangerAOrderStatusRemote
+    suspend fun orderStatus(@Url url: HttpUrl, @Header("X-Nova-Simulation") simulation: String?): ExchangerAOrderStatusRemote
 
     @POST
-    suspend fun quote(@Url url: HttpUrl, @Body request: ExchangerAQuoteRequest): ExchangerAQuoteRemote
+    suspend fun quote(
+        @Url url: HttpUrl,
+        @Body request: ExchangerAQuoteRequest,
+        @Header("X-Nova-Simulation") simulation: String?,
+    ): ExchangerAQuoteRemote
 }

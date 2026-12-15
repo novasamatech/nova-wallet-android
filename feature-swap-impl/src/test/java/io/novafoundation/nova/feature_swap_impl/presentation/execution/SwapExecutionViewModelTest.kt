@@ -39,10 +39,11 @@ import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeLoaderMixin
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Action
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Button
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionButton
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState.Status
 import io.novafoundation.nova.feature_wallet_api.data.repository.UsdRateRepository
@@ -92,6 +93,8 @@ import org.mockito.Mockito.verifyNoInteractions
 class SwapExecutionViewModelTest {
 
     private val operationLoader = mock(SwapOperationLoader::class.java)
+
+    private val continuationLoader = mock(SwapContinuationLoader::class.java)
 
     private val executionInteractor = mock(SwapExecutionInteractor::class.java)
 
@@ -162,11 +165,15 @@ class SwapExecutionViewModelTest {
 
     private val preparing = SwapExecutionProgressModel(title = "Preparing", summary = Summary.Hidden)
 
-    private val missing = SwapExecutionProgressModel(title = "Missing", primaryButton = Button(label = "Close", action = Action.Close), canClose = true)
+    private val missing = SwapExecutionProgressModel(
+        title = "Missing",
+        primaryButton = SwapExecutionButton(label = "Close", action = Action.Close),
+        canClose = true,
+    )
 
     private val awaitingConfirmation = SwapExecutionProgressModel(
         title = "Confirm deposit",
-        primaryButton = Button(label = "Confirm", action = Action.Confirm),
+        primaryButton = SwapExecutionButton(label = "Confirm", action = Action.Confirm),
         canClose = true,
     )
 
@@ -322,7 +329,7 @@ class SwapExecutionViewModelTest {
     @Test
     fun `retry opens a new swap form while confirm actions outside the pending state are ignored`() = runTest {
         val execution = mock(ExternalSwapExecution::class.java)
-        val retry = SwapExecutionProgressModel(title = "Expired", primaryButton = Button(label = "Retry", action = Action.Retry), canClose = true)
+        val retry = SwapExecutionProgressModel(title = "Expired", primaryButton = SwapExecutionButton(label = "Retry", action = Action.Retry), canClose = true)
         whenever(progressFormatter.order(any(), eq(operation), anyLong())).thenReturn(retry)
         whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any()))
             .thenReturn(flowOf(SwapExecutionProgress.Order(execution = execution)))
@@ -474,6 +481,7 @@ class SwapExecutionViewModelTest {
         }
         val viewModel = SwapExecutionViewModel(
             operationLoader = operationLoader,
+            continuationLoader = continuationLoader,
             operationPayload = operation,
             executionInteractor = executionInteractor,
             progressFormatter = progressFormatter,

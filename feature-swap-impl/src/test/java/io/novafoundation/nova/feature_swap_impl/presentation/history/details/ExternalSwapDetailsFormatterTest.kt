@@ -47,30 +47,30 @@ class ExternalSwapDetailsFormatterTest {
     private val executionTimeFormatter = SwapExecutionTimeFormatter(resourceManager)
 
     private val executionFormatter = ExternalSwapExecutionFormatter(
-        chainRegistry,
-        assetIconProvider,
-        tokenRepository,
-        amountFormatter,
-        tokenFormatter,
-        swapRateFormatter,
-        executionTimeFormatter,
-        resourceManager,
+        chainRegistry = chainRegistry,
+        assetIconProvider = assetIconProvider,
+        tokenRepository = tokenRepository,
+        amountFormatter = amountFormatter,
+        tokenFormatter = tokenFormatter,
+        swapRateFormatter = swapRateFormatter,
+        executionTimeFormatter = executionTimeFormatter,
+        resourceManager = resourceManager,
     )
 
-    private val historyFormatter = SwapHistoryFormatter(tokenFormatter, resourceManager)
+    private val historyFormatter = SwapHistoryFormatter(tokenFormatter = tokenFormatter, resourceManager = resourceManager)
 
     private val formatter = ExternalSwapDetailsFormatter(
-        tokenFormatter,
-        assetIconProvider,
-        resourceManager,
-        executionFormatter,
-        historyFormatter,
+        tokenFormatter = tokenFormatter,
+        assetIconProvider = assetIconProvider,
+        resourceManager = resourceManager,
+        executionFormatter = executionFormatter,
+        historyFormatter = historyFormatter,
     )
 
     private val execution = ExternalSwapExecution(
         orderId = "exchange-id",
-        payAsset = FullChainAssetId("hub", 0),
-        receiveAsset = FullChainAssetId("bittensor", 0),
+        payAsset = FullChainAssetId(chainId = "hub", assetId = 0),
+        receiveAsset = FullChainAssetId(chainId = "bittensor", assetId = 0),
         payAmount = BigDecimal.TEN,
         expectedReceiveAmount = BigDecimal.ONE,
         actualPayAmount = null,
@@ -84,6 +84,7 @@ class ExternalSwapDetailsFormatterTest {
         payoutTxHash = "payout-hash",
         refundTxHash = "refund-hash",
         status = Status.AWAITING_DEPOSIT,
+        depositState = ExternalSwapExecution.DepositState.Submitted,
         pollAfterSeconds = null,
         updatedAt = null,
     )
@@ -100,11 +101,36 @@ class ExternalSwapDetailsFormatterTest {
         assertEquals("${R.string.swap_approximation_sign} 1", pendingCards.assetOut.amount.token)
         assertEquals(null, pendingCards.assetIn.amount.fiat)
         assertEquals(null, pendingCards.assetOut.amount.fiat)
-        assertFalse(pending.rows.any { it.title == R.string.swap_history_estimated_receive })
+        assertTrue(pending.rows.any { it.title == R.string.swap_history_estimated_receive })
 
         val completed = formatter.format(execution.copy(status = Status.COMPLETED), chains)
         assertEquals("—", requireNotNull(completed.assets).assetOut.amount.token)
         assertEquals("—", completed.amount.token)
+    }
+
+    @Test
+    fun `simulated transactions stay copyable and simulated failures have no support link`() {
+        val chains = mapOf("hub" to chain("hub", "DOT"), "bittensor" to chain("bittensor", "TAO"))
+        val simulated = execution.copy(
+            orderId = "simulated0123456789abcd",
+            status = Status.FAILED,
+            depositState = ExternalSwapExecution.DepositState.Simulated,
+        )
+
+        val model = formatter.format(simulated, chains)
+        val transactionTitles = setOf(
+            R.string.swap_history_deposit_transaction,
+            R.string.swap_history_provider_deposit_transaction,
+            R.string.swap_history_payout_transaction,
+            R.string.swap_history_refund_transaction,
+        )
+        val transactions = model.rows.filter { it.title in transactionTitles }
+
+        assertEquals(4, transactions.size)
+        assertTrue(transactions.all { it.action is Action.Copy })
+        assertEquals(null, model.support)
+        assertEquals(R.string.swap_simulation_status.toString(), model.status)
+        assertTrue(model.rows.single { it.title == R.string.swap_history_deposit_address }.action is Action.Copy)
     }
 
     private fun chain(id: String, symbol: String): Chain {
@@ -166,8 +192,8 @@ class ExternalSwapDetailsFormatterTest {
         val transactions = model.rows.mapNotNull { it.action as? Action.External }
             .filter { it.type is ExternalActions.Type.Extrinsic }
 
-        assertEquals(listOf(hub, bittensor, hub), transactions.map { it.chain })
-        assertEquals(listOf("signed-hash", "payout-hash", "refund-hash"), transactions.map { it.type.primaryValue })
+        assertEquals(listOf(hub, hub, bittensor, hub), transactions.map { it.chain })
+        assertEquals(listOf("signed-hash", "provider-deposit-hash", "payout-hash", "refund-hash"), transactions.map { it.type.primaryValue })
         assertEquals("10", model.rows.single { it.title == R.string.swap_history_refund }.value)
         assertEquals("10", model.amount.token)
     }

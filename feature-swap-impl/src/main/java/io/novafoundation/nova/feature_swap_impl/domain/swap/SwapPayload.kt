@@ -2,6 +2,8 @@ package io.novafoundation.nova.feature_swap_impl.domain.swap
 
 import io.novafoundation.nova.common.utils.Fraction
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
+import io.novafoundation.nova.feature_swap_api.domain.model.OnChainSwapEdge
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.domain.model.createAggregated
@@ -29,4 +31,10 @@ internal fun SwapPayload.reviewedSwapLimit(): SwapLimit {
         is SwapLimit.SpecifiedIn -> limit.copy(amountOutQuote = swapQuote.planksOut, amountOutMin = lastSegment.netFlow.amountOutMin)
         is SwapLimit.SpecifiedOut -> limit.copy(amountOut = swapQuote.planksOut)
     }
+}
+
+internal fun SwapQuote.endsWithSingleExternalExchange(): Boolean {
+    val path = quotedPath.path
+    return path.lastOrNull()?.edge?.exchangeType == SwapExchangeType.EXCHANGER_A &&
+        path.dropLast(1).all { it.edge is OnChainSwapEdge }
 }

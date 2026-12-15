@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.isSimulatedOrderId
 import io.novasama.substrate_sdk_android.hash.isPositive
 import io.novafoundation.nova.common.utils.isPositive
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
@@ -29,6 +30,7 @@ internal fun ExchangerACreatedOrderRemote.mapToCreatedOrder(attempt: ExchangerAO
 @Throws(IOException::class)
 internal fun ExchangerAOrderStatusRemote.mapToCreatedOrder(order: ExchangerAOrderLocal, payAsset: Chain.Asset): ExternalSwapOrder.Created {
     val saved = requireNotNull(order.created)
+    if (orderId != saved.orderId) throw IOException("Wrong exchange order in deposit status")
     val deposit = requireNotNull(saved.deposit)
     val receivedDeposit = payAmount.actual?.let { parseExchangerAAmount(it, payAsset, "payAmount.actual", allowZero = true).isPositive() }
 
@@ -49,6 +51,7 @@ internal fun ExchangerAOrderStatusRemote.mapToCreatedOrder(order: ExchangerAOrde
 internal fun ExchangerAOrderLocal.toDomain(): ExternalSwapOrder {
     val order = created ?: return ExternalSwapOrder.CreationPending
     if (order.blockReason != null) return order.toDomain()
+    if (isSimulatedOrderId(order.orderId)) return ExternalSwapOrder.Simulated
     val savedSubmission = submission ?: return order.toDomain()
 
     return when (savedSubmission.state) {

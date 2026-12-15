@@ -1,24 +1,39 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
+import android.util.Log
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import androidx.lifecycle.viewModelScope
-import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecutionTracker
-import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
-import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
-import io.novafoundation.nova.common.utils.CopyValueMixin
+import io.novafoundation.nova.common.mixin.api.Validatable
+import io.novafoundation.nova.common.validation.ValidationExecutor
+import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.SwapRateDescriptionMode
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.flow
-import io.novafoundation.nova.runtime.repository.ChainStateRepository
-import io.novafoundation.nova.runtime.repository.expectedBlockTime
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.canClose
+import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapExecutionInteractor
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toSwapPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Action
+import io.novafoundation.nova.feature_swap_impl.presentation.main.mapSwapValidationFailureToUI
+import io.novafoundation.nova.feature_swap_impl.presentation.main.recheckOnProceed
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
+import io.novafoundation.nova.common.utils.CopyValueMixin
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState.Status
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmittedTransaction
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filterNotNull
+import io.novafoundation.nova.common.utils.flowOf
+import io.novafoundation.nova.feature_wallet_api.presentation.model.fullChainAssetId
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.trackSwapEvent
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Summary
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onEach
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapEntryPoint
 import io.novafoundation.nova.analytics.AmountBucket
 import io.novafoundation.nova.analytics.AnalyticsEvent
@@ -31,7 +46,6 @@ import io.novafoundation.nova.common.utils.formatting.format
 import io.novafoundation.nova.common.utils.inBackground
 import io.novafoundation.nova.common.utils.launchUnit
 import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
-import io.novafoundation.nova.feature_account_api.presenatation.navigation.ExtrinsicNavigationWrapper
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationDisplayData
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapOperationSubmissionException
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgress
@@ -41,8 +55,6 @@ import io.novafoundation.nova.feature_swap_api.domain.model.remainingTimeWhenExe
 import io.novafoundation.nova.feature_swap_api.domain.model.swapDirection
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.toParcel
-import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.launchPriceDifferenceDescription
-import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.launchSlippageDescription
 import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.launchSwapRateDescription
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
@@ -53,6 +65,8 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.details.Swap
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.createForSwap
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapState
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.common.mixin.api.Retriable
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapProgressModel
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.FeeLoaderMixinV2
@@ -64,21 +78,19 @@ import io.novafoundation.nova.runtime.multiNetwork.asset
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.runtime.multiNetwork.chainWithAsset
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainDeliveryFailedException
 import io.novafoundation.nova.feature_wallet_api.data.repository.UsdRateRepository
 import io.novafoundation.nova.feature_wallet_api.data.repository.planksToUsd
 
 class SwapExecutionViewModel internal constructor(
     private val operationLoader: SwapOperationLoader,
-    val payload: SwapExecutionPayload,
-    tracker: ExternalSwapExecutionTracker,
-    chainStateRepository: ChainStateRepository,
-    externalFormatter: ExternalSwapExecutionFormatter,
+    private val continuationLoader: SwapContinuationLoader,
+    private val operationPayload: SwapOperationPayload,
+    private val executionInteractor: SwapExecutionInteractor,
+    private val progressFormatter: SwapExecutionProgressFormatter,
+    private val validationExecutor: ValidationExecutor,
     private val copyValueMixin: CopyValueMixin,
     private val savedState: SwapExecutionSavedState,
     private val externalActions: ExternalActions.Presentation,
@@ -90,101 +102,143 @@ class SwapExecutionViewModel internal constructor(
     private val feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
     private val confirmationDetailsFormatter: SwapConfirmationDetailsFormatter,
     private val descriptionBottomSheetLauncher: DescriptionBottomSheetLauncher,
-    private val extrinsicNavigationWrapper: ExtrinsicNavigationWrapper,
     private val analyticsService: AnalyticsService,
     private val usdRateRepository: UsdRateRepository,
 ) : BaseViewModel(),
     Retriable by operationLoader,
     ExternalActions by externalActions,
     DescriptionBottomSheetLauncher by descriptionBottomSheetLauncher,
-    ExtrinsicNavigationWrapper by extrinsicNavigationWrapper {
+    Validatable by validationExecutor {
 
-    private val operationPayload = payload.operation
+    private val screen = MutableStateFlow(progressFormatter.preparing())
 
-    internal val externalProgress = when (payload) {
-        is SwapExecutionPayload.External -> {
-            val key = OrderAttemptKey(operationPayload.metaAccountId, OrderAttemptId.fromString(payload.orderAttemptId))
-            val transferEstimate = flow<Long?> {
-                emit(null)
-                emit(chainStateRepository.expectedBlockTime(operationPayload.quote.assetIn.chainId).inWholeMilliseconds)
-            }.catch { emit(null) }
-            combine(tracker.observeVisible(key), transferEstimate) { execution, estimate ->
-                val remaining = estimate?.let { (savedState.at + it - System.currentTimeMillis()).coerceAtLeast(0) }
-                execution?.let { externalFormatter.format(it, operationPayload, remaining) }
-            }
-        }
-        is SwapExecutionPayload.OnChain -> emptyFlow()
-    }.shareWhileSubscribed()
+    internal val progress = screen.asStateFlow()
 
-    private val canClose = when (payload) {
-        is SwapExecutionPayload.OnChain -> flowOf(false)
-        is SwapExecutionPayload.External -> externalProgress.map { it.canClose }
-    }
+    val simulationMessage = operationPayload.quote.simulation.takeUnless { it == ChangeNowSimulation.DISABLED }
+        ?.let { resourceManager.getString(R.string.swap_simulation_tracking_notice, it.name) }
 
-    private val swapStateFlow = when (payload) {
-        is SwapExecutionPayload.OnChain -> operationLoader.state(viewModelScope)
-        is SwapExecutionPayload.External -> emptyFlow()
-    }.shareInBackground()
-
-    private val swapProgressFlow = MutableStateFlow<SwapProgress?>(null)
+    private val visible = screen.subscriptionCount.map { it > 0 }
 
     private var checkpoint = if (savedState.status == Status.NEW) savedState.copy(status = Status.RUNNING) else savedState
 
-    fun saveExecutionState(): SwapExecutionSavedState = checkpoint
+    private var failedStep: SwapProgressStep? = null
 
-    private val totalSteps = swapStateFlow.map { it.fee.segments.size }
+    private var validating = false
 
-    val swapProgressModel = combine(swapStateFlow, swapProgressFlow) { swapState, swapProgress ->
-        when {
-            swapProgress != null -> swapProgress.toUi(swapState)
-            savedState.status == Status.RUNNING -> SwapProgressModel.Interrupted(
-                resourceManager.getString(R.string.swap_execution_interrupted),
-                resourceManager.formatDateTime(checkpoint.at),
-                stepModels(swapState, checkpoint.stepIndex, unknown = true)
-            )
-            else -> null
-        }
-    }.filterNotNull().shareInBackground()
+    private var closing = false
 
     val feeMixin = feeLoaderMixinFactory.createForSwap(
-        chainAssetIn = swapStateFlow.map { it.quote.assetIn },
+        chainAssetIn = flowOf { chainRegistry.asset(operationPayload.quote.assetIn.fullChainAssetId) },
         interactor = swapInteractor
     )
 
-    val confirmationDetailsFlow = swapStateFlow.map {
-        confirmationDetailsFormatter.format(it.quote, it.slippage)
-    }.shareInBackground()
+    // The fee can finish loading while the operation summary is still hidden.
+    internal val reviewedFeeStatus
+        get() = feeMixin.fee.value.takeIf { screen.value.showReviewedTerms }
+
+    // An already signed order can be tracked from storage even if its original route is no longer available.
+    private val swapStateFlow by lazy {
+        operationLoader.state(viewModelScope)
+            .onEach { state -> launch { feeMixin.setFee(state.fee) } }
+            .shareInBackground()
+    }
+
+    val confirmationDetailsFlow = progress.map { it.showReviewedTerms }
+        .distinctUntilChanged()
+        .filter { it }
+        .map {
+            val state = swapStateFlow.first()
+            confirmationDetailsFormatter.format(state.quote, state.slippage)
+        }
+        .filter { screen.value.showReviewedTerms }
 
     init {
-        // TODO(NW-2529): With mixed routes, replace SwapExecutionPayload with SwapOperationPayload and use one progress flow.
-        // Call startSwap() here for new multi-step routes and all ChangeNOW swaps, including ChangeNOW-only routes.
-        // Restore the same swap ID and progress without recreating history, orders or transactions.
-        when (payload) {
-            is SwapExecutionPayload.OnChain -> {
-                setFee()
-                if (savedState.status == Status.NEW) executeSwap() else restoreProgress()
+        launch {
+            if (savedState.status == Status.NEW) {
+                startSwap(loadOperation())
+            } else {
+                collectProgress(executionInteractor.restoreProgress(operationPayload.metaAccountId, visible))
             }
-            is SwapExecutionPayload.External -> Unit
         }
     }
 
-    private fun restoreProgress() = launchUnit {
-        val state = swapStateFlow.first()
-        when (savedState.status) {
-            Status.COMPLETED -> swapProgressFlow.value = SwapProgress.Done
-            Status.FAILED -> {
-                val segment = state.fee.segments.getOrNull(savedState.stepIndex) ?: return@launchUnit
-                val step = SwapProgressStep(savedState.stepIndex, segment.operation.constructDisplayData(segment.netFlow), segment.operation)
-                swapProgressFlow.value = SwapProgress.Failure(IllegalStateException(savedState.reason), step, savedTransaction())
+    fun saveExecutionState(): SwapExecutionSavedState = checkpoint
+
+    private suspend fun loadOperation(): SwapPayload = swapStateFlow.first().toSwapPayload(operationPayload.metaAccountId)
+
+    private suspend fun startSwap(payload: SwapPayload) {
+        collectProgress(executionInteractor.startSwap(payload, visible))
+    }
+
+    private suspend fun collectProgress(updates: Flow<SwapExecutionProgress>) {
+        try {
+            updates.inBackground().collect { update ->
+                screen.value = when (update) {
+                    is SwapExecutionProgress.Transaction -> transactionProgress(update.progress)
+                    SwapExecutionProgress.Result.Completed -> transactionProgress(SwapProgress.Done)
+                    is SwapExecutionProgress.Result.Submitted -> error("Delayed submissions must finish on Confirm")
+                    is SwapExecutionProgress.Result.Failed -> {
+                        analyticsService.trackSwapEvent { AnalyticsEvent.SwapFailed(update.error.toSwapFailureReason()) }
+                        progressFormatter.failed(update)
+                    }
+                    is SwapExecutionProgress.Deposit -> {
+                        loadOperation()
+                        progressFormatter.deposit(update)
+                    }
+                    is SwapExecutionProgress.OutsideLimits -> progressFormatter.outsideLimits(update, operationPayload)
+                    is SwapExecutionProgress.ReviewOrder -> progressFormatter.reviewOrder(update)
+                    is SwapExecutionProgress.Remaining -> progressFormatter.remaining(update)
+                    is SwapExecutionProgress.Order -> progressFormatter.order(update, operationPayload, savedState.at)
+                    SwapExecutionProgress.OrderMissing -> progressFormatter.missing()
+                    SwapExecutionProgress.RestoreCheckpoint -> restoreProgress()
+                }
             }
-            Status.NEW, Status.RUNNING -> Unit // Never submit again when Android restores an execution screen.
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e("Swaps", "Could not display execution progress", error)
+            screen.value = progressFormatter.interrupted()
         }
+    }
+
+    private suspend fun transactionProgress(progress: SwapProgress): SwapExecutionProgressModel {
+        updateCheckpoint(progress)
+        if (progress is SwapProgress.Failure) failedStep = progress.attemptedStep
+        trackSwapProgress(progress, savedState.at)
+        return progressFormatter.onChain(progress.toUi(swapStateFlow.first()))
+    }
+
+    private suspend fun restoreProgress(): SwapExecutionProgressModel {
+        val state = swapStateFlow.first()
+        val model = when (savedState.status) {
+            Status.COMPLETED -> createCompletedStatus()
+            Status.FAILED, Status.DELIVERY_FAILED -> {
+                val segment = state.fee.segments[savedState.stepIndex]
+                val step = SwapProgressStep(
+                    index = savedState.stepIndex,
+                    displayData = segment.operation.constructDisplayData(segment.netFlow),
+                    operation = segment.operation
+                )
+                failedStep = step
+                SwapProgress.Failure(
+                    error = IllegalStateException(savedState.reason),
+                    attemptedStep = step,
+                    transaction = savedTransaction()
+                ).toUi(state)
+            }
+            Status.NEW, Status.RUNNING -> SwapProgressModel.Interrupted(
+                reason = resourceManager.getString(R.string.swap_execution_interrupted),
+                at = createAtLabel(),
+                steps = stepModels(state, checkpoint.stepIndex, unknown = true)
+            )
+        }
+        return progressFormatter.onChain(model)
     }
 
     private fun savedTransaction(): SwapSubmittedTransaction? {
         val hash = checkpoint.transactionHash ?: return null
         val chain = checkpoint.transactionChainId ?: return null
-        return SwapSubmittedTransaction(chain, hash, checkpoint.transactionFailed)
+        return SwapSubmittedTransaction(chainId = chain, hash = hash, failedOnChain = checkpoint.transactionFailed)
     }
 
     fun transactionClicked() = launchUnit {
@@ -193,19 +247,12 @@ class SwapExecutionViewModel internal constructor(
     }
 
     fun rateClicked() = launchUnit {
-        val mode = when (payload) {
-            is SwapExecutionPayload.OnChain -> swapStateFlow.first().quote.swapRateDescriptionMode()
-            is SwapExecutionPayload.External -> SwapRateDescriptionMode.Floating(novaFeePercentDisplay = null)
+        val mode = when (screen.value.summary) {
+            Summary.Hidden -> return@launchUnit
+            Summary.Review -> swapStateFlow.first().quote.swapRateDescriptionMode()
+            is SwapExecutionProgressModel.Details -> SwapRateDescriptionMode.Floating(novaFeePercentDisplay = null)
         }
         launchSwapRateDescription(resourceManager, mode)
-    }
-
-    fun priceDifferenceClicked() {
-        launchPriceDifferenceDescription(resourceManager)
-    }
-
-    fun slippageClicked() {
-        launchSlippageDescription(resourceManager)
     }
 
     fun networkFeeClicked() {
@@ -217,107 +264,121 @@ class SwapExecutionViewModel internal constructor(
     }
 
     fun externalTransactionClicked(hash: String) = launchUnit {
-        val chain = chainRegistry.getChain(operationPayload.quote.assetIn.chainId)
+        val chain = chainRegistry.getChain(operationPayload.quote.route.last().assetIn.chainId)
         externalActions.showExternalActions(ExternalActions.Type.Extrinsic(hash), chain)
     }
 
     fun copyExchangeId(id: String) = copyValueMixin.copyValue(id)
 
-    internal fun externalResultClicked(action: ExternalSwapExecutionModel.Action) {
+    internal fun actionClicked(action: Action) {
+        val model = screen.value
+        if (closing || validating) return
+        if (action != model.primaryButton?.action && action != model.secondaryButton?.action) return
+
         when (action) {
-            is ExternalSwapExecutionModel.Action.ViewToken -> router.openAssetDetails(operationPayload.quote.assetOut)
-            ExternalSwapExecutionModel.Action.ContactSupport -> externalActions.showBrowser("https://support.changenow.io/hc/en-us/requests/new")
-            ExternalSwapExecutionModel.Action.Retry -> {
-                val quote = operationPayload.quote
-                router.openRetrySwap(
-                    SwapSettingsPayload.RepeatOperation(
-                        assetIn = quote.assetIn,
-                        assetOut = quote.assetOut,
-                        amount = quote.requestedAmount,
-                        direction = quote.direction,
-                        source = SwapEntryPoint.RETRY,
-                        metaAccountId = operationPayload.metaAccountId,
-                        slippage = operationPayload.slippage,
-                    )
-                )
+            Action.Close -> doneClicked()
+            Action.ViewToken -> router.openAssetDetails(operationPayload.quote.assetOut)
+            is Action.ContactSupport -> externalActions.showBrowser(action.url)
+            Action.Retry -> retryClicked()
+            is Action.RetryOrder -> router.openRetrySwap(action.params.toPayload(operationPayload.metaAccountId, operationPayload.slippage))
+            Action.Confirm -> confirmAgain(model)
+            is Action.ReviewRemaining -> reviewRemaining(action.id, model)
+        }
+    }
+
+    private fun reviewRemaining(id: SwapHistoryItemId, pending: SwapExecutionProgressModel) {
+        validating = true
+        launch {
+            try {
+                val review = continuationLoader.load(id, viewModelScope)
+                if (closing || screen.value !== pending) return@launch
+                review.onSuccess { operation ->
+                    closing = true
+                    router.reviewRemainingSwap(operation.copy(returnToTab = operationPayload.returnToTab))
+                }.onFailure {
+                    showError(resourceManager.getString(R.string.swap_remaining_unavailable))
+                }
+            } finally {
+                validating = false
             }
         }
     }
 
-    fun retryClicked() = launchUnit {
-        val swapFailure = swapProgressFlow.first() as? SwapProgress.Failure ?: return@launchUnit
-        if (checkpoint.status != Status.FAILED) return@launchUnit
-        val failedStep = swapFailure.attemptedStep
-
-        val retrySwapPayload = retrySwapPayload(failedStep)
-
-        router.openRetrySwap(retrySwapPayload)
+    private fun confirmAgain(pending: SwapExecutionProgressModel, acknowledged: Set<SwapValidationFailure> = emptySet()) {
+        if (closing || validating || screen.value !== pending) return
+        validating = true
+        launch {
+            try {
+                val payload = loadOperation()
+                validationExecutor.requireValid(
+                    validationSystem = swapInteractor.validationSystem(payload.metaAccountId, acknowledged),
+                    payload = payload,
+                    validationFailureTransformerCustom = { status, actions ->
+                        val recheck = actions.recheckOnProceed { confirmAgain(pending, acknowledged + status.reason) }
+                        mapSwapValidationFailureToUI(
+                            resourceManager = resourceManager,
+                            status = status,
+                            actions = recheck,
+                            amountInSwapMaxAction = ::retryClicked,
+                            amountOutSwapMinAction = { _, _ -> retryClicked() },
+                            amountInSetAction = { _, _ -> retryClicked() }
+                        )
+                    }
+                ) { validated ->
+                    if (!closing && screen.value === pending) {
+                        screen.value = progressFormatter.preparing()
+                        launch { startSwap(validated) }
+                    }
+                }
+            } finally {
+                validating = false
+            }
+        }
     }
 
-    fun backClicked() = launchUnit {
-        if (canClose.first()) doneClicked()
-    }
-
-    fun doneClicked() {
-        router.finishSwap(returnToTab = operationPayload.returnToTab)
-    }
-
-    private fun retrySwapPayload(failedStep: SwapProgressStep): SwapSettingsPayload.RepeatOperation {
-        val failedOperation = failedStep.operation
-
-        return SwapSettingsPayload.RepeatOperation(
-            assetIn = failedOperation.assetIn.toAssetPayload(),
-            assetOut = failedOperation.assetOut.toAssetPayload(),
-            amount = failedOperation.estimatedSwapLimit.quotedAmount,
-            direction = failedOperation.estimatedSwapLimit.swapDirection.toParcel(),
+    private fun retryClicked() {
+        val quote = operationPayload.quote
+        val failedOperation = failedStep?.operation
+        val payload = SwapSettingsPayload.RepeatOperation(
+            assetIn = failedOperation?.assetIn?.toAssetPayload() ?: quote.assetIn,
+            assetOut = failedOperation?.assetOut?.toAssetPayload() ?: quote.assetOut,
+            amount = failedOperation?.estimatedSwapLimit?.quotedAmount ?: quote.requestedAmount,
+            direction = failedOperation?.estimatedSwapLimit?.swapDirection?.toParcel() ?: quote.direction,
             source = SwapEntryPoint.RETRY,
             metaAccountId = operationPayload.metaAccountId,
             slippage = operationPayload.slippage,
         )
+        router.openRetrySwap(payload)
     }
 
-    private fun setFee() = launchUnit {
-        feeMixin.setFee(swapStateFlow.first().fee)
+    fun backClicked() {
+        if (screen.value.canClose && !validating) doneClicked()
     }
 
-    private fun executeSwap() = launchUnit {
-        val fee = swapStateFlow.first().fee
-        val executionStartedAt = System.currentTimeMillis()
-
-        val onChainPayload = payload as SwapExecutionPayload.OnChain
-        swapInteractor.executeSwap(onChainPayload.swapId, operationPayload.metaAccountId, fee)
-            .onEach { progress ->
-                updateCheckpoint(progress)
-                trackSwapProgress(progress, executionStartedAt)
-                swapProgressFlow.emit(progress)
-            }
-            .inBackground()
-            .collect()
+    private fun doneClicked() {
+        if (closing) return
+        closing = true
+        router.finishSwap(returnToTab = operationPayload.returnToTab)
     }
 
     private suspend fun trackSwapProgress(progress: SwapProgress, executionStartedAt: Long) {
         when (progress) {
             is SwapProgress.Done -> trackSwapCompleted(executionStartedAt)
-            is SwapProgress.Failure -> analyticsService.track(AnalyticsEvent.SwapFailed(progress.error.toSwapFailureReason()))
+            is SwapProgress.Failure -> analyticsService.trackSwapEvent { AnalyticsEvent.SwapFailed(progress.error.toSwapFailureReason()) }
             is SwapProgress.StepStarted, is SwapProgress.TransactionTracked -> {}
         }
     }
 
-    private suspend fun trackSwapCompleted(executionStartedAt: Long) {
+    private suspend fun trackSwapCompleted(executionStartedAt: Long) = analyticsService.trackSwapEvent {
         val quote = swapStateFlow.first().quote
-
-        // fiat estimation is honestly unavailable without a token rate - skip the event in that case
         val usdAmount = usdRateRepository.planksToUsd(quote.assetIn, quote.planksIn)
-
-        analyticsService.track(
-            AnalyticsEvent.SwapCompleted(
-                amountBucket = AmountBucket.fromOrUnknown(usdAmount),
-                durationBucket = DurationBucket.from(System.currentTimeMillis() - executionStartedAt),
-                assetIn = quote.assetIn.symbol.value,
-                assetOut = quote.assetOut.symbol.value,
-                networkIn = chainRegistry.getChain(quote.assetIn.chainId).name,
-                networkOut = chainRegistry.getChain(quote.assetOut.chainId).name
-            )
+        AnalyticsEvent.SwapCompleted(
+            amountBucket = AmountBucket.fromOrUnknown(usdAmount),
+            durationBucket = DurationBucket.from(System.currentTimeMillis() - executionStartedAt),
+            assetIn = quote.assetIn.symbol.value,
+            assetOut = quote.assetOut.symbol.value,
+            networkIn = chainRegistry.getChain(quote.assetIn.chainId).name,
+            networkOut = chainRegistry.getChain(quote.assetOut.chainId).name
         )
     }
 
@@ -348,7 +409,7 @@ class SwapExecutionViewModel internal constructor(
     }
 
     private suspend fun createCompletedStatus(): SwapProgressModel.Completed {
-        val totalSteps = totalSteps.first()
+        val totalSteps = swapStateFlow.first().fee.segments.size
         val stepsLabel = resourceManager.getQuantityString(R.plurals.swap_execution_operations_completed, totalSteps, totalSteps)
 
         return SwapProgressModel.Completed(at = createAtLabel(), operationsLabel = stepsLabel)
@@ -359,12 +420,17 @@ class SwapExecutionViewModel internal constructor(
     }
 
     private suspend fun SwapProgress.Failure.toUi(state: SwapState): SwapProgressModel {
-        val unknown = !hasKnownOutcome() && savedState.status != Status.FAILED
+        val unknown = checkpoint.status == Status.RUNNING
         val steps = stepModels(state, attemptedStep.index, unknown)
         return if (unknown) {
-            SwapProgressModel.Interrupted(resourceManager.getString(R.string.swap_execution_interrupted), createAtLabel(), steps)
+            SwapProgressModel.Interrupted(reason = resourceManager.getString(R.string.swap_execution_interrupted), at = createAtLabel(), steps = steps)
         } else {
-            SwapProgressModel.Failed(checkpoint.reason ?: createSwapFailureMessage(), createAtLabel(), steps, canRetry = true)
+            SwapProgressModel.Failed(
+                reason = checkpoint.reason ?: createSwapFailureMessage(),
+                at = createAtLabel(),
+                steps = steps,
+                canRetry = checkpoint.status == Status.FAILED,
+            )
         }
     }
 
@@ -385,7 +451,7 @@ class SwapExecutionViewModel internal constructor(
 
     private suspend fun updateCheckpoint(progress: SwapProgress) {
         checkpoint = when (progress) {
-            is SwapProgress.StepStarted -> SwapExecutionSavedState(Status.RUNNING, progress.step.index)
+            is SwapProgress.StepStarted -> SwapExecutionSavedState(status = Status.RUNNING, stepIndex = progress.step.index)
             is SwapProgress.TransactionTracked -> checkpoint.copy(
                 transactionChainId = progress.transaction.chainId,
                 transactionHash = progress.transaction.hash,
@@ -393,7 +459,7 @@ class SwapExecutionViewModel internal constructor(
             )
             is SwapProgress.Done -> checkpoint.copy(status = Status.COMPLETED, at = System.currentTimeMillis())
             is SwapProgress.Failure -> checkpoint.copy(
-                status = if (progress.hasKnownOutcome()) Status.FAILED else Status.RUNNING,
+                status = progress.checkpointStatus(),
                 at = System.currentTimeMillis(),
                 reason = progress.createSwapFailureMessage()
             )
@@ -422,6 +488,7 @@ class SwapExecutionViewModel internal constructor(
     private fun SwapProgress.Failure.formatThrowable(): String? {
         return when (val error = error) {
             is SwapOperationSubmissionException.SimulationFailed -> resourceManager.getString(R.string.swap_dry_run_failed_inline_message)
+            is CrossChainDeliveryFailedException -> resourceManager.getString(R.string.swap_history_delivery_failed)
 
             // Surface on-chain dispatch errors as Pallet.ErrorName (e.g. XYK.MaxInRatioExceeded)
             // instead of dropping the reason entirely

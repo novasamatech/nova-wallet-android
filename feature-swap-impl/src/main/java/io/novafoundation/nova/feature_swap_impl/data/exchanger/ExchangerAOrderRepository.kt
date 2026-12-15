@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.di.scope.FeatureScope
 import io.novafoundation.nova.common.utils.formatting.toStripTrailingZerosString
 import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
@@ -25,6 +26,8 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapOrderSessions
 import kotlinx.coroutines.flow.map
 
 @FeatureScope
@@ -34,6 +37,7 @@ class ExchangerAOrderRepository @Inject constructor(
     private val amountConstraints: ExchangerAAmountConstraints,
     private val showReceivedAssetUseCase: ShowReceivedAssetUseCase,
     private val swapSource: SwapSource,
+    private val orderSessions: SwapOrderSessions,
 ) {
 
     fun observe(key: OrderAttemptKey): Flow<ExternalSwapOrder?> =
@@ -43,11 +47,23 @@ class ExchangerAOrderRepository @Inject constructor(
         orderDao.observeWithStatus(key.metaAccountId, key.attemptId.value).map { it?.toExecution() }
 
     fun observeHistoryState(key: OrderAttemptKey): Flow<ExternalSwapHistoryState?> =
-        orderDao.observeWithStatus(key.metaAccountId, key.attemptId.value).map { saved ->
-            if (saved == null) return@map null
-            val execution = saved.toExecution()
-            if (execution == null) ExternalSwapHistoryState.CreationPending else ExternalSwapHistoryState.Created(execution)
-        }
+        orderDao.observeWithStatus(key.metaAccountId, key.attemptId.value)
+            .combine(orderSessions.observeOwner(key)) { saved, owner ->
+                if (saved == null) return@combine null
+                val execution = saved.toExecution()
+                if (execution == null) {
+                    return@combine if (owner == null) ExternalSwapHistoryState.CreationPending else ExternalSwapHistoryState.Creating
+                }
+                val signing = execution.depositState == ExternalSwapExecution.DepositState.Signing
+                val abandoned = signing && saved.order.submission?.signingOwner != owner
+                val current = when {
+                    abandoned -> execution.copy(depositState = ExternalSwapExecution.DepositState.ReadyToSubmit)
+                    owner != null && execution.depositState == ExternalSwapExecution.DepositState.ReadyToSubmit ->
+                        execution.copy(depositState = ExternalSwapExecution.DepositState.Signing)
+                    else -> execution
+                }
+                ExternalSwapHistoryState.Created(current)
+            }
 
     suspend fun getExecution(key: OrderAttemptKey): ExternalSwapExecution? =
         orderDao.findWithStatus(key.metaAccountId, key.attemptId.value)?.toExecution()
@@ -61,7 +77,12 @@ class ExchangerAOrderRepository @Inject constructor(
         val execution = saved.toExecution() ?: return
         if (execution.isFinished) return
 
-        val response = source.orderStatus(execution.orderId)
+        val simulation = if (execution.isSimulated) {
+            swapSource.findOrderStep(key)?.route?.singleOrNull()?.simulationScenario ?: ChangeNowSimulation.DISABLED
+        } else {
+            ChangeNowSimulation.DISABLED
+        }
+        val response = source.orderStatus(execution.orderId, simulation)
         orderDao.runInTransaction {
             val current = orderDao.findWithStatus(key.metaAccountId, key.attemptId.value) ?: return@runInTransaction
             val currentExecution = current.toExecution() ?: return@runInTransaction
@@ -70,7 +91,7 @@ class ExchangerAOrderRepository @Inject constructor(
             if (status == current.status) return@runInTransaction
 
             orderDao.saveStatus(status)
-            if (status.state == State.COMPLETED) {
+            if (status.state == State.COMPLETED && !currentExecution.isSimulated) {
                 showReceivedAssetUseCase.onOwnFundsReceivedByWallet(key.metaAccountId, currentExecution.receiveAsset)
             }
         }
@@ -105,7 +126,15 @@ class ExchangerAOrderRepository @Inject constructor(
             refundAddress = refundAddress,
             payoutAddress = payoutAddress,
         )
-        val inserted = swapSource.addExchangerAAttempt(attempt, step.swapId, step.stepId)
+        if (step.order is SwapStepReference.Order.Existing) {
+            val saved = checkNotNull(orderDao.findWithStatus(key.metaAccountId, key.attemptId.value))
+            val existing = saved.order
+            check(existing.created?.orderId == step.order.orderId)
+            val reviewedRequest = attempt.copy(estimatedReceiveAmount = existing.estimatedReceiveAmount)
+            check(existing.copy(created = null, reviewedDeposit = null, submission = null, createdAt = null) == reviewedRequest)
+            return saved.toReviewOrder()
+        }
+        val inserted = swapSource.addExchangerAAttempt(attempt, step)
         if (inserted) return ExternalSwapOrder.CreationPending
 
         val saved = checkNotNull(orderDao.findWithStatus(key.metaAccountId, key.attemptId.value))
@@ -130,18 +159,25 @@ class ExchangerAOrderRepository @Inject constructor(
                 attempt.created != null -> saved.status?.createdAt ?: attempt.reviewedDeposit?.confirmedAt
                 else -> System.currentTimeMillis()
             }
-            val created = attempt.copy(created = order.toLocal(), submission = null, createdAt = createdAt)
-            orderDao.update(created)
+            check(attempt.submission?.transactionHash == null) { "A signed deposit cannot be replaced" }
+            val updated = order.toLocal()
+            val previous = attempt.created
+            check(previous == null || previous.orderId == updated.orderId)
+            val created = updated.copy(
+                deposit = updated.deposit ?: previous?.deposit,
+                amounts = updated.amounts ?: previous?.amounts
+            )
+            orderDao.update(attempt.copy(created = created, submission = null, createdAt = createdAt))
         }
     }
 
     suspend fun deletePendingAttempt(key: OrderAttemptKey) = orderDao.deletePendingAttempt(key.metaAccountId, key.attemptId.value)
 
-    @Throws(IllegalStateException::class)
-    suspend fun createOrder(key: OrderAttemptKey, payChain: Chain): ExternalSwapOrder.Created {
+    @Throws(IllegalStateException::class, IOException::class)
+    suspend fun createOrder(key: OrderAttemptKey, payChain: Chain, simulation: ChangeNowSimulation): ExternalSwapOrder.Created {
         val attempt = requireAttempt(key)
         return try {
-            val response = source.createOrder(attempt.toRequest())
+            val response = source.createOrder(attempt.toRequest(), simulation)
             response.mapToCreatedOrder(attempt, payChain)
         } catch (incomplete: ExchangerAIncompleteOrder) {
             ExternalSwapOrder.Blocked(incomplete.orderId, ExternalSwapOrder.BlockReason.INCOMPLETE_RESPONSE)
@@ -151,6 +187,7 @@ class ExchangerAOrderRepository @Inject constructor(
     @Throws(IOException::class, IllegalStateException::class)
     suspend fun orderStatus(key: OrderAttemptKey, payAsset: Chain.Asset): ExternalSwapOrder.Created {
         val attempt = requireAttempt(key)
+        source.requireRegionAccess()
         val response = source.orderStatus(requireNotNull(attempt.created).orderId)
         return response.mapToCreatedOrder(attempt, payAsset)
     }
@@ -184,6 +221,9 @@ class ExchangerAOrderRepository @Inject constructor(
                 else -> error("The external order no longer accepts a deposit")
             }
             val attempt = saved.order
+            check(quote.simulation == ChangeNowSimulation.DISABLED) {
+                "Simulated orders cannot enter deposit signing"
+            }
             val signing = Submission(Submission.State.SIGNING, signingOwner, (attempt.submission?.attempt ?: 0) + 1)
             orderDao.update(attempt.copy(reviewedDeposit = reviewed, submission = signing))
         }

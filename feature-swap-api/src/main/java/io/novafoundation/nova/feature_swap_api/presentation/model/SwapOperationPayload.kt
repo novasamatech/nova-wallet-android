@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_api.presentation.model
 
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import android.os.Parcelable
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
@@ -15,6 +16,7 @@ data class SwapOperationPayload(
     val fee: SwapFeePayload,
     val returnToTab: Boolean,
     val dustCheckFee: SwapDustCheckFeePayload = SwapDustCheckFeePayload.QuoteFee,
+    val start: SwapStartPayload = SwapStartPayload.New,
 ) : Parcelable
 
 sealed interface SwapDustCheckFeePayload : Parcelable {
@@ -40,7 +42,11 @@ data class SwapQuotePayload(
     val roughFeeOut: BigInteger,
     val executionMillis: List<Long>?,
     val executionBufferMillis: Long,
-) : Parcelable
+) : Parcelable {
+
+    val simulation: ChangeNowSimulation
+        get() = route.lastOrNull()?.simulation ?: ChangeNowSimulation.DISABLED
+}
 
 @Parcelize
 data class SwapRouteEdgePayload(
@@ -51,6 +57,8 @@ data class SwapRouteEdgePayload(
     val quotedAmount: BigInteger,
     val quote: BigInteger,
     val executionTime: SwapExecutionTimeRangePayload? = null,
+    val simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
+    val providerWarning: String? = null,
 ) : Parcelable
 
 @Parcelize

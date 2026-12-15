@@ -2,16 +2,13 @@ package io.novafoundation.nova.feature_swap_impl.presentation.confirmation
 
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.common.view.ButtonState
+import io.novafoundation.nova.feature_swap_impl.domain.swap.endsWithSingleExternalExchange
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
-import io.novafoundation.nova.feature_swap_api.presentation.model.SwapQuotePayload
 import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
-import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrderState
 
 internal enum class SwapConfirmationAction {
-    SHOW_TERMS, SUBMIT_DEPOSIT, EXECUTE, UNAVAILABLE
+    SHOW_TERMS, EXECUTE, UNAVAILABLE
 }
-
-internal fun SwapQuotePayload.isDirectExternalOrder(): Boolean = route.singleOrNull()?.exchangeType == SwapExchangeType.EXCHANGER_A
 
 internal fun SwapQuote.confirmationAction(
     agreedForReview: Boolean,
@@ -22,35 +19,20 @@ internal fun SwapQuote.confirmationAction(
     if (regionUnavailable) return SwapConfirmationAction.UNAVAILABLE
 
     val exchangeType = SwapExchangeType.EXCHANGER_A
-    // TODO(NW-2529): Enable mixed ChangeNOW routes once their on-chain steps can execute.
-    if (quotedPath.path.singleOrNull()?.edge?.exchangeType != exchangeType) return SwapConfirmationAction.UNAVAILABLE
+    if (!endsWithSingleExternalExchange()) return SwapConfirmationAction.UNAVAILABLE
 
     return if (agreedForReview || preferences.isAccepted(exchangeType)) {
-        SwapConfirmationAction.SUBMIT_DEPOSIT
+        SwapConfirmationAction.EXECUTE
     } else {
         SwapConfirmationAction.SHOW_TERMS
     }
 }
 
-internal fun SwapConfirmationAction.buttonState(loading: Boolean, busy: Boolean, order: ExternalSwapOrderState): ButtonState = when (this) {
+internal fun SwapConfirmationAction.buttonState(loading: Boolean, busy: Boolean, blocked: Boolean = false): ButtonState = when (this) {
     SwapConfirmationAction.UNAVAILABLE -> ButtonState.DISABLED
-    SwapConfirmationAction.SHOW_TERMS, SwapConfirmationAction.SUBMIT_DEPOSIT, SwapConfirmationAction.EXECUTE -> when {
-        loading -> ButtonState.DISABLED
+    SwapConfirmationAction.SHOW_TERMS, SwapConfirmationAction.EXECUTE -> when {
+        loading || blocked -> ButtonState.DISABLED
         busy -> ButtonState.PROGRESS
-        else -> when (order) {
-            ExternalSwapOrderState.NotStarted, ExternalSwapOrderState.CreationPending, ExternalSwapOrderState.Created -> ButtonState.NORMAL
-            ExternalSwapOrderState.DepositSigning,
-            ExternalSwapOrderState.DepositSubmissionUnknown,
-            ExternalSwapOrderState.DepositSubmitted,
-            ExternalSwapOrderState.DepositRejected,
-            ExternalSwapOrderState.DepositBlocked,
-            is ExternalSwapOrderState.OutsideSwapLimits -> ButtonState.DISABLED
-        }
+        else -> ButtonState.NORMAL
     }
-}
-
-internal fun ExternalSwapOrderState.hasExecution(): Boolean = when (this) {
-    ExternalSwapOrderState.DepositSubmissionUnknown, ExternalSwapOrderState.DepositSubmitted, ExternalSwapOrderState.DepositRejected -> true
-    ExternalSwapOrderState.NotStarted, ExternalSwapOrderState.CreationPending, ExternalSwapOrderState.Created,
-    ExternalSwapOrderState.DepositSigning, ExternalSwapOrderState.DepositBlocked, is ExternalSwapOrderState.OutsideSwapLimits -> false
 }

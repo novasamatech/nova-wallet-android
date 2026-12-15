@@ -8,4 +8,5 @@ data class SwapHistoryItemModel(
     val amount: CharSequence,
     val status: String,
     val date: String?,
+    val createdAt: Long? = null,
 )

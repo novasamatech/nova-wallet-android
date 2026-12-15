@@ -1,5 +1,9 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
+import io.novafoundation.nova.common.data.storage.DebugSettings
+import io.novafoundation.nova.test_shared.eq
+import io.novafoundation.nova.test_shared.whenever
 import com.google.gson.Gson
 import io.novafoundation.nova.common.utils.TokenSymbol
 import io.novafoundation.nova.common.utils.asPrecision
@@ -37,7 +41,11 @@ class ExchangerAQuoteRepositoryTest {
 
     private val amountConstraints = ExchangerAAmountConstraints()
 
-    private val repository = ExchangerAQuoteRepository(source, amountConstraints)
+    private val debugSettings = mock(DebugSettings::class.java).also {
+        whenever(it.changeNowSimulation()).thenReturn(ChangeNowSimulation.DISABLED)
+    }
+
+    private val repository = ExchangerAQuoteRepository(source = source, amountConstraints = amountConstraints, debugSettings = debugSettings)
 
     @Test
     fun `Exchanger A digit limits respect both asset and provider precision`() {
@@ -47,9 +55,22 @@ class ExchangerAQuoteRepositoryTest {
     }
 
     @Test
+    fun `quote retains the scenario sent even if the debug setting changes in flight`() = runBlocking {
+        whenever(debugSettings.changeNowSimulation()).thenReturn(ChangeNowSimulation.REFUNDED)
+        whenever(source.quote(any(), eq(ChangeNowSimulation.REFUNDED))).thenAnswer {
+            whenever(debugSettings.changeNowSimulation()).thenReturn(ChangeNowSimulation.DISABLED)
+            remote()
+        }
+
+        val quote = repository.quote(args()) as ExchangerAQuoteResult.Quote
+
+        assertEquals(ChangeNowSimulation.REFUNDED, quote.simulation)
+    }
+
+    @Test
     fun `quote maps amounts fees and identity without deducting provider fees again`() = runBlocking {
         val args = args()
-        `when`(source.quote(any())).thenReturn(remote())
+        `when`(source.quote(any(), eq(ChangeNowSimulation.DISABLED))).thenReturn(remote())
 
         val result = repository.quote(args) as ExchangerAQuoteResult.Quote
 
@@ -71,7 +92,7 @@ class ExchangerAQuoteRepositoryTest {
     fun `receive quote retains the backend estimate even when it differs from requested output`() = runBlocking {
         val args = args(amount = "0.04", direction = SwapDirection.SPECIFIED_OUT)
         var sent: ExchangerAQuoteRequest? = null
-        `when`(source.quote(any())).thenAnswer {
+        `when`(source.quote(any(), eq(ChangeNowSimulation.DISABLED))).thenAnswer {
             sent = it.getArgument(0)
             remote()
         }
@@ -239,7 +260,7 @@ class ExchangerAQuoteRepositoryTest {
     @Test
     fun `transport errors and cancellation propagate from repository`() = runBlocking {
         for (expected in listOf(IOException("Unavailable"), CancellationException("Cancelled"))) {
-            doAnswer { throw expected }.`when`(source).quote(any())
+            doAnswer { throw expected }.`when`(source).quote(any(), eq(ChangeNowSimulation.DISABLED))
 
             assertSame(expected, runCatching { repository.quote(args()) }.exceptionOrNull())
         }

@@ -41,6 +41,7 @@ class SwapPreparationInteractor @Inject constructor(
                             poolId = edge.pool,
                             segmentIndex = segmentIndex,
                             position = position,
+                            simulation = quote.quotedPath.path[position].simulation,
                         )
                     )
                 } while (edge.to != segment.operation.assetOut && nextStep < route.size)

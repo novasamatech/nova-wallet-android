@@ -12,7 +12,11 @@ import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAcco
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
 import io.novafoundation.nova.feature_swap_impl.R
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountModel
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +55,8 @@ class SwapHistoryDetailsViewModelTest {
     private val router = mock(SwapRouter::class.java)
 
     private val externalActions = mock(ExternalActions.Presentation::class.java)
+
+    private val continuationLoader = mock(SwapContinuationLoader::class.java)
 
     private val copyValueMixin = mock(CopyValueMixin::class.java)
 
@@ -156,13 +162,16 @@ class SwapHistoryDetailsViewModelTest {
     fun `actions preserve support copy and explorer values`() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val viewModel = viewModel()
-        val support = SwapHistoryDetailsModel.Support(R.string.swap_external_contact_support, "https://example.org/support")
+        val support = SwapHistoryDetailsModel.Support(
+            label = R.string.swap_external_contact_support,
+            url = "https://example.org/support",
+        )
         val chain = mock(Chain::class.java)
         val type = ExternalActions.Type.Extrinsic("private-hash")
         try {
             viewModel.supportClicked(support)
             viewModel.rowClicked(SwapHistoryDetailsModel.Action.Copy("private-order-id"))
-            viewModel.rowClicked(SwapHistoryDetailsModel.Action.External(type, chain))
+            viewModel.rowClicked(SwapHistoryDetailsModel.Action.External(type = type, chain = chain))
             runCurrent()
             verify(externalActions).showBrowser(support.url)
             verify(externalActions).showExternalActions(type, chain)
@@ -175,7 +184,135 @@ class SwapHistoryDetailsViewModelTest {
         }
     }
 
-    private fun details() = SwapHistoryDetailsModel("Pending", null, emptyList(), null, AmountModel("5 DOT", null), null)
+    @Test
+    fun `continuation opens one confirmation and does not create or submit a swap`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val action = SwapHistoryDetailsModel.Button.Continue(SwapHistoryItemId(metaAccountId = 42, swapId = "swap"))
+        val model = detailsWithButton(action)
+        val source = MutableStateFlow<SwapHistoryDetailsModel?>(model)
+        whenever(detailsProvider.observeDetails(42, payload.swapId)).thenReturn(source)
+        val viewModel = viewModel()
+        val operation = mock(SwapOperationPayload::class.java)
+        whenever(continuationLoader.load(action.id, viewModel)).thenReturn(Result.success(operation))
+        try {
+            val screen = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.details.collect() }
+            runCurrent()
+            viewModel.actionClicked(action)
+            viewModel.actionClicked(action)
+            runCurrent()
+
+            verify(continuationLoader, times(1)).load(action.id, viewModel)
+            verify(router, times(1)).openSwapConfirmation(operation)
+            assertEquals(false, viewModel.actionInProgress.value)
+            viewModel.screenResumed()
+            viewModel.actionClicked(action)
+            runCurrent()
+            verify(router, times(2)).openSwapConfirmation(operation)
+            screen.cancelAndJoin()
+        } finally {
+            viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun `account changed while continuation loads discards navigation and clears progress`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val action = SwapHistoryDetailsModel.Button.Continue(SwapHistoryItemId(metaAccountId = 42, swapId = "swap"))
+        val source = MutableStateFlow<SwapHistoryDetailsModel?>(detailsWithButton(action))
+        whenever(detailsProvider.observeDetails(42, payload.swapId)).thenReturn(source)
+        whenever(detailsProvider.observeDetails(43, payload.swapId)).thenReturn(MutableStateFlow(null))
+        val operation = mock(SwapOperationPayload::class.java)
+        val viewModel = viewModel()
+        whenever(continuationLoader.load(action.id, viewModel)).thenAnswer {
+            selectedAccount.value = secondAccount
+            Result.success(operation)
+        }
+        try {
+            val screen = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.details.collect() }
+            runCurrent()
+            viewModel.actionClicked(action)
+            runCurrent()
+
+            verifyNoInteractions(router)
+            assertEquals(false, viewModel.actionInProgress.value)
+            screen.cancelAndJoin()
+        } finally {
+            viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun `saved operation becomes unavailable while continuation loads prevents navigation`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val action = SwapHistoryDetailsModel.Button.Continue(SwapHistoryItemId(metaAccountId = 42, swapId = "swap"))
+        val source = MutableStateFlow<SwapHistoryDetailsModel?>(detailsWithButton(action))
+        whenever(detailsProvider.observeDetails(42, payload.swapId)).thenReturn(source)
+        val operation = mock(SwapOperationPayload::class.java)
+        val viewModel = viewModel()
+        whenever(continuationLoader.load(action.id, viewModel)).thenAnswer {
+            source.value = detailsWithButton(null)
+            runCurrent()
+            Result.success(operation)
+        }
+        try {
+            val screen = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.details.collect() }
+            runCurrent()
+            viewModel.actionClicked(action)
+            runCurrent()
+
+            verifyNoInteractions(router)
+            assertEquals(false, viewModel.actionInProgress.value)
+            screen.cancelAndJoin()
+        } finally {
+            viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun `repeat starts separate settings flow and stale button cannot navigate`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repeat = mock(SwapSettingsPayload.RepeatOperation::class.java)
+        val action = SwapHistoryDetailsModel.Button.Repeat(id = SwapHistoryItemId(metaAccountId = 42, swapId = "swap"), payload = repeat)
+        val source = MutableStateFlow<SwapHistoryDetailsModel?>(detailsWithButton(null))
+        whenever(detailsProvider.observeDetails(42, payload.swapId)).thenReturn(source)
+        val viewModel = viewModel()
+        try {
+            val screen = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.details.collect() }
+            runCurrent()
+            viewModel.actionClicked(action)
+            runCurrent()
+            verifyNoInteractions(router, continuationLoader)
+
+            source.value = detailsWithButton(action)
+            runCurrent()
+            viewModel.actionClicked(action)
+            runCurrent()
+            verify(router).repeatFromHistory(repeat)
+            verifyNoInteractions(continuationLoader)
+            screen.cancelAndJoin()
+        } finally {
+            viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    private fun detailsWithButton(button: SwapHistoryDetailsModel.Button?) = SwapHistoryDetailsModel(
+        status = "Pending",
+        message = null,
+        rows = emptyList(),
+        support = null,
+        amount = AmountModel(token = "5 DOT", fiat = null),
+        assets = null,
+        button = button,
+    )
+
+    private fun details() = SwapHistoryDetailsModel(
+        status = "Pending",
+        message = null,
+        rows = emptyList(),
+        support = null,
+        amount = AmountModel(token = "5 DOT", fiat = null),
+        assets = null,
+    )
 
     private fun viewModel() = SwapHistoryDetailsViewModel(
         router = router,
@@ -185,5 +322,6 @@ class SwapHistoryDetailsViewModelTest {
         selectedAccountUseCase = selectedAccountUseCase,
         detailsProvider = detailsProvider,
         retryMixinFactory = retryMixinFactory,
+        continuationLoader = continuationLoader,
     )
 }

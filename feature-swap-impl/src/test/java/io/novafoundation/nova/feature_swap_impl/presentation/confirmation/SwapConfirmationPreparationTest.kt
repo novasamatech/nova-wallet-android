@@ -26,6 +26,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.NovaSwapCommission
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeePayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapQuotePayload
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
@@ -139,9 +140,15 @@ class SwapConfirmationPreparationTest {
 
     private val executionInteractor = mock(SwapExecutionInteractor::class.java)
 
-    private val operation = mock(SwapOperationPayload::class.java)
-
     private val quotePayload = mock(SwapQuotePayload::class.java)
+
+    private val operation = SwapOperationPayload(
+        metaAccountId = 7,
+        quote = quotePayload,
+        slippage = 0.01,
+        fee = mock(SwapFeePayload::class.java),
+        returnToTab = false,
+    )
 
     private val quote = mock(SwapQuote::class.java)
 
@@ -171,8 +178,6 @@ class SwapConfirmationPreparationTest {
             override fun postToMainThread(runnable: Runnable) = runnable.run()
             override fun isMainThread() = true
         })
-        whenever(operation.metaAccountId).thenReturn(7)
-        whenever(operation.quote).thenReturn(quotePayload)
         whenever(quotePayload.route).thenReturn(emptyList())
         whenever(quote.assetIn).thenReturn(assetIn)
         whenever(quote.assetOut).thenReturn(assetOut)

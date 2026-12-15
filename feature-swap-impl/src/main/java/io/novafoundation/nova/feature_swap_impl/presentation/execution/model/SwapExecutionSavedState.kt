@@ -14,5 +14,5 @@ data class SwapExecutionSavedState(
     val transactionFailed: Boolean = false,
 ) : Parcelable {
 
-    enum class Status { NEW, RUNNING, COMPLETED, FAILED }
+    enum class Status { NEW, RUNNING, COMPLETED, FAILED, DELIVERY_FAILED }
 }

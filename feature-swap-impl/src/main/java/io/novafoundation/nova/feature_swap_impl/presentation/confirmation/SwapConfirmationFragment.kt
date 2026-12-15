@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.confirmation
 
+import android.os.Bundle
 import io.novafoundation.nova.common.utils.FragmentPayloadCreator
 import io.novafoundation.nova.common.utils.PayloadCreator
 import io.novafoundation.nova.common.utils.payload
@@ -16,6 +17,9 @@ import io.novafoundation.nova.feature_account_api.view.showWallet
 import io.novafoundation.nova.feature_account_api.presenatation.actions.setupExternalActions
 import io.novafoundation.nova.feature_account_api.view.showAddress
 import io.novafoundation.nova.feature_swap_api.di.SwapFeatureApi
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapSession
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.restoreSwapSession
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.databinding.FragmentSwapConfirmationBinding
 import io.novafoundation.nova.feature_swap_impl.di.SwapFeatureComponent
@@ -23,12 +27,20 @@ import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.setup
 
 class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, FragmentSwapConfirmationBinding>() {
 
-    companion object : PayloadCreator<SwapConfirmationPayload> by FragmentPayloadCreator()
+    companion object : PayloadCreator<SwapOperationPayload> by FragmentPayloadCreator()
+
+    private lateinit var session: SwapSession
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        session = restoreSwapSession(payload<SwapOperationPayload>().start)
+    }
 
     override fun createBinding() = FragmentSwapConfirmationBinding.inflate(layoutInflater)
 
     override fun initViews() {
         binder.swapConfirmationAssets.setArrowBackgroundTint(R.color.swap_pair_arrow_background)
+        onBackPressed(viewModel::backClicked)
         binder.swapConfirmationToolbar.setHomeButtonListener { viewModel.backClicked() }
         binder.swapConfirmationButton.prepareForProgress(this)
 
@@ -48,7 +60,7 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
             SwapFeatureApi::class.java
         )
             .swapConfirmation()
-            .create(this, payload())
+            .create(this, payload(), session)
             .inject(this)
     }
 
@@ -86,9 +98,10 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
 
         viewModel.slippageAlertMixin.slippageAlertMessage.observe { binder.swapConfirmationAlert.setMessageOrHide(it) }
 
-        viewModel.executionToOpen.observeWhenVisible(viewModel::openExternalExecution)
+        viewModel.simulationMessage.observe { binder.swapConfirmationSimulation.setMessageOrHide(it) }
+
         viewModel.confirmButtonState.observe(binder.swapConfirmationButton::setState)
-        viewModel.orderMessage.observe { binder.swapConfirmationOrderMessage.setTextOrHide(it) }
+        viewModel.confirmationMessage.observe { binder.swapConfirmationOrderMessage.setTextOrHide(it) }
 
         viewModel.showTermsEvent.observeEvent { SwapTermsBottomSheet.show(childFragmentManager) }
 

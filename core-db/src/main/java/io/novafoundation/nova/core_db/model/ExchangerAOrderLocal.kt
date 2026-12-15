@@ -38,10 +38,12 @@ data class ExchangerAOrderLocal(
         @Embedded val amounts: Amounts? = null,
     ) {
         init {
-            val valid = when (blockReason) {
-                null -> deposit != null && amounts != null
-                BlockReason.OUTSIDE_SWAP_LIMITS -> deposit == null && amounts != null
-                else -> deposit == null && amounts == null
+            // A later refusal can close a previously usable order. Keep the original instructions for history.
+            val valid = when {
+                deposit != null -> amounts != null
+                blockReason == null -> false
+                blockReason == BlockReason.OUTSIDE_SWAP_LIMITS -> amounts != null
+                else -> amounts == null
             }
             require(valid) { "Inconsistent deposit instructions and amounts for block reason $blockReason" }
         }

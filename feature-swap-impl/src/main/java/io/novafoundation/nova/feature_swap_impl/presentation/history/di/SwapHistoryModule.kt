@@ -25,12 +25,19 @@ class SwapHistoryModule {
     fun provideViewModel(
         selectedAccountUseCase: SelectedAccountUseCase,
         router: SwapRouter,
-        interactor: SwapHistoryInteractor,
+        historyInteractor: SwapHistoryInteractor,
         chainRegistry: ChainRegistry,
-        formatter: SwapHistoryFormatter,
+        historyFormatter: SwapHistoryFormatter,
         retryMixinFactory: RetryMixin.Factory,
     ): ViewModel {
-        return SwapHistoryViewModel(selectedAccountUseCase, router, retryMixinFactory, interactor, chainRegistry, formatter)
+        return SwapHistoryViewModel(
+            selectedAccountUseCase = selectedAccountUseCase,
+            router = router,
+            retryMixinFactory = retryMixinFactory,
+            historyInteractor = historyInteractor,
+            chainRegistry = chainRegistry,
+            historyFormatter = historyFormatter,
+        )
     }
 
     @Provides

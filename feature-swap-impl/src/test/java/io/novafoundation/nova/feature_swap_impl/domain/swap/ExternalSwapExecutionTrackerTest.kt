@@ -1,5 +1,8 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import io.novafoundation.nova.test_shared.any
+import org.mockito.ArgumentMatchers.anyLong
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapOnChainRecoveryInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.history.createHistoryAsset
 import io.novafoundation.nova.feature_swap_impl.data.repository.SwapHistoryRepository
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistorySnapshot
@@ -19,6 +22,7 @@ import java.math.BigDecimal
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -43,6 +47,8 @@ class ExternalSwapExecutionTrackerTest {
 
     private val historyRepository = mock(SwapHistoryRepository::class.java)
 
+    private val recoveryInteractor = mock(SwapOnChainRecoveryInteractor::class.java)
+
     private val depositReconciler = mock(ExternalSwapDepositReconciler::class.java)
     private val tracker = ExternalSwapExecutionTracker(orderRepository, depositReconciler)
     private val first = OrderAttemptKey(1L, OrderAttemptId.fromString("review-1"))
@@ -50,6 +56,7 @@ class ExternalSwapExecutionTrackerTest {
 
     @Test
     fun `history and details share one poller and the history indicator only reads local state`() = runTest {
+        whenever(recoveryInteractor.reconcile(anyLong(), any())).thenReturn(Result.success(Unit))
         stubActive(first, 10)
         val otherSwap = OrderAttemptKey(first.metaAccountId, OrderAttemptId.fromString("other"))
         stubActive(otherSwap, 10)
@@ -62,7 +69,11 @@ class ExternalSwapExecutionTrackerTest {
         }
         whenever(historyRepository.observeHistory(first.metaAccountId)).thenReturn(snapshots)
         whenever(orderRepository.unfinishedOrderKeys()).thenReturn(emptyList())
-        val history = SwapHistoryInteractor(historyRepository, tracker)
+        val history = SwapHistoryInteractor(
+            historyRepository = historyRepository,
+            executionTracker = tracker,
+            recoveryInteractor = recoveryInteractor,
+        )
         val indicators = mutableListOf<Boolean>()
         backgroundScope.launch { history.hasActiveSwapFlow(first.metaAccountId).collect(indicators::add) }
         backgroundScope.launch { tracker.trackWhileForeground() }
@@ -90,12 +101,17 @@ class ExternalSwapExecutionTrackerTest {
 
     @Test
     fun `visible history keeps checking a locally blocked deposit until the provider has a final result`() = runTest {
+        whenever(recoveryInteractor.reconcile(anyLong(), any())).thenReturn(Result.success(Unit))
         stubActive(first, 10)
         val record = historyRecord(key = first, state = SwapStepExecution.State.Failed)
         val snapshot = SwapHistorySnapshot(records = listOf(record), orderKeys = setOf(first))
         whenever(historyRepository.observeHistory(first.metaAccountId)).thenReturn(MutableStateFlow(snapshot))
         whenever(orderRepository.unfinishedOrderKeys()).thenReturn(emptyList())
-        val history = SwapHistoryInteractor(historyRepository, tracker)
+        val history = SwapHistoryInteractor(
+            historyRepository = historyRepository,
+            executionTracker = tracker,
+            recoveryInteractor = recoveryInteractor,
+        )
         backgroundScope.launch { tracker.trackWhileForeground() }
         backgroundScope.launch { history.observeHistory(first.metaAccountId).collect() }
 
@@ -105,9 +121,41 @@ class ExternalSwapExecutionTrackerTest {
         verify(orderRepository, times(2)).refreshExecution(first)
     }
 
+    @Test
+    fun `cursor updates do not restart recovery and terminal delivery stops it`() = runTest {
+        val pending = historyRecord(first, SwapStepExecution.State.OriginExecuted, signedHash = "hash")
+        val failed = historyRecord(first, SwapStepExecution.State.DeliveryFailed, signedHash = "hash")
+        val records = MutableSharedFlow<SwapHistoryRecord>(replay = 1)
+        val id = pending.id
+        whenever(historyRepository.observeDetails(id.metaAccountId, id.swapId)).thenReturn(records)
+        whenever(recoveryInteractor.reconcile(id.metaAccountId, id.swapId)).thenReturn(Result.success(Unit))
+        val history = SwapHistoryInteractor(
+            historyRepository = historyRepository,
+            executionTracker = tracker,
+            recoveryInteractor = recoveryInteractor,
+        )
+        val observed = mutableListOf<SwapHistoryRecord?>()
+        backgroundScope.launch { history.observeDetails(id.metaAccountId, id.swapId).collect(observed::add) }
+        records.emit(pending)
+        runCurrent()
+        records.emit(pending.copy())
+        runCurrent()
+        verify(recoveryInteractor, times(1)).reconcile(id.metaAccountId, id.swapId)
+
+        advanceTimeBy(12_000)
+        runCurrent()
+        records.emit(failed)
+        runCurrent()
+        advanceTimeBy(24_000)
+        runCurrent()
+        verify(recoveryInteractor, times(2)).reconcile(id.metaAccountId, id.swapId)
+        assertEquals(listOf(pending, failed), observed)
+    }
+
     private fun historyRecord(
         key: OrderAttemptKey,
         state: SwapStepExecution.State = SwapStepExecution.State.Signing,
+        signedHash: String? = null,
     ): SwapHistoryRecord {
         val edge = SwapHistoryStep.RouteEdge(
             exchangeType = SwapExchangeType.HYDRATION,
@@ -118,7 +166,7 @@ class ExternalSwapExecutionTrackerTest {
         val execution = SwapStepExecution(
             chainId = "pay",
             createdAt = 1,
-            signedHash = null,
+            signedHash = signedHash,
             blockHash = null,
             state = state,
         )
@@ -129,6 +177,18 @@ class ExternalSwapExecutionTrackerTest {
             createdAt = null,
             steps = listOf(SwapHistoryStep.OnChain(route = listOf(edge), execution = execution)),
         )
+    }
+
+    @Test
+    fun `a simulated order only refreshes the provider with no on-chain reconciliation`() = runTest {
+        val simulated = requireNotNull(stubActive(first, 15).value)
+        whenever(simulated.isSimulated).thenReturn(true)
+        whenever(orderRepository.unfinishedOrderKeys()).thenReturn(listOf(first))
+        backgroundScope.launch { tracker.trackWhileForeground() }
+        runCurrent()
+
+        verify(orderRepository).refreshExecution(first)
+        verify(depositReconciler, never()).reconcile(first)
     }
 
     @Test
@@ -212,6 +272,7 @@ class ExternalSwapExecutionTrackerTest {
 
     @Test
     fun `leaving foreground during a provider request stops further work until the next foreground`() = runTest {
+        whenever(recoveryInteractor.reconcile(anyLong(), any())).thenReturn(Result.success(Unit))
         stubActive(first, 10)
         whenever(orderRepository.unfinishedOrderKeys()).thenReturn(listOf(first))
         lateinit var session: Job

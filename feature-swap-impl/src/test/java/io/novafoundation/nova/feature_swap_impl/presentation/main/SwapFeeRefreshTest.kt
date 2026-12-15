@@ -227,19 +227,24 @@ class SwapFeeRefreshTest {
     }
 
     @Test
-    fun `mixed ChangeNOW route disables confirm before checking terms`() {
+    fun `only a terminal ChangeNOW step after an on-chain prefix can be confirmed`() {
         val preferences = mock(SwapTermsPreferences::class.java)
         val external = mock(SwapGraphEdge::class.java)
         `when`(external.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
 
-        for (route in listOf(listOf(edge, external), listOf(external, edge))) {
+        val mixed = loadedQuote(route = listOf(edge, external)).quote
+        assertEquals(SwapConfirmationAction.SHOW_TERMS, mixed.confirmationAction(agreedForReview = false, preferences = preferences))
+        assertEquals(SwapConfirmationAction.EXECUTE, mixed.confirmationAction(agreedForReview = true, preferences = preferences))
+        assertEquals(SwapConfirmationAction.UNAVAILABLE, mixed.confirmationAction(true, preferences, regionUnavailable = true))
+
+        for (route in listOf(listOf(external, edge), listOf(external, external))) {
             val quote = loadedQuote(route = route).quote
             val action = quote.confirmationAction(agreedForReview = false, preferences = preferences)
             assertEquals(SwapConfirmationAction.UNAVAILABLE, action)
             assertEquals(ButtonState.DISABLED, action.buttonState(loading = false, busy = false))
             assertEquals(SwapConfirmationAction.UNAVAILABLE, quote.confirmationAction(agreedForReview = true, preferences = preferences))
         }
-        verify(preferences, never()).isAccepted(any())
+        verify(preferences).isAccepted(SwapExchangeType.EXCHANGER_A)
     }
 
     @Test

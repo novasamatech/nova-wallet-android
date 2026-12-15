@@ -10,6 +10,7 @@ import io.novafoundation.nova.core_db.model.ExchangerAOrderWithStatus
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.DepositState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
@@ -24,6 +25,56 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExchangerAHistoryMappingTest {
+
+    @Test
+    fun `unpaid signing and uncertain submissions remain explicit in execution`() {
+        val original = order()
+        val awaiting = ExchangerAOrderWithStatus(order = original, status = null)
+        assertEquals(DepositState.ReadyToSubmit, awaiting.toExecution()?.depositState)
+
+        val signing = Submission(state = Submission.State.SIGNING, signingOwner = "signer", attempt = 1)
+        assertEquals(DepositState.Signing, ExchangerAOrderWithStatus(order = original.copy(submission = signing), status = null).toExecution()?.depositState)
+        assertEquals(
+            DepositState.ReadyToSubmit,
+            ExchangerAOrderWithStatus(
+                order = original.copy(submission = signing.copy(state = Submission.State.CANCELLED)),
+                status = null
+            ).toExecution()?.depositState
+        )
+
+        val broadcasting = signing.copy(state = Submission.State.BROADCASTING, transactionHash = "signed")
+        val signed = ExchangerAOrderWithStatus(order = original.copy(submission = broadcasting), status = null)
+        assertEquals(DepositState.SubmissionUnknown, signed.toExecution()?.depositState)
+        assertEquals(
+            DepositState.Submitted,
+            ExchangerAOrderWithStatus(
+                order = original.copy(submission = broadcasting.copy(state = Submission.State.SUBMITTED)),
+                status = null
+            ).toExecution()?.depositState
+        )
+        assertEquals(
+            DepositState.Rejected,
+            ExchangerAOrderWithStatus(
+                order = original.copy(submission = broadcasting.copy(state = Submission.State.REJECTED)),
+                status = null
+            ).toExecution()?.depositState
+        )
+    }
+
+    @Test
+    fun `a provider-confirmed deposit closes submission readiness without a local hash`() {
+        val saved = ExchangerAOrderWithStatus(order = order(), status = status(State.CONFIRMING))
+        assertEquals(DepositState.Closed, saved.toExecution()?.depositState)
+        val unknown = ExchangerAOrderWithStatus(order = order(), status = status(State.UNKNOWN).copy(depositClosed = true))
+        assertEquals(DepositState.Closed, unknown.toExecution()?.depositState)
+    }
+
+    @Test
+    fun `a saved hash cannot become ready for a second deposit through cancellation`() {
+        val cancelled = Submission(state = Submission.State.CANCELLED, signingOwner = "signer", attempt = 1, transactionHash = "signed")
+        val saved = ExchangerAOrderWithStatus(order = order().copy(submission = cancelled), status = null)
+        assertEquals(DepositState.SubmissionUnknown, saved.toExecution()?.depositState)
+    }
 
     @Test
     fun `a prepared swap remains visible before the provider ID is stored`() {

@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain.history
 
+import io.novafoundation.nova.feature_swap_impl.data.SwapFinalitySource
 import io.novafoundation.nova.feature_account_api.data.signer.CallExecutionType
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicDispatch
@@ -9,13 +10,17 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionObserve
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
 import io.novafoundation.nova.feature_swap_impl.data.repository.SwapExecutionRepository
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainTransferTracking
 import javax.inject.Inject
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
-class SwapExecutionJournalFactory @Inject constructor(private val executionRepository: SwapExecutionRepository) {
+class SwapExecutionJournalFactory @Inject constructor(
+    private val executionRepository: SwapExecutionRepository,
+    private val finalitySource: SwapFinalitySource,
+) {
 
-    fun create(swapId: String, metaAccountId: Long): SwapExecutionObserver = object : SwapExecutionObserver {
+    fun create(swapId: String, metaAccountId: Long, requireFinality: Boolean = false): SwapExecutionObserver = object : SwapExecutionObserver {
 
         @Throws(IllegalStateException::class)
         override suspend fun start(segmentIndex: Int, segment: SwapFee.SwapSegment, limit: SwapLimit): SwapExecutionObserver.Segment {
@@ -26,6 +31,8 @@ class SwapExecutionJournalFactory @Inject constructor(private val executionRepos
                 segment = segment,
                 limit = limit,
                 executionRepository = executionRepository,
+                finalitySource = finalitySource,
+                requireFinality = requireFinality,
             )
         }
     }
@@ -36,6 +43,8 @@ class SwapExecutionJournalFactory @Inject constructor(private val executionRepos
         private val segment: SwapFee.SwapSegment,
         private val limit: SwapLimit,
         private val executionRepository: SwapExecutionRepository,
+        private val finalitySource: SwapFinalitySource,
+        private val requireFinality: Boolean,
     ) : SwapExecutionObserver.Segment {
 
         private var state: SwapStepExecution.State = SwapStepExecution.State.Signing
@@ -51,10 +60,24 @@ class SwapExecutionJournalFactory @Inject constructor(private val executionRepos
             }
         }
 
-        @Throws(IllegalStateException::class)
+        @Throws(IllegalStateException::class, java.io.IOException::class)
         override suspend fun executed(result: ExtrinsicExecutionResult) {
+            val executionType = checkNotNull(submission).callExecutionType
+            val operation = segment.operation
+            val requiresFinalizedOrigin = requireFinality || operation.assetIn.chainId != operation.assetOut.chainId
+            if (executionType == CallExecutionType.IMMEDIATE && requiresFinalizedOrigin) {
+                // Keep the inclusion for recovery, but never start tracking an XCM ID from a fork.
+                executionRepository.record(
+                    swapId = swapId,
+                    sessionId = sessionId,
+                    state = SwapStepExecution.State.SubmissionUnknown,
+                    hash = result.extrinsicHash,
+                    blockHash = result.blockHash,
+                )
+                finalitySource.awaitFinalized(operation.assetIn.chainId, result.blockHash)
+            }
             val outcome = when (result.outcome) {
-                is ExtrinsicDispatch.Ok -> when (checkNotNull(submission).callExecutionType) {
+                is ExtrinsicDispatch.Ok -> when (executionType) {
                     CallExecutionType.IMMEDIATE -> SwapStepExecution.State.OriginExecuted
                     CallExecutionType.DELAYED -> SwapStepExecution.State.AwaitingExecution
                 }
@@ -63,23 +86,40 @@ class SwapExecutionJournalFactory @Inject constructor(private val executionRepos
             }
             executionRepository.record(swapId, sessionId, outcome, hash = result.extrinsicHash, blockHash = result.blockHash)
             state = outcome
+            if (executionType == CallExecutionType.DELAYED) executionRepository.release(sessionId)
+        }
+
+        @Throws(IllegalStateException::class)
+        override suspend fun crossChainTracking(tracking: CrossChainTransferTracking) {
+            executionRepository.recordCrossChainTracking(swapId, sessionId, tracking)
         }
 
         @Throws(IllegalStateException::class)
         override suspend fun completed(correction: SwapExecutionCorrection) {
-            check(checkNotNull(submission).callExecutionType == CallExecutionType.IMMEDIATE)
+            check(state == SwapStepExecution.State.OriginExecuted)
             val completed = SwapStepExecution.State.Completed(correction.actualReceivedAmount)
-            executionRepository.record(swapId, sessionId, completed)
+            executionRepository.record(
+                swapId = swapId,
+                sessionId = sessionId,
+                state = completed,
+                actualSpentAmountInPlanks = correction.actualSpentAmount,
+                destinationBlockHash = correction.destinationBlockHash,
+            )
             state = completed
+            executionRepository.release(sessionId)
         }
 
         @Throws(IllegalStateException::class)
         override suspend fun interrupted() {
-            if (state == SwapStepExecution.State.Signing) {
-                withContext(NonCancellable) {
-                    executionRepository.record(swapId, sessionId, SwapStepExecution.State.NotSubmitted)
+            try {
+                if (state == SwapStepExecution.State.Signing) {
+                    withContext(NonCancellable) {
+                        executionRepository.record(swapId, sessionId, SwapStepExecution.State.NotSubmitted)
+                    }
+                    state = SwapStepExecution.State.NotSubmitted
                 }
-                state = SwapStepExecution.State.NotSubmitted
+            } finally {
+                executionRepository.release(sessionId)
             }
         }
     }

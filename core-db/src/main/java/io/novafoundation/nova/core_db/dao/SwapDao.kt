@@ -51,18 +51,31 @@ abstract class SwapDao {
 
     @Transaction
     @Throws(IllegalStateException::class)
-    open suspend fun linkOrder(link: SwapExchangerAOrderLinkLocal) {
+    open suspend fun linkOrder(link: SwapExchangerAOrderLinkLocal, expectedPreviousAttemptId: String? = null) {
         val saved = checkNotNull(findSwap(link.swapId))
         check(saved.swap.metaId == link.metaId) { "Swap and order must belong to the same wallet" }
         check(saved.steps.any { it.id == link.stepId && it.type == SwapStepLocal.Type.EXCHANGER_A })
+        val latest = saved.orderLinks.filter { it.stepId == link.stepId }.maxByOrNull { it.attemptIndex }
         val existing = findOrderLink(link.metaId, link.orderAttemptId)
         if (existing != null) {
+            check(latest == existing) { "The attempt has already been superseded" }
             check(existing.copy(attemptIndex = link.attemptIndex) == link) { "An order cannot move to a different swap step" }
             return
         }
-        val attemptIndex = saved.orderLinks.count { it.stepId == link.stepId }
+        check(latest?.orderAttemptId == expectedPreviousAttemptId) { "Another review already claimed this step" }
+        if (latest != null) {
+            check(isUncreatedAttempt(latest.metaId, latest.orderAttemptId)) { "The previous attempt already has an order or a submission" }
+        }
+        val attemptIndex = latest?.attemptIndex?.plus(1) ?: 0
         insertOrderLink(link.copy(attemptIndex = attemptIndex))
     }
+
+    @Query(
+        """SELECT EXISTS(SELECT 1 FROM exchanger_a_orders
+            WHERE metaId = :metaId AND orderAttemptId = :orderAttemptId
+            AND created_orderId IS NULL AND submission_state IS NULL)"""
+    )
+    protected abstract suspend fun isUncreatedAttempt(metaId: Long, orderAttemptId: String): Boolean
 
     @Query("SELECT * FROM swap_steps WHERE swapId = :swapId AND id = :stepId")
     abstract suspend fun findStep(swapId: String, stepId: String): SwapStepLocal?

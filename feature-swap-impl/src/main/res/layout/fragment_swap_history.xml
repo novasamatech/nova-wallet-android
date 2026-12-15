@@ -13,6 +13,28 @@
         app:layout_constraintTop_toTopOf="parent"
         app:titleText="@string/history_v1.9.0" />
 
+    <io.novafoundation.nova.common.view.tabs.TabsView
+        android:id="@+id/swapHistoryStatusFilter"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="8dp"
+        android:contentDescription="@string/common_status"
+        app:layout_constraintTop_toBottomOf="@id/swapHistoryToolbar"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <io.novafoundation.nova.common.view.tabs.TabsView
+        android:id="@+id/swapHistoryRouteFilter"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginVertical="8dp"
+        android:contentDescription="@string/common_type"
+        app:layout_constraintTop_toBottomOf="@id/swapHistoryStatusFilter"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/swapHistoryList"
         android:layout_width="0dp"
@@ -23,7 +45,7 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/swapHistoryToolbar" />
+        app:layout_constraintTop_toBottomOf="@id/swapHistoryRouteFilter" />
 
     <io.novafoundation.nova.common.view.PlaceholderView
         android:id="@+id/swapHistoryEmpty"
@@ -36,7 +58,7 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/swapHistoryToolbar"
+        app:layout_constraintTop_toBottomOf="@id/swapHistoryRouteFilter"
         app:placeholderBackgroundStyle="no_background"
         app:showButton="false" />
 

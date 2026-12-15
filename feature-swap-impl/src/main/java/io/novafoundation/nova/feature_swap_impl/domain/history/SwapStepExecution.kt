@@ -8,6 +8,9 @@ data class SwapStepExecution(
     val signedHash: String?,
     val blockHash: String?,
     val state: State,
+    val actualSpentAmountInPlanks: BigInteger? = null,
+    val destinationChainId: String? = null,
+    val destinationBlockHash: String? = null,
 ) {
 
     sealed interface State {
@@ -23,6 +26,9 @@ data class SwapStepExecution(
         data object OriginExecuted : State
 
         data object Failed : State
+
+        // The origin already executed. A failed destination does not prove the funds were returned.
+        data object DeliveryFailed : State
 
         data class Completed(val receivedAmountInPlanks: BigInteger) : State
     }

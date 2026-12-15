@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAQuoteArgs
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
@@ -32,10 +33,14 @@ internal fun mapExchangerAQuoteRequest(args: ExchangerAQuoteArgs, amountConstrai
     }
 }
 
-internal fun mapExchangerAQuote(remote: ExchangerAQuoteRemote, args: ExchangerAQuoteArgs): ExchangerAQuoteResult {
+internal fun mapExchangerAQuote(
+    remote: ExchangerAQuoteRemote,
+    args: ExchangerAQuoteArgs,
+    simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
+): ExchangerAQuoteResult {
     val limits = mapLimits(remote.limits, args.assetIn)
     return when (remote.kind) {
-        "quote" -> mapQuote(remote, args, limits)
+        "quote" -> mapQuote(remote, args, limits, simulation)
         "out_of_range" -> ExchangerAQuoteResult.OutOfRange(args, limits, mapLimitReason(remote.reason))
         else -> invalidQuote("kind")
     }
@@ -44,7 +49,8 @@ internal fun mapExchangerAQuote(remote: ExchangerAQuoteRemote, args: ExchangerAQ
 private fun mapQuote(
     remote: ExchangerAQuoteRemote,
     args: ExchangerAQuoteArgs,
-    limits: ExchangerAPayLimits
+    limits: ExchangerAPayLimits,
+    simulation: ChangeNowSimulation,
 ): ExchangerAQuoteResult.Quote {
     val assetIn = args.assetIn
     val assetOut = args.assetOut
@@ -62,7 +68,8 @@ private fun mapQuote(
         depositFee = mapOptionalFee(fees.deposit, assetIn, "networkFees.deposit"),
         withdrawalFee = mapOptionalFee(fees.withdrawal, assetOut, "networkFees.withdrawal"),
         executionTime = remote.durationMinutes?.let(::mapExecutionTime),
-        warning = remote.warning
+        warning = remote.warning,
+        simulation = simulation,
     )
 }
 

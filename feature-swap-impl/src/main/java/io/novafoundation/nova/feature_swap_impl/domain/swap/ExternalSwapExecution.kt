@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.isSimulatedOrderId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
 import java.math.BigDecimal
@@ -25,11 +26,32 @@ data class ExternalSwapExecution(
     val pollAfterSeconds: Int?,
     val updatedAt: Date?,
     val signingAddress: String? = null,
+    val depositState: DepositState,
 ) {
+
+    sealed interface DepositState {
+
+        data object Simulated : DepositState
+
+        data object ReadyToSubmit : DepositState
+
+        data object Signing : DepositState
+
+        data object Submitted : DepositState
+
+        data object SubmissionUnknown : DepositState
+
+        data object Rejected : DepositState
+
+        data object Closed : DepositState
+    }
 
     enum class Status {
         AWAITING_DEPOSIT, CONFIRMING, EXCHANGING, COMPLETED, REFUNDED, FAILED, ON_HOLD, EXPIRED, UNKNOWN, DEPOSIT_FAILED, DEPOSIT_BLOCKED
     }
+
+    val isSimulated: Boolean
+        get() = isSimulatedOrderId(orderId)
 
     val isFinished: Boolean
         get() = when (status) {

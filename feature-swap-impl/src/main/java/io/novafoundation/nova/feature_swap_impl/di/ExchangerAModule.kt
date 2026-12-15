@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.di
 
-import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerATaoCatalogue
+import io.novafoundation.nova.common.data.storage.DebugSettings
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerACatalogue
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.DepositBlockApi
 import com.google.gson.Gson
 import dagger.Module
@@ -14,7 +15,7 @@ import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAAssetsR
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAQuoteRepository
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerASource
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
-import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.RealExchangerATaoCatalogue
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.RealExchangerACatalogue
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.infrastructure.InfrastructureUrls
 import io.novafoundation.nova.infrastructure.di.Attested
@@ -37,8 +38,8 @@ class ExchangerAModule {
 
     @Provides
     @FeatureScope
-    fun provideExchangerATaoCatalogue(assetsRepository: ExchangerAAssetsRepository): ExchangerATaoCatalogue {
-        return RealExchangerATaoCatalogue(assetsRepository)
+    fun provideExchangerACatalogue(assetsRepository: ExchangerAAssetsRepository): ExchangerACatalogue {
+        return RealExchangerACatalogue(assetsRepository)
     }
 
     @Provides
@@ -49,8 +50,12 @@ class ExchangerAModule {
 
     @Provides
     @FeatureScope
-    fun provideExchangerAQuoteRepository(source: ExchangerASource, amountConstraints: ExchangerAAmountConstraints): ExchangerAQuoteRepository {
-        return ExchangerAQuoteRepository(source, amountConstraints)
+    fun provideExchangerAQuoteRepository(
+        source: ExchangerASource,
+        amountConstraints: ExchangerAAmountConstraints,
+        debugSettings: DebugSettings,
+    ): ExchangerAQuoteRepository {
+        return ExchangerAQuoteRepository(source = source, amountConstraints = amountConstraints, debugSettings = debugSettings)
     }
 
     @Provides

@@ -13,6 +13,7 @@ import io.novafoundation.nova.common.utils.CopyValueMixin
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
 import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsProvider
 import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsViewModel
@@ -31,6 +32,7 @@ class SwapHistoryDetailsModule {
         selectedAccountUseCase: SelectedAccountUseCase,
         detailsProvider: SwapHistoryDetailsProvider,
         retryMixinFactory: RetryMixin.Factory,
+        continuationLoader: SwapContinuationLoader,
     ): ViewModel {
         return SwapHistoryDetailsViewModel(
             router = router,
@@ -40,6 +42,7 @@ class SwapHistoryDetailsModule {
             selectedAccountUseCase = selectedAccountUseCase,
             detailsProvider = detailsProvider,
             retryMixinFactory = retryMixinFactory,
+            continuationLoader = continuationLoader,
         )
     }
 

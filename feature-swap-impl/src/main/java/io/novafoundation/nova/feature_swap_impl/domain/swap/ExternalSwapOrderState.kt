@@ -10,6 +10,8 @@ sealed interface ExternalSwapOrderState {
 
     data object Created : ExternalSwapOrderState
 
+    data object Simulated : ExternalSwapOrderState
+
     data object DepositSigning : ExternalSwapOrderState
 
     data object DepositSubmissionUnknown : ExternalSwapOrderState

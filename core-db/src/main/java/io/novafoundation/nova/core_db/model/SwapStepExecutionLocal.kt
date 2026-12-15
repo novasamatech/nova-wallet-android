@@ -16,11 +16,16 @@ data class SwapStepExecutionLocal(
     val executingAccount: String?,
     val signingAccount: String?,
     val executionType: ExecutionType?,
+    val actualSpentAmountInPlanks: String? = null,
+    val destinationChainId: String? = null,
+    val nextDestinationBlock: String? = null,
+    val messageId: String? = null,
+    val destinationBlockHash: String? = null,
 ) {
 
     enum class ExecutionType { IMMEDIATE, DELAYED }
 
     enum class State {
-        SIGNING, NOT_SUBMITTED, SUBMISSION_UNKNOWN, AWAITING_EXECUTION, ORIGIN_EXECUTED, FAILED, COMPLETED
+        SIGNING, NOT_SUBMITTED, SUBMISSION_UNKNOWN, AWAITING_EXECUTION, ORIGIN_EXECUTED, FAILED, COMPLETED, DELIVERY_FAILED
     }
 }

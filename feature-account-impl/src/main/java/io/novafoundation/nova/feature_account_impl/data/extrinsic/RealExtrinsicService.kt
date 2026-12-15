@@ -11,6 +11,7 @@ import io.novafoundation.nova.common.utils.multiResult.RetriableMultiResult
 import io.novafoundation.nova.common.utils.multiResult.runMultiCatching
 import io.novafoundation.nova.common.utils.orZero
 import io.novafoundation.nova.common.utils.provideContext
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.common.utils.takeWhileInclusive
 import io.novafoundation.nova.common.utils.tip
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.TransactionOrigin
@@ -98,13 +99,19 @@ class RealExtrinsicService(
         submissionOptions: SubmissionOptions,
         submissionCallbacks: ExtrinsicSubmissionCallbacks?,
         formExtrinsic: FormExtrinsicWithOrigin
-    ): Result<ExtrinsicSubmission> = runCatching {
+    ): Result<ExtrinsicSubmission> = runCatchingCancellable {
         val (extrinsic, submissionOrigin, _, callExecutionType, signingHierarchy) = buildSubmissionExtrinsic(chain, origin, formExtrinsic, submissionOptions)
         if (submissionCallbacks != null) {
             val signedHash = extrinsic.extrinsicHex.extrinsicHash()
-            val submission = ExtrinsicSubmission(signedHash, submissionOrigin, callExecutionType, signingHierarchy)
-            submissionCallbacks.onBeforeBroadcast(submission)
-            rpcCalls.submitExtrinsic(chain.id, extrinsic, expectedHash = signedHash)
+            val submission = ExtrinsicSubmission(
+                hash = signedHash,
+                submissionOrigin = submissionOrigin,
+                callExecutionType = callExecutionType,
+                submissionHierarchy = signingHierarchy,
+            )
+            submissionCallbacks.broadcastRecorded(submission) {
+                rpcCalls.submitExtrinsic(chain.id, extrinsic, expectedHash = signedHash)
+            }
             submission
         } else {
             val hash = rpcCalls.submitExtrinsic(chain.id, extrinsic)

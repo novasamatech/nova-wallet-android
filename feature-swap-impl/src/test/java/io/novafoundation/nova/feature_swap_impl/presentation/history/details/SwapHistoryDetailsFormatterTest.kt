@@ -2,6 +2,7 @@ package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
 import io.novafoundation.nova.feature_swap_impl.domain.history.createHistoryAsset
 import io.novafoundation.nova.common.resources.ResourceManager
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.utils.TokenSymbol
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_impl.R
@@ -9,6 +10,12 @@ import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
+import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
+import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
+import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountModel
+import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.history.SwapHistoryFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.TokenConfig
@@ -16,6 +23,7 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import java.math.BigDecimal
 import java.math.BigInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.test_shared.whenever
 import org.junit.Test
@@ -63,6 +71,24 @@ class SwapHistoryDetailsFormatterTest {
     }
 
     @Test
+    fun `simulated mixed history labels the test while retaining real prefix transaction actions`() {
+        val first = SwapHistoryStep.OnChain(route = listOf(edge("DOT", "HDX")), execution = execution("real-prefix"))
+        val external = SwapHistoryStep.ExchangerA(
+            route = listOf(edge("HDX", "USDT")),
+            attempts = emptyList(),
+            simulation = ChangeNowSimulation.COMPLETED,
+        )
+
+        val model = formatter.format(record(first, external), chains)
+
+        assertEquals(R.string.swap_simulation_status.toString(), model.status)
+        assertTrue(requireNotNull(model.message).contains(R.string.swap_simulation_history_notice.toString()))
+        val transaction = model.rows.single { it.title == R.string.transaction_details_hash_title }
+        assertEquals("real-prefix", transaction.value)
+        assertTrue(transaction.action is Action.External)
+    }
+
+    @Test
     fun `batch renders one step with its internal route and one transaction`() {
         val batch = SwapHistoryStep.OnChain(route = listOf(edge("DOT", "HDX"), edge("HDX", "USDT")), execution = execution("hash"))
 
@@ -82,6 +108,110 @@ class SwapHistoryDetailsFormatterTest {
 
         assertEquals(listOf("Step 1: DOT → HDX", "first", "Step 2: HDX → USDT", "second"), rows.map { it.value })
     }
+
+    @Test
+    fun `all external attempts remain visible including interrupted creation and earlier expired order`() {
+        val execution = externalExecution(ExternalSwapExecution.Status.EXPIRED)
+        val expiredDetails = SwapHistoryDetailsModel(
+            status = "Expired",
+            message = null,
+            rows = listOf(SwapHistoryDetailsModel.Row(title = R.string.swap_external_exchange_id, value = "expired-id")),
+            support = null,
+            amount = AmountModel(token = "5 USDT", fiat = null),
+            assets = null,
+        )
+        whenever(externalDetailsFormatter.format(execution, chains)).thenReturn(expiredDetails)
+        val external = SwapHistoryStep.ExchangerA(
+            route = listOf(edge("HDX", "USDT")),
+            attempts = listOf(
+                SwapHistoryStep.ExchangerA.OrderAttempt(
+                    attemptIndex = 1,
+                    key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("second")),
+                    state = ExternalSwapHistoryState.CreationPending,
+                ),
+                SwapHistoryStep.ExchangerA.OrderAttempt(
+                    attemptIndex = 0,
+                    key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("first")),
+                    state = ExternalSwapHistoryState.Created(execution),
+                ),
+            ),
+        )
+
+        val model = formatter.format(record(external), chains)
+
+        assertEquals(listOf("1", "2"), model.rows.filter { it.title == R.string.swap_history_order_attempt }.map { it.value })
+        assertEquals("expired-id", model.rows.single { it.title == R.string.swap_external_exchange_id }.value)
+        assertEquals(R.string.swap_order_creation_unknown.toString(), model.message)
+    }
+
+    @Test
+    fun `mixed refund uses external input currency and preserves original input summary`() {
+        val externalExecution = externalExecution(ExternalSwapExecution.Status.REFUNDED)
+        val externalDetails = SwapHistoryDetailsModel(
+            status = "Refunded",
+            message = null,
+            rows = emptyList(),
+            support = null,
+            amount = AmountModel(token = "5 HDX", fiat = null),
+            assets = null,
+        )
+        whenever(externalDetailsFormatter.format(externalExecution, chains)).thenReturn(externalDetails)
+        val external = SwapHistoryStep.ExchangerA(
+            route = listOf(edge("HDX", "USDT")),
+            attempts = listOf(
+                SwapHistoryStep.ExchangerA.OrderAttempt(
+                    attemptIndex = 0,
+                    key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("order")),
+                    state = ExternalSwapHistoryState.Created(externalExecution),
+                )
+            ),
+        )
+        val first = SwapHistoryStep.OnChain(route = listOf(edge("DOT", "HDX")), execution = execution("prefix"))
+
+        val model = formatter.format(record(first, external), chains)
+
+        assertEquals("5 HDX", model.rows.single { it.title == R.string.swap_history_refund }.value)
+        assertEquals("≈ 1 DOT", model.rows.single { it.title == R.string.swap_history_estimated_pay }.value)
+        assertEquals(null, model.assets)
+    }
+
+    @Test
+    fun `XCM receipt block stays distinct from the signed extrinsic and its network`() {
+        val transfer = SwapHistoryStep.OnChain(
+            route = listOf(edge("DOT", "HDX")),
+            execution = execution("origin-hash").copy(destinationChainId = "receiver", destinationBlockHash = "target-block"),
+        )
+
+        val model = formatter.format(record(transfer), chains)
+        val target = model.rows.single { it.title == R.string.swap_history_receiving_block }
+
+        assertEquals("origin-hash", model.rows.single { it.title == R.string.transaction_details_hash_title }.value)
+        assertEquals("target-block", target.value)
+        assertEquals("receiver", target.secondary)
+        assertEquals("target-block", (target.action as Action.Copy).value)
+    }
+
+    private fun externalExecution(status: ExternalSwapExecution.Status) = ExternalSwapExecution(
+        orderId = "external",
+        payAsset = assets[1].id,
+        receiveAsset = assets[2].id,
+        payAmount = BigDecimal.TEN,
+        expectedReceiveAmount = BigDecimal.ONE,
+        actualPayAmount = null,
+        actualReceiveAmount = null,
+        refundAmount = BigDecimal("5"),
+        depositAddress = "deposit",
+        payoutAddress = "payout",
+        refundAddress = "refund",
+        signedHash = null,
+        depositTxHash = null,
+        payoutTxHash = null,
+        refundTxHash = null,
+        status = status,
+        pollAfterSeconds = null,
+        updatedAt = null,
+        depositState = ExternalSwapExecution.DepositState.Closed,
+    )
 
     private fun record(vararg steps: SwapHistoryStep) = SwapHistoryRecord(
         id = SwapHistoryItemId(metaAccountId = 7, swapId = "swap"),

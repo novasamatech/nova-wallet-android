@@ -10,6 +10,7 @@ import io.novafoundation.nova.feature_account_api.data.model.totalPlanksEnsuring
 import io.novafoundation.nova.feature_account_api.data.signer.SubmissionHierarchy
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee.SwapSegment.SegmentNetFlow
 import io.novafoundation.nova.feature_swap_api.domain.model.fee.AtomicSwapOperationFee
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainTransferTracking
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
@@ -68,6 +69,7 @@ class AtomicSwapOperationSubmissionArgs(
     // Keep before-broadcast persistence mandatory and report the origin execution result (including failed/unknown), not XCM destination completion.
     val onExecuted: suspend (ExtrinsicExecutionResult) -> Unit = {},
     val submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
+    val onCrossChainTracking: suspend (CrossChainTransferTracking) -> Unit = {},
 )
 
 class AtomicSwapOperationArgs(
@@ -106,7 +108,9 @@ fun AtomicSwapOperationFee.allFeeAssets(): List<Chain.Asset> {
 }
 
 class SwapExecutionCorrection(
-    val actualReceivedAmount: Balance
+    val actualReceivedAmount: Balance,
+    val actualSpentAmount: Balance? = null,
+    val destinationBlockHash: String? = null,
 )
 
 class SwapSubmissionResult(

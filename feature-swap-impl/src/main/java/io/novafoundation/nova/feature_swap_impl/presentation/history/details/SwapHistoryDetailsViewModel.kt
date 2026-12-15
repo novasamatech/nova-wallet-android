@@ -3,7 +3,10 @@ package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 import io.novafoundation.nova.common.base.BaseViewModel
 import io.novafoundation.nova.common.mixin.api.Retriable
 import io.novafoundation.nova.common.mixin.retry.RetryMixin
+import io.novafoundation.nova.common.domain.dataOrNull
 import io.novafoundation.nova.common.utils.CopyValueMixin
+import io.novafoundation.nova.common.utils.runCatchingCancellable
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
 import io.novafoundation.nova.common.utils.launchUnit
 import io.novafoundation.nova.common.utils.withSafeLoading
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
@@ -11,6 +14,9 @@ import io.novafoundation.nova.feature_account_api.presenatation.actions.External
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -19,15 +25,22 @@ class SwapHistoryDetailsViewModel internal constructor(
     private val externalActions: ExternalActions.Presentation,
     private val copyValueMixin: CopyValueMixin,
     payload: SwapHistoryDetailsPayload,
-    selectedAccountUseCase: SelectedAccountUseCase,
+    private val selectedAccountUseCase: SelectedAccountUseCase,
     detailsProvider: SwapHistoryDetailsProvider,
     retryMixinFactory: RetryMixin.Factory,
+    private val continuationLoader: SwapContinuationLoader,
 ) : BaseViewModel(), ExternalActions by externalActions, Retriable {
 
     private val retryMixin = retryMixinFactory.create(
         readContext = "swap history details",
         onCancel = ::backClicked,
     )
+
+    private val loadingAction = MutableStateFlow(false)
+
+    private var leaving = false
+
+    val actionInProgress = loadingAction.asStateFlow()
 
     override val retryEvent = retryMixin.retryEvent
 
@@ -40,8 +53,47 @@ class SwapHistoryDetailsViewModel internal constructor(
             )
         }.shareWhileSubscribed()
 
+    fun screenResumed() {
+        leaving = false
+    }
+
     fun backClicked() {
+        leaving = true
         router.back()
+    }
+
+    fun actionClicked(action: SwapHistoryDetailsModel.Button) = launchUnit {
+        if (leaving || loadingAction.value) return@launchUnit
+        if (details.replayCache.lastOrNull()?.dataOrNull?.button != action) return@launchUnit
+        loadingAction.value = true
+        val result = try {
+            runCatchingCancellable {
+                if (selectedAccountUseCase.selectedMetaAccountFlow().first().id == action.id.metaAccountId) {
+                    performAction(action)
+                }
+            }
+        } finally {
+            loadingAction.value = false
+        }
+        if (!leaving && selectedAccountUseCase.selectedMetaAccountFlow().first().id == action.id.metaAccountId) {
+            result.onFailure(::showError)
+        }
+    }
+
+    private suspend fun performAction(action: SwapHistoryDetailsModel.Button) {
+        when (action) {
+            is SwapHistoryDetailsModel.Button.Continue -> {
+                val payload = continuationLoader.load(action.id, this).getOrThrow()
+                if (leaving || selectedAccountUseCase.selectedMetaAccountFlow().first().id != action.id.metaAccountId) return
+                if (details.replayCache.lastOrNull()?.dataOrNull?.button != action) return
+                leaving = true
+                router.openSwapConfirmation(payload)
+            }
+            is SwapHistoryDetailsModel.Button.Repeat -> {
+                leaving = true
+                router.repeatFromHistory(action.payload)
+            }
+        }
     }
 
     fun supportClicked(support: SwapHistoryDetailsModel.Support) {

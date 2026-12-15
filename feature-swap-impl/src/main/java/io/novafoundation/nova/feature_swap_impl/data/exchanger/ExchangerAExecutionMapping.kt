@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.isSimulatedOrderId
 import io.novafoundation.nova.common.utils.isNegative
 import io.novafoundation.nova.common.utils.isPositive
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Submission
@@ -7,6 +8,7 @@ import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal
 import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal.State
 import io.novafoundation.nova.core_db.model.ExchangerAOrderWithStatus
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.DepositState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.Status
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrder
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
@@ -66,7 +68,29 @@ internal fun ExchangerAOrderWithStatus.toExecution(): ExternalSwapExecution? {
         pollAfterSeconds = if (providerState == null) created.deposit?.pollAfterSeconds else status?.pollAfterSeconds,
         updatedAt = if (executionStatus == Status.DEPOSIT_FAILED) null else status?.updatedAt?.let(::Date),
         signingAddress = order.reviewedDeposit?.signingAddress,
+        depositState = depositState(),
     )
+}
+
+private fun ExchangerAOrderWithStatus.depositState(): DepositState {
+    val submission = order.submission
+    val created = order.created
+    if (created != null && isSimulatedOrderId(created.orderId)) return DepositState.Simulated
+    if (status?.depositClosed == true) return DepositState.Closed
+
+    return when (submission?.state) {
+        Submission.State.BROADCASTING -> DepositState.SubmissionUnknown
+        Submission.State.SUBMITTED -> DepositState.Submitted
+        Submission.State.REJECTED -> DepositState.Rejected
+        Submission.State.SIGNING -> DepositState.Signing
+        null, Submission.State.CANCELLED -> {
+            when {
+                submission?.transactionHash != null -> DepositState.SubmissionUnknown
+                created?.deposit != null && created.blockReason == null -> DepositState.ReadyToSubmit
+                else -> DepositState.Closed
+            }
+        }
+    }
 }
 
 internal fun mapRemoteOrderStateToLocal(remoteState: String): State = when (remoteState) {

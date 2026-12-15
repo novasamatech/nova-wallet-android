@@ -285,10 +285,11 @@ class CrossChainTransferAssetExchange(
                             swapHost.scope,
                             args.onExecuted,
                             args.submissionCallbacks,
+                            args.onCrossChainTracking,
                         )
                     }
                 }
-                .map(::SwapExecutionCorrection)
+                .map { SwapExecutionCorrection(actualReceivedAmount = it, actualSpentAmount = transfer.amountPlanks) }
         }
 
         override suspend fun submit(args: AtomicSwapOperationSubmissionArgs): Result<SwapSubmissionResult> {

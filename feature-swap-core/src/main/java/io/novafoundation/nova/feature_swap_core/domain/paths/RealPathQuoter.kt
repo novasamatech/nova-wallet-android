@@ -77,7 +77,7 @@ private class RealPathQuoter<E : QuotableEdge>(
         if (paths.isEmpty()) throw SwapQuoteException.NoRoute
 
         val results = paths.mapAsync { path ->
-            runCatching { quotePath(path, amount, swapDirection) }
+            runCatching { quotePath(path, amount, swapDirection, compareFees = paths.size > 1) }
                 .onFailure {
                     if (it is CancellationException) throw it
                     Log.w("Swaps", "Failed to quote path", it)
@@ -120,27 +120,45 @@ private class RealPathQuoter<E : QuotableEdge>(
     private suspend fun quotePath(
         path: Path<E>,
         amount: BigInteger,
-        swapDirection: SwapDirection
+        swapDirection: SwapDirection,
+        compareFees: Boolean
     ): QuotedPath<E> {
         val commission = pathFeeEstimation?.outputCommission(path)
         return when (swapDirection) {
-            SwapDirection.SPECIFIED_IN -> quoteSell(path, amount, commission)
-            SwapDirection.SPECIFIED_OUT -> quoteBuy(path, amount, commission)
+            SwapDirection.SPECIFIED_IN -> quoteSell(path, amount, commission, compareFees)
+            SwapDirection.SPECIFIED_OUT -> quoteBuy(path, amount, commission, compareFees)
         }
     }
 
-    private suspend fun quoteSell(path: Path<E>, amount: BigInteger, commission: IndexedValue<OutputCommission>?): QuotedPath<E> {
+    private suspend fun quoteSell(
+        path: Path<E>,
+        amount: BigInteger,
+        commission: IndexedValue<OutputCommission>?,
+        compareFees: Boolean
+    ): QuotedPath<E> {
         var available = amount
         val quoted = path.mapIndexed { index, edge ->
             val amounts = edge.quoteAmounts(available, SwapDirection.SPECIFIED_IN, isIntermediate = index > 0)
             val grossOutput = amounts.counterpart
             available = if (commission?.index == index) grossOutput - commission.value.serviceCommissionIncludedIn(grossOutput) else grossOutput
-            QuotedEdge(amounts.specified, grossOutput, edge, amounts.executionTime)
+            QuotedEdge(
+                quotedAmount = amounts.specified,
+                quote = grossOutput,
+                edge = edge,
+                executionTime = amounts.executionTime,
+                simulation = amounts.simulation,
+                providerWarning = amounts.providerWarning,
+            )
         }
-        return quoted.withFees(SwapDirection.SPECIFIED_IN, netAmountOut = available)
+        return quoted.withFees(SwapDirection.SPECIFIED_IN, netAmountOut = available, compareFees = compareFees)
     }
 
-    private suspend fun quoteBuy(path: Path<E>, amount: BigInteger, commission: IndexedValue<OutputCommission>?): QuotedPath<E> {
+    private suspend fun quoteBuy(
+        path: Path<E>,
+        amount: BigInteger,
+        commission: IndexedValue<OutputCommission>?,
+        compareFees: Boolean
+    ): QuotedPath<E> {
         val quoted = ArrayList<QuotedEdge<E>>(path.size)
         var required = amount
         var netAmountOut = amount
@@ -148,15 +166,33 @@ private class RealPathQuoter<E : QuotableEdge>(
             val fee = if (commission?.index == index) commission.value.serviceCommissionToAddOnTop(required) else BigInteger.ZERO
             val edge = path[index]
             val amounts = edge.quoteAmounts(required + fee, SwapDirection.SPECIFIED_OUT, isIntermediate = index < path.lastIndex)
-            quoted.add(QuotedEdge(amounts.specified, amounts.counterpart, edge, amounts.executionTime))
+            quoted.add(
+                QuotedEdge(
+                    quotedAmount = amounts.specified,
+                    quote = amounts.counterpart,
+                    edge = edge,
+                    executionTime = amounts.executionTime,
+                    simulation = amounts.simulation,
+                    providerWarning = amounts.providerWarning,
+                )
+            )
             if (index == path.lastIndex) netAmountOut = amounts.specified - fee
             required = amounts.counterpart
         }
-        return quoted.asReversed().withFees(SwapDirection.SPECIFIED_OUT, netAmountOut)
+        return quoted.asReversed().withFees(SwapDirection.SPECIFIED_OUT, netAmountOut, compareFees)
     }
 
-    private suspend fun Path<QuotedEdge<E>>.withFees(direction: SwapDirection, netAmountOut: BigInteger): QuotedPath<E> {
-        val roughFee = pathFeeEstimation?.roughlyEstimateFee(this) ?: PathRoughFeeEstimation.zero()
-        return QuotedPath(direction, this, roughFee, netAmountOut)
+    private suspend fun Path<QuotedEdge<E>>.withFees(
+        direction: SwapDirection,
+        netAmountOut: BigInteger,
+        compareFees: Boolean
+    ): QuotedPath<E> {
+        // Ranking can require a network fee request. A single route still gets its exact fee before review.
+        val roughFee = if (compareFees && pathFeeEstimation != null) {
+            pathFeeEstimation.roughlyEstimateFee(this, direction)
+        } else {
+            PathRoughFeeEstimation.zero()
+        }
+        return QuotedPath(direction = direction, path = this, roughFeeEstimation = roughFee, netAmountOut = netAmountOut)
     }
 }

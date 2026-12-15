@@ -1,7 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.assetExchange.assetConversion
 
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
-import io.novafoundation.nova.common.data.network.runtime.binding.bindNumber
 import io.novafoundation.nova.common.data.network.runtime.binding.bindNumberOrNull
 import io.novafoundation.nova.common.utils.Modules
 import io.novafoundation.nova.common.utils.assetConversionAssetIdType
@@ -65,14 +64,13 @@ import io.novafoundation.nova.runtime.ext.utilityAsset
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
-import io.novafoundation.nova.runtime.multiNetwork.runtime.repository.findEventOrThrow
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.realtime.substrate.assetConversionSwapAmounts
 import io.novafoundation.nova.runtime.repository.ChainStateRepository
 import io.novafoundation.nova.runtime.repository.expectedBlockTime
 import io.novafoundation.nova.runtime.storage.source.StorageDataSource
 import io.novasama.substrate_sdk_android.runtime.AccountId
 import io.novasama.substrate_sdk_android.runtime.RuntimeSnapshot
 import io.novasama.substrate_sdk_android.runtime.definitions.types.generics.GenericCall
-import io.novasama.substrate_sdk_android.runtime.definitions.types.generics.GenericEvent
 import io.novasama.substrate_sdk_android.runtime.extrinsic.BatchMode
 import io.novasama.substrate_sdk_android.runtime.extrinsic.builder.ExtrinsicBuilder
 import io.novasama.substrate_sdk_android.runtime.extrinsic.call
@@ -377,14 +375,17 @@ private class AssetConversionExchange(
 
             return submitInternal(args, preparedCommission)
                 .mapCatching {
-                    val grossReceived = it.requireOutcomeOk().emittedEvents.determineActualSwappedAmount()
+                    val (spent, grossReceived) = checkNotNull(it.requireOutcomeOk().emittedEvents.assetConversionSwapAmounts()) {
+                        "Missing AssetConversion trade receipt"
+                    }
                     val netReceived = if (preparedCommission != null) {
                         (grossReceived - preparedCommission.amount).max(BigInteger.ZERO)
                     } else {
                         grossReceived
                     }
                     SwapExecutionCorrection(
-                        actualReceivedAmount = netReceived
+                        actualReceivedAmount = netReceived,
+                        actualSpentAmount = spent,
                     )
                 }
         }
@@ -509,13 +510,6 @@ private class AssetConversionExchange(
         ) {
 
             fun asFee(): FeeBase = SubstrateFeeBase(amount, toAsset)
-        }
-
-        private fun List<GenericEvent.Instance>.determineActualSwappedAmount(): Balance {
-            val swap = findEventOrThrow(Modules.ASSET_CONVERSION, "SwapExecuted")
-            val (_, _, _, amountOut) = swap.arguments
-
-            return bindNumber(amountOut)
         }
 
         private suspend fun ExtrinsicBuilder.executeSwap(

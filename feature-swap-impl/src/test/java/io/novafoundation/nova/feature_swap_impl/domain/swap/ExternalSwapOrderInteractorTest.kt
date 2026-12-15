@@ -1,5 +1,14 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import io.novafoundation.nova.test_shared.whenever
+import io.novafoundation.nova.core_db.model.SwapRouteEdgeLocal
+import io.novafoundation.nova.core_db.model.SwapStepLocal
+import io.novafoundation.nova.core_db.model.SwapExchangerAOrderLinkLocal
+import io.novafoundation.nova.core_db.model.SwapExchangeTypeLocal
+import io.novafoundation.nova.core_db.model.AssetAndChainId
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
+import io.novafoundation.nova.common.data.storage.DebugSettings
+import io.novafoundation.nova.test_shared.eq
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepReference
 import io.novafoundation.nova.feature_swap_impl.data.SwapSource
@@ -107,18 +116,31 @@ class ExternalSwapOrderInteractorTest {
 
     private val swapSource = SwapSource(swapDao, operationDao, orderDao)
 
-    private val orderRepository = ExchangerAOrderRepository(source, orderDao, amountConstraints, showReceivedAssetUseCase, swapSource)
+    private val orderSessions = SwapOrderSessions()
+
+    private val orderRepository = ExchangerAOrderRepository(
+        source = source,
+        orderDao = orderDao,
+        amountConstraints = amountConstraints,
+        showReceivedAssetUseCase = showReceivedAssetUseCase,
+        swapSource = swapSource,
+        orderSessions = orderSessions
+    )
     private val assetsValidationContextFactory = mock(AssetsValidationContext.Factory::class.java)
     private val assetsValidationContext = mock(AssetsValidationContext::class.java)
     private val receiveBalance = mock(Asset::class.java)
     private val depositSender = mock(ExternalSwapDepositSender::class.java)
+    private val debugSettings = mock(DebugSettings::class.java)
+
     private val subject = ExternalSwapOrderInteractor(
-        accountRepository,
-        chainRegistry,
-        orderRepository,
-        depositSender,
-        assetsValidationContextFactory,
-        termsPreferences,
+        accountRepository = accountRepository,
+        chainRegistry = chainRegistry,
+        orderRepository = orderRepository,
+        depositSender = depositSender,
+        assetsValidationContextFactory = assetsValidationContextFactory,
+        termsPreferences = termsPreferences,
+        orderSessions = orderSessions,
+        debugSettings = debugSettings,
     )
     private val feeAsset = asset("hub", 0)
     private val submissionFee = SubstrateFee(17.toBigInteger(), SubmissionOrigin.singleOrigin(refundId), feeAsset)
@@ -131,6 +153,79 @@ class ExternalSwapOrderInteractorTest {
         TX_HASH
     }
     private val requests = mutableListOf<ExchangerAOrderRequest>()
+
+    @Test
+    fun `simulator polls without a deposit after reopening and never marks funds as received`() = runTest {
+        setup { response(it, deposit = it.refundAddress, orderId = SIMULATED_ORDER_ID) }
+        val scenario = ChangeNowSimulation.COMPLETED
+        whenever(debugSettings.changeNowSimulation()).thenReturn(scenario)
+        val quote = quote(simulation = scenario)
+        val key = OrderAttemptKey(metaAccountId = WALLET, attemptId = REVIEW)
+        val link = SwapExchangerAOrderLinkLocal(metaId = WALLET, orderAttemptId = REVIEW.value, swapId = "swap", stepId = "0")
+        val route = SwapRouteEdgeLocal(
+            exchangeType = SwapExchangeTypeLocal.EXCHANGER_A,
+            assetIn = AssetAndChainId(chainId = pay.chainId, assetId = pay.id),
+            assetOut = AssetAndChainId(chainId = receive.chainId, assetId = receive.id),
+            poolId = null,
+            simulationScenario = scenario,
+        )
+        val step = SwapStepLocal(swapId = "swap", id = "0", position = 0, type = SwapStepLocal.Type.EXCHANGER_A, route = listOf(route))
+        whenever(swapDao.findOrderLink(WALLET, REVIEW.value)).thenReturn(link)
+        whenever(swapDao.findStep("swap", "0")).thenReturn(step)
+
+        assertEquals(ExternalSwapOrderState.Simulated, subject.confirm(quote))
+        verify(source).createOrder(any(), eq(scenario))
+        val saved = requireNotNull(orderDao.find(WALLET, REVIEW.value))
+        assertNull(saved.reviewedDeposit)
+        assertNull(saved.submission)
+        assertEquals(ExternalSwapExecution.DepositState.Simulated, orderRepository.getExecution(key)?.depositState)
+
+        whenever(debugSettings.changeNowSimulation()).thenReturn(ChangeNowSimulation.DISABLED)
+        val restored = reopened()
+        assertEquals(ExternalSwapOrderState.Simulated, restored.observeState(WALLET, REVIEW).first())
+        assertEquals(ExternalSwapOrderState.Simulated, restored.confirm(quote()))
+        val completed = statusResponse(
+            orderId = SIMULATED_ORDER_ID,
+            state = "completed",
+            depositHash = TX_HASH,
+            actualReceiveAmount = "0.118",
+            depositAddress = payChain.addressOf(refundId),
+        )
+        whenever(source.orderStatus(SIMULATED_ORDER_ID, scenario)).thenReturn(completed)
+        orderRepository.refreshExecution(key)
+
+        val execution = requireNotNull(orderRepository.getExecution(key))
+        assertEquals(ExternalSwapExecution.Status.COMPLETED, execution.status)
+        assertNull(execution.signedHash)
+        assertEquals(TX_HASH, execution.depositTxHash)
+        assertEquals(ExternalSwapOrderState.Simulated, restored.observeState(WALLET, REVIEW).first())
+        assertEquals(1, requests.size)
+        assertEquals(0, signingRequests)
+        verifyNoInteractions(termsPreferences, showReceivedAssetUseCase, operationDao)
+    }
+
+    @Test
+    fun `a changed simulation setting invalidates a pending quote before order creation`() = runTest {
+        setup()
+        val simulated = quote(simulation = ChangeNowSimulation.COMPLETED)
+        assertTrue(runCatching { subject.confirm(simulated) }.exceptionOrNull() is IllegalStateException)
+
+        whenever(debugSettings.changeNowSimulation()).thenReturn(ChangeNowSimulation.FAILED)
+        assertTrue(runCatching { subject.confirm(quote()) }.exceptionOrNull() is IllegalStateException)
+        assertTrue(requests.isEmpty())
+        assertEquals(0, signingRequests)
+    }
+
+    @Test
+    fun `activating simulation during a real create prevents a deposit signature`() = runTest {
+        setup {
+            whenever(debugSettings.changeNowSimulation()).thenReturn(ChangeNowSimulation.COMPLETED)
+            response(it)
+        }
+        assertTrue(runCatching { subject.confirm(quote()) }.exceptionOrNull() is IllegalStateException)
+        assertNull(orderDao.find(WALLET, REVIEW.value)?.submission)
+        assertEquals(0, signingRequests)
+    }
 
     @Test
     fun `history keeps one creation time when confirming a saved operation again`() = runTest {
@@ -517,6 +612,41 @@ class ExternalSwapOrderInteractorTest {
     }
 
     @Test
+    fun `continuing an unpaid order validates the provider again and never creates another order`() = runTest {
+        setup()
+        val quote = quote()
+        val key = OrderAttemptKey(metaAccountId = WALLET, attemptId = REVIEW)
+        broadcast = { throw SigningCancelledException() }
+        assertTrue(runCatching { subject.confirm(quote) }.exceptionOrNull() is SigningCancelledException)
+
+        val saved = orderRepository.observeHistoryState(key).first() as ExternalSwapHistoryState.Created
+        assertEquals(ExternalSwapExecution.DepositState.ReadyToSubmit, saved.execution.depositState)
+        broadcast = { beforeBroadcast ->
+            val signing = orderRepository.observeHistoryState(key).first() as ExternalSwapHistoryState.Created
+            assertEquals(ExternalSwapExecution.DepositState.Signing, signing.execution.depositState)
+            beforeBroadcast(TX_HASH)
+            TX_HASH
+        }
+        val step = SwapStepReference(swapId = "swap", stepId = "0", order = SwapStepReference.Order.Existing(ORDER_ID))
+        assertEquals(ExternalSwapOrderState.DepositSubmitted, subject.confirm(quote, step = step))
+        assertEquals(1, requests.size)
+        assertEquals(1, statusRequests)
+        val sent = orderRepository.observeHistoryState(key).first() as ExternalSwapHistoryState.Created
+        assertEquals(ExternalSwapExecution.DepositState.Submitted, sent.execution.depositState)
+    }
+
+    @Test
+    fun `a removed order cannot be recreated by a stale history confirmation`() = runTest {
+        setup()
+        val step = SwapStepReference(swapId = "swap", stepId = "0", order = SwapStepReference.Order.Existing(ORDER_ID))
+        val error = runCatching { subject.confirm(quote(), step = step) }.exceptionOrNull()
+
+        assertTrue(error is IllegalStateException)
+        assertTrue(requests.isEmpty())
+        assertEquals(0, signingRequests)
+    }
+
+    @Test
     fun `deleting the order before its signed hash is saved prevents broadcast`() = runTest {
         setup()
         var rpcCalls = 0
@@ -799,7 +929,20 @@ class ExternalSwapOrderInteractorTest {
         assertTrue(requests.isEmpty())
         assertEquals(0, signingRequests)
         assertNull(orderDao.find(WALLET, REVIEW.value)?.submission)
+        assertEquals(savedOrder.created?.deposit, orderDao.find(WALLET, REVIEW.value)?.created?.deposit)
         assertEquals(ExternalSwapOrderState.DepositBlocked, subject.observeState(WALLET, REVIEW).first())
+    }
+
+    @Test
+    fun `a different order returned by GET cannot authorize a deposit even with the same address`() = runTest {
+        setup()
+        val order = saveLegacyOrder()
+        status = statusResponse(orderId = "different")
+
+        assertTrue(runCatching { subject.confirm(quote()) }.exceptionOrNull() is IOException)
+        assertEquals(order, orderDao.find(WALLET, REVIEW.value))
+        assertEquals(0, signingRequests)
+        assertTrue(requests.isEmpty())
     }
 
     @Test
@@ -930,6 +1073,7 @@ class ExternalSwapOrderInteractorTest {
     }
 
     private suspend fun setup(create: (ExchangerAOrderRequest) -> ExchangerACreatedOrderRemote = { response(it) }) {
+        `when`(debugSettings.changeNowSimulation()).thenReturn(ChangeNowSimulation.DISABLED)
         requests.clear()
         val receiveId = receive.fullId
         `when`(assetsValidationContextFactory.create(WALLET)).thenReturn(assetsValidationContext)
@@ -953,7 +1097,7 @@ class ExternalSwapOrderInteractorTest {
             val request = invocation.getArgument<ExchangerAOrderRequest>(0)
             requests += request
             create(request)
-        }.`when`(source).createOrder(any())
+        }.`when`(source).createOrder(any(), any())
         doAnswer {
             statusRequests++
             status ?: statusResponse(requests.last().payAmount)
@@ -985,13 +1129,15 @@ class ExternalSwapOrderInteractorTest {
         pollingDelay: Int? = 30,
         payout: String = receiveChain.addressOf(payoutId),
         createdAt: Date? = null,
+        orderId: String = ORDER_ID,
+        depositAddress: String = payChain.addressOf(depositId),
     ) = ExchangerAOrderStatusRemote(
-        orderId = ORDER_ID,
+        orderId = orderId,
         state = state,
         pollAfterSeconds = pollingDelay,
         payAmount = ExchangerAOrderStatusRemote.Amount(payAmount, actual = actualPayAmount),
         receiveAmount = ExchangerAOrderStatusRemote.Amount(receiveAmount, actual = actualReceiveAmount),
-        depositAddress = payChain.addressOf(depositId),
+        depositAddress = depositAddress,
         payoutAddress = payout,
         refundAddress = payChain.addressOf(refundId),
         depositTxHash = depositHash,
@@ -1002,14 +1148,24 @@ class ExternalSwapOrderInteractorTest {
     )
 
     private fun reopened(): ExternalSwapOrderInteractor {
-        val repository = ExchangerAOrderRepository(source, orderDao, amountConstraints, showReceivedAssetUseCase, swapSource)
+        val sessions = SwapOrderSessions()
+        val repository = ExchangerAOrderRepository(
+            source = source,
+            orderDao = orderDao,
+            amountConstraints = amountConstraints,
+            showReceivedAssetUseCase = showReceivedAssetUseCase,
+            swapSource = swapSource,
+            orderSessions = sessions
+        )
         return ExternalSwapOrderInteractor(
-            accountRepository,
-            chainRegistry,
-            repository,
-            depositSender,
-            assetsValidationContextFactory,
-            termsPreferences,
+            accountRepository = accountRepository,
+            chainRegistry = chainRegistry,
+            orderRepository = repository,
+            depositSender = depositSender,
+            assetsValidationContextFactory = assetsValidationContextFactory,
+            termsPreferences = termsPreferences,
+            orderSessions = sessions,
+            debugSettings = debugSettings,
         )
     }
 
@@ -1020,8 +1176,9 @@ class ExternalSwapOrderInteractorTest {
         receiveAmount: String = "0.118",
         deposit: String = payChain.addressOf(depositId),
         payout: String = request.payoutAddress,
+        orderId: String = ORDER_ID,
     ) = ExchangerACreatedOrderRemote(
-        orderId = ORDER_ID,
+        orderId = orderId,
         state = state,
         pollAfterSeconds = 30,
         depositAddress = deposit,
@@ -1035,6 +1192,7 @@ class ExternalSwapOrderInteractorTest {
         planksIn: BigInteger = BigInteger("2340000000"),
         mixed: Boolean = false,
         direction: SwapDirection = SwapDirection.SPECIFIED_OUT,
+        simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
     ): SwapQuote {
         val planksOut = BigInteger("120000000")
         val edge = mock(SwapGraphEdge::class.java)
@@ -1044,8 +1202,8 @@ class ExternalSwapOrderInteractorTest {
         `when`(edge.from).thenReturn(from)
         `when`(edge.to).thenReturn(to)
         val external = when (direction) {
-            SwapDirection.SPECIFIED_IN -> QuotedEdge(planksIn, planksOut, edge)
-            SwapDirection.SPECIFIED_OUT -> QuotedEdge(planksOut, planksIn, edge)
+            SwapDirection.SPECIFIED_IN -> QuotedEdge(quotedAmount = planksIn, quote = planksOut, edge = edge, simulation = simulation)
+            SwapDirection.SPECIFIED_OUT -> QuotedEdge(quotedAmount = planksOut, quote = planksIn, edge = edge, simulation = simulation)
         }
         val path = if (mixed) {
             val preceding = mock(SwapGraphEdge::class.java)
@@ -1070,10 +1228,14 @@ class ExternalSwapOrderInteractorTest {
         )
     }
 
-    private suspend fun ExternalSwapOrderInteractor.confirm(quote: SwapQuote, attemptId: OrderAttemptId = REVIEW): ExternalSwapOrderState {
+    private suspend fun ExternalSwapOrderInteractor.confirm(
+        quote: SwapQuote,
+        attemptId: OrderAttemptId = REVIEW,
+        step: SwapStepReference = SwapStepReference(swapId = "swap", stepId = "0"),
+    ): ExternalSwapOrderState {
         val edge = quote.quotedPath.path.last()
         val reviewedLimit = SwapLimit(quote.direction, edge.quotedAmount, 2.percents, edge.quote)
-        return submitDeposit(WALLET, SwapStepReference("swap", "0"), attemptId, quote, reviewedLimit, submissionFee)
+        return submitDeposit(WALLET, step, attemptId, quote, reviewedLimit, submissionFee)
     }
 
     private fun asset(chainId: String, id: Int) = Chain.Asset(
@@ -1191,6 +1353,7 @@ class ExternalSwapOrderInteractorTest {
     private companion object {
         const val WALLET = 17L
         val REVIEW = OrderAttemptId.fromString("review")
+        const val SIMULATED_ORDER_ID = "simulated0123456789abcd"
         const val ORDER_ID = "0123456789abcd"
         const val TX_HASH = "0x000000000000000000000000000000000000000000000000000000000000beef"
     }

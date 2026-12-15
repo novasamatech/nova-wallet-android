@@ -1,10 +1,12 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
 import io.novafoundation.nova.common.data.network.NetworkApiCreator
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.infrastructure.InfrastructureUrlMissingException
 import io.novafoundation.nova.infrastructure.InfrastructureUrls
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import java.io.IOException
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -340,10 +342,182 @@ class ExchangerASourceTest {
         }
     }
 
+    @Test
+    fun `every simulation scenario sends one lowercase quote header`() = runBlocking {
+        val request = ExchangerAQuoteRequest.pay(payAsset, receiveAsset, "12.34")
+        for (simulation in ChangeNowSimulation.selectable.filter { it != ChangeNowSimulation.DISABLED }) {
+            val fixture = Fixture(body = QUOTE, urls = developmentUrls())
+
+            fixture.source.quote(request = request, simulation = simulation)
+
+            val sent = fixture.backend.requests.single()
+            assertEquals(listOf(simulation.name.lowercase(Locale.ROOT)), sent.headers.values("X-Nova-Simulation"))
+            assertEquals("/v1/exchanger-a/quotes", sent.url.encodedPath)
+        }
+    }
+
+    @Test
+    fun `every simulation scenario creates only a simulated order in one POST`() = runBlocking {
+        for (simulation in ChangeNowSimulation.selectable.filter { it != ChangeNowSimulation.DISABLED }) {
+            val fixture = Fixture(body = SIMULATED_ORDER, urls = developmentUrls())
+
+            val order = fixture.source.createOrder(request = orderRequest(), simulation = simulation)
+
+            assertEquals(SIMULATED_ID, order.orderId)
+            val sent = fixture.backend.requests.single()
+            assertEquals(listOf(simulation.name.lowercase(Locale.ROOT)), sent.headers.values("X-Nova-Simulation"))
+            assertEquals("POST", sent.method)
+            assertTrue(sent.body!!.isOneShot())
+        }
+    }
+
+    @Test
+    fun `ordinary quotes orders assets and region checks omit simulation headers`() = runBlocking {
+        val quote = Fixture(QUOTE)
+        quote.source.quote(ExchangerAQuoteRequest.pay(payAsset, receiveAsset, "12.34"))
+        val order = Fixture(CREATED_ORDER)
+        order.source.createOrder(orderRequest())
+        val assets = Fixture("""{"assets":[]}""")
+        assets.source.assets()
+        val region = Fixture("""{"available":true}""")
+        region.source.requireRegionAccess()
+
+        for (fixture in listOf(quote, order, assets, region)) {
+            assertNull(fixture.backend.requests.single().header("X-Nova-Simulation"))
+        }
+    }
+
+    @Test
+    fun `unsupported stored scenario cannot create orders but can still read a simulated ID`() = runBlocking {
+        val fixture = Fixture(body = orderStatusBody(SIMULATED_ID), urls = developmentUrls())
+        val scenario = ChangeNowSimulation.UNSUPPORTED
+        val quote = ExchangerAQuoteRequest.pay(payAsset, receiveAsset, "12.34")
+
+        assertTrue(runCatching { fixture.source.quote(quote, scenario) }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { fixture.source.createOrder(orderRequest(), scenario) }.exceptionOrNull() is IOException)
+        assertTrue(fixture.backend.requests.isEmpty())
+        fixture.source.orderStatus(SIMULATED_ID, scenario)
+        assertNull(fixture.backend.requests.single().header("X-Nova-Simulation"))
+    }
+
+    @Test
+    fun `simulation cannot be requested outside the exact development origin`() = runBlocking {
+        val rejectedOrigins = listOf(
+            "https://nova-infra.novasama-tech.org/",
+            "http://nova-infra-dev.novasama-tech.org/",
+            "https://nova-infra-dev.novasama-tech.org:8443/",
+            "https://nova-infra-dev.novasama-tech.org.example.com/",
+            "https://user@nova-infra-dev.novasama-tech.org/",
+        )
+        for (origin in rejectedOrigins) {
+            val fixture = Fixture(body = SIMULATED_ORDER, urls = InfrastructureUrls { origin.toHttpUrl() })
+            val quote = ExchangerAQuoteRequest.pay(payAsset, receiveAsset, "12.34")
+
+            assertTrue(runCatching { fixture.source.quote(quote, ChangeNowSimulation.COMPLETED) }.exceptionOrNull() is IOException)
+            assertTrue(runCatching { fixture.source.createOrder(orderRequest(), ChangeNowSimulation.COMPLETED) }.exceptionOrNull() is IOException)
+            assertTrue(runCatching { fixture.source.orderStatus(SIMULATED_ID, ChangeNowSimulation.COMPLETED) }.exceptionOrNull() is IOException)
+            assertTrue(runCatching { fixture.source.orderStatus(SIMULATED_ID) }.exceptionOrNull() is IOException)
+            assertTrue(fixture.backend.requests.isEmpty())
+        }
+    }
+
+    @Test
+    fun `release builds cannot send simulation requests even to the development origin`() = runBlocking {
+        val fixture = Fixture(body = SIMULATED_ORDER, urls = developmentUrls(), debug = false)
+        val quote = ExchangerAQuoteRequest.pay(payAsset, receiveAsset, "12.34")
+
+        assertTrue(runCatching { fixture.source.quote(quote, ChangeNowSimulation.COMPLETED) }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { fixture.source.createOrder(orderRequest(), ChangeNowSimulation.COMPLETED) }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { fixture.source.orderStatus(SIMULATED_ID) }.exceptionOrNull() is IOException)
+        assertTrue(fixture.backend.requests.isEmpty())
+    }
+
+    @Test
+    fun `simulation requires a simulated order ID before accepting incomplete responses`() = runBlocking {
+        val bodies = listOf(
+            CREATED_ORDER,
+            """{"orderId":"0123456789abcd"}""",
+            SIMULATED_ORDER.replace(SIMULATED_ID, "simulated0123456789abcg"),
+            SIMULATED_ORDER.replace(SIMULATED_ID, "simulated0123456789abc"),
+        )
+        for (body in bodies) {
+            val fixture = Fixture(body = body, urls = developmentUrls())
+
+            val error = runCatching { fixture.source.createOrder(orderRequest(), ChangeNowSimulation.COMPLETED) }.exceptionOrNull()
+
+            assertTrue(error is IOException && error !is ExchangerAIncompleteOrder)
+            assertEquals(1, fixture.backend.requests.size)
+        }
+    }
+
+    @Test
+    fun `ordinary order creation rejects a simulated response`() = runBlocking {
+        val fixture = Fixture(body = SIMULATED_ORDER, urls = developmentUrls())
+
+        val error = runCatching { fixture.source.createOrder(orderRequest()) }.exceptionOrNull()
+
+        assertTrue(error is IOException && error !is ExchangerAIncompleteOrder)
+        assertEquals(1, fixture.backend.requests.size)
+    }
+
+    @Test
+    fun `simulated HTTP errors propagate once without falling back to real requests`() = runBlocking {
+        val body = """{"error":{"code":"rate_limited","message":"Try again later"}}"""
+        val fixture = Fixture(body = body, status = 503, urls = developmentUrls())
+
+        val error = runCatching {
+            fixture.source.createOrder(request = orderRequest(), simulation = ChangeNowSimulation.RATE_LIMITED)
+        }.exceptionOrNull() as HttpException
+
+        assertEquals(503, error.code())
+        assertEquals(body, error.response()?.errorBody()?.string())
+        assertEquals("rate_limited", fixture.backend.requests.single().header("X-Nova-Simulation"))
+    }
+
+    @Test
+    fun `saved simulated orders can be read with a chosen scenario or with simulation disabled`() = runBlocking {
+        for (simulation in listOf(ChangeNowSimulation.ORDER_NOT_FOUND, ChangeNowSimulation.DISABLED)) {
+            val fixture = Fixture(body = orderStatusBody(SIMULATED_ID), urls = developmentUrls())
+
+            val status = fixture.source.orderStatus(orderId = SIMULATED_ID, simulation = simulation)
+
+            assertEquals(SIMULATED_ID, status.orderId)
+            val sent = fixture.backend.requests.single()
+            val expected = simulation.takeUnless { it == ChangeNowSimulation.DISABLED }?.name?.lowercase(Locale.ROOT)
+            assertEquals(expected, sent.header("X-Nova-Simulation"))
+            assertTrue(sent.cacheControl.noStore)
+        }
+    }
+
+    @Test
+    fun `real order status ignores a selected simulation and remains readable on any configured origin`() = runBlocking {
+        val id = "0123456789abcd"
+        val fixture = Fixture(body = orderStatusBody(id), debug = false)
+
+        val status = fixture.source.orderStatus(orderId = id, simulation = ChangeNowSimulation.FAILED)
+
+        assertEquals(id, status.orderId)
+        assertNull(fixture.backend.requests.single().header("X-Nova-Simulation"))
+    }
+
+    private fun orderRequest() = ExchangerAOrderRequest(
+        from = payAsset,
+        to = receiveAsset,
+        payAmount = "12.34",
+        payoutAddress = "recipient",
+        refundAddress = "refund",
+    )
+
+    private fun developmentUrls() = InfrastructureUrls { "https://nova-infra-dev.novasama-tech.org/".toHttpUrl() }
+
+    private fun orderStatusBody(orderId: String): String =
+        """{"orderId":"$orderId","state":"on_hold","pollAfterSeconds":300,"payAmount":{},"receiveAmount":{},"refund":{}}"""
+
     private class Fixture(
         body: String,
         status: Int = 200,
-        urls: InfrastructureUrls = InfrastructureUrls { "https://infra.test/".toHttpUrl() }
+        urls: InfrastructureUrls = InfrastructureUrls { "https://infra.test/".toHttpUrl() },
+        debug: Boolean = true,
     ) {
 
         val backend = Backend(body, status)
@@ -356,7 +530,7 @@ class ExchangerASourceTest {
 
         private val gson = com.google.gson.Gson()
 
-        val source = ExchangerASource(api, urls, gson)
+        val source = ExchangerASource(api = api, infrastructureUrls = urls, gson = gson, debug = debug)
     }
 
     private class Backend(private val body: String, private val status: Int) : Interceptor {
@@ -388,6 +562,10 @@ class ExchangerASourceTest {
 
         private const val CREATED_ORDER = """{"orderId":"0123456789abcd","state":"awaiting_deposit","pollAfterSeconds":30,""" +
             """"depositAddress":"deposit","payAmount":"12.34","receiveAmount":"0.1","payoutAddress":"recipient","refundAddress":"refund"}"""
+
+        private const val SIMULATED_ID = "simulated0123456789abcd"
+
+        private val SIMULATED_ORDER = CREATED_ORDER.replace("0123456789abcd", SIMULATED_ID)
 
         private val QUOTE = """
             {"kind":"quote","payAmount":"100.000001","receiveAmount":"0.0421139",

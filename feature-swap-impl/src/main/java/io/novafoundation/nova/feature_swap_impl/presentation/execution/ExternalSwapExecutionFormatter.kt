@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
+import io.novafoundation.nova.common.utils.isPositive
 import io.novafoundation.nova.common.presentation.AssetIconProvider
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
@@ -16,6 +17,8 @@ import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateF
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.DepositState
+import io.novafoundation.nova.feature_swap_impl.domain.history.repeatParams
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.Status
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SwapExecutionTimeFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteModel
@@ -24,7 +27,6 @@ import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.Ext
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Content
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Stage
-import io.novafoundation.nova.feature_wallet_api.domain.model.amountFromPlanks
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatToken
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountModel
@@ -60,7 +62,7 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
             Status.COMPLETED, Status.FAILED, Status.REFUNDED, Status.EXPIRED, Status.DEPOSIT_FAILED, Status.DEPOSIT_BLOCKED -> execution.actualReceiveAmount
             Status.CONFIRMING, Status.EXCHANGING, Status.AWAITING_DEPOSIT, Status.ON_HOLD, Status.UNKNOWN -> execution.expectedReceiveAmount
         }
-        val fee = operation.fee.segments.first().submissionFee
+        val fee = operation.fee.segments.last().submissionFee
         val feeAsset = chainRegistry.asset(fee.asset.fullChainAssetId)
         val quote = operation.quote
         val range = quote.route.lastOrNull()?.executionTime
@@ -72,8 +74,8 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
             )
         }
         val executionTime = executionTimeFormatter.format(estimate)
-        val quotedRate = receiveAsset.amountFromPlanks(quote.amountOut).divide(payAsset.amountFromPlanks(quote.amountIn), MathContext.DECIMAL128)
-        val executedRate = execution.actualReceiveAmount?.takeIf { execution.status == Status.COMPLETED && paid.signum() > 0 }?.let {
+        val quotedRate = execution.expectedReceiveAmount.divide(execution.payAmount, MathContext.DECIMAL128)
+        val executedRate = execution.actualReceiveAmount?.takeIf { execution.status == Status.COMPLETED && paid.isPositive }?.let {
             swapRateFormatter.format(it.divide(paid, MathContext.DECIMAL128), payAsset, receiveAsset)
         }
 
@@ -97,6 +99,12 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
                 executionTime = executionTime,
                 depositMillis = depositMillisRemaining,
             ),
+            depositTransaction = if (execution.isSimulated) null else execution.signedHash ?: execution.depositTxHash,
+            providerDepositTransaction = execution.depositTxHash?.takeIf {
+                !execution.isSimulated && execution.signedHash != null && it != execution.signedHash
+            },
+            repeat = execution.repeatParams(payAsset),
+            isSimulated = execution.isSimulated,
         )
     }
 
@@ -124,16 +132,30 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
         depositMillis: Long?,
     ): Content {
         val date = order.updatedAt?.let { resourceManager.formatDateTime(it.time) }
-        fun result(title: Int, message: String?, action: Action, transaction: String? = null): Content.Result =
-            Content.Result(resourceManager.getString(title), date, message, action, transaction)
+        fun result(title: Int, message: String?, action: Action, transaction: String? = null): Content.Result {
+            val resultMessage = if (order.isSimulated) {
+                listOfNotNull(message, resourceManager.getString(R.string.swap_simulation_repeat_notice)).joinToString("\n\n")
+            } else {
+                message
+            }
+            val resultAction = if (order.isSimulated && action == Action.ContactSupport) Action.Close else action
+            return Content.Result(
+                title = resourceManager.getString(title),
+                date = date,
+                message = resultMessage,
+                action = resultAction,
+                transaction = transaction.takeUnless { order.isSimulated },
+            )
+        }
 
         return when (order.status) {
             Status.AWAITING_DEPOSIT -> Content.Running(
-                Stage.DEPOSIT,
-                resourceManager.getString(R.string.swap_execution_operations_progress, 1, 3),
-                resourceManager.getString(R.string.swap_execution_progress_transfer_label, pay, ExchangerAAssetExchange.DISPLAY_NAME),
-                depositMillis?.milliseconds,
-                stages(0),
+                stage = Stage.DEPOSIT,
+                progress = resourceManager.getString(R.string.swap_execution_operations_progress, 1, 3),
+                message = depositMessage(order, pay),
+                countdown = depositMillis?.takeUnless { order.isSimulated }?.milliseconds,
+                steps = stages(0),
+                canClose = order.isSimulated || order.signedHash != null || order.depositTxHash != null,
             )
             Status.CONFIRMING, Status.EXCHANGING -> {
                 val confirming = order.status == Status.CONFIRMING
@@ -144,11 +166,11 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
                 Content.Running(stage, label, resourceManager.getString(stageLabel), null, stages(if (confirming) 1 else 2))
             }
             Status.UNKNOWN -> Content.Running(
-                Stage.UNKNOWN,
-                resourceManager.getString(R.string.swap_execution_unknown_title),
-                resourceManager.getString(R.string.swap_order_deposit_unknown),
-                null,
-                emptyList()
+                stage = Stage.UNKNOWN,
+                progress = resourceManager.getString(R.string.swap_execution_unknown_title),
+                message = resourceManager.getString(R.string.swap_order_deposit_unknown),
+                countdown = null,
+                steps = stages(if (order.depositTxHash != null || order.actualPayAmount?.isPositive == true) 1 else 0),
             )
             Status.COMPLETED -> result(
                 R.string.common_completed,
@@ -168,8 +190,25 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
             }
             Status.EXPIRED -> result(R.string.common_expired, resourceManager.getString(R.string.swap_external_expired_message), Action.Retry)
             Status.FAILED -> result(R.string.common_failed, resourceManager.getString(R.string.swap_external_failed_message), Action.ContactSupport)
-            Status.ON_HOLD -> result(R.string.common_failed, resourceManager.getString(R.string.swap_external_hold_message), Action.ContactSupport)
+            Status.ON_HOLD -> Content.Running(
+                stage = Stage.ON_HOLD,
+                progress = resourceManager.getString(R.string.swap_history_on_hold),
+                message = resourceManager.getString(R.string.swap_external_hold_message),
+                countdown = null,
+                steps = stages(1),
+                action = Action.ContactSupport.takeUnless { order.isSimulated },
+            )
         }
+    }
+
+    private fun depositMessage(order: ExternalSwapExecution, pay: String): String = when (order.depositState) {
+        DepositState.Simulated -> resourceManager.getString(R.string.swap_simulation_waiting)
+        DepositState.ReadyToSubmit -> resourceManager.getString(R.string.swap_order_deposit_pending)
+        DepositState.Signing -> resourceManager.getString(R.string.swap_order_deposit_signing)
+        DepositState.Submitted -> resourceManager.getString(R.string.swap_order_deposit_submitted)
+        DepositState.SubmissionUnknown -> resourceManager.getString(R.string.swap_order_deposit_unknown)
+        DepositState.Rejected -> resourceManager.getString(R.string.swap_order_deposit_rejected)
+        DepositState.Closed -> resourceManager.getString(R.string.swap_execution_progress_transfer_label, pay, ExchangerAAssetExchange.DISPLAY_NAME)
     }
 
     private fun stages(current: Int): List<SwapProgressModel.Step> {

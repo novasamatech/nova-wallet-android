@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_wallet_impl.domain
 
+import java.io.IOException
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicExecutionResult
 
 import android.util.Log
@@ -19,6 +20,8 @@ import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepos
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransferBase
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransferDirection
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainTransferTracking
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainTransferArrival
 import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainTransactor
 import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainTransfersRepository
 import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainWeigher
@@ -175,10 +178,18 @@ internal class RealCrossChainTransfersUseCase(
         computationalScope: CoroutineScope,
         onOriginExecuted: suspend (ExtrinsicExecutionResult) -> Unit,
         submissionCallbacks: ExtrinsicSubmissionCallbacks?,
+        onTracking: suspend (CrossChainTransferTracking) -> Unit,
     ): Result<Balance> {
         val transferConfiguration = transferConfigurationFor(transfer, computationalScope)
-        return crossChainTransactor.performAndTrackTransfer(transferConfiguration, transfer, onOriginExecuted, submissionCallbacks)
+        return crossChainTransactor.performAndTrackTransfer(transferConfiguration, transfer, onOriginExecuted, submissionCallbacks, onTracking)
     }
+
+    @Throws(IllegalArgumentException::class, IllegalStateException::class, IOException::class)
+    override suspend fun findTransferArrival(
+        transfer: AssetTransferBase,
+        tracking: CrossChainTransferTracking,
+        onTracking: suspend (CrossChainTransferTracking) -> Unit,
+    ): CrossChainTransferArrival? = crossChainTransactor.findArrival(transfer, tracking, onTracking)
 
     override suspend fun maximumExecutionTime(
         assetTransferDirection: AssetTransferDirection,

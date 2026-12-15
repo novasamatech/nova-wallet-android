@@ -9,6 +9,9 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SlippageConfig
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFeeArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapRouteEdgeId
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapSession
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.allBasicFees
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapService
@@ -113,6 +116,10 @@ class SwapInteractor internal constructor(
         return swapUpdateSystemFactory.create(chainFlow, state, coroutineScope)
     }
 
+    suspend fun resolveRoute(route: List<SwapRouteEdgeId>, scope: CoroutineScope): List<SwapGraphEdge> {
+        return swapService.resolveRoute(route, scope)
+    }
+
     suspend fun quote(quoteArgs: SwapQuoteArgs, computationalScope: CoroutineScope): Result<SwapQuote> {
         return swapService.quote(quoteArgs, computationalScope)
     }
@@ -134,8 +141,16 @@ class SwapInteractor internal constructor(
     }
 
     fun validationSystem(metaAccountId: Long, acknowledged: Set<SwapValidationFailure> = emptySet()): SwapValidationSystem {
+        return validationSystem(metaAccountId, acknowledged, SwapSession.Start.New)
+    }
+
+    internal fun validationSystem(
+        metaAccountId: Long,
+        acknowledged: Set<SwapValidationFailure>,
+        start: SwapSession.Start,
+    ): SwapValidationSystem {
         val assetsValidationContext = assetsValidationContextFactory.create(metaAccountId)
-        val sharedQuoteValidationRetriever = SharedQuoteValidationRetriever(swapService, assetsValidationContext, metaAccountId)
+        val unpaidOrder = start is SwapSession.Start.Continue && start.order == SwapSession.Order.Unpaid
 
         return ValidationSystem {
             positiveAmountIn()
@@ -154,11 +169,13 @@ class SwapInteractor internal constructor(
 
             availableSlippage(swapService)
 
-            enoughLiquidity(sharedQuoteValidationRetriever)
-
-            poolTradeLimits(assetsValidationContext)
-
-            rateNotExceedSlippage(sharedQuoteValidationRetriever)
+            // An unpaid order is checked against its own GET terms on Review and again immediately before signing.
+            if (!unpaidOrder) {
+                val freshQuote = SharedQuoteValidationRetriever(swapService, assetsValidationContext, metaAccountId)
+                enoughLiquidity(freshQuote)
+                poolTradeLimits(assetsValidationContext)
+                rateNotExceedSlippage(freshQuote)
+            }
 
             intermediateReceivesMeetEDValidation(assetsValidationContext)
 

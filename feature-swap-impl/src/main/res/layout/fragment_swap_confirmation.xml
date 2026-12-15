@@ -25,6 +25,17 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical">
+
+            <io.novafoundation.nova.common.view.AlertView
+                android:id="@+id/swapConfirmationSimulation"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginBottom="8dp"
+                android:accessibilityLiveRegion="polite"
+                android:visibility="gone"
+                app:alertMode="warning" />
+
     <LinearLayout
         android:id="@+id/linearLayout"
         android:layout_width="match_parent"

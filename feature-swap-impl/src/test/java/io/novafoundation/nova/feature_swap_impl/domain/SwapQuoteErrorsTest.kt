@@ -1,5 +1,9 @@
 package io.novafoundation.nova.feature_swap_impl.domain
 
+import io.novafoundation.nova.runtime.ext.Geneses
+import io.novafoundation.nova.test_shared.whenever
+import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_api.domain.model.routeId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.RouteScope
@@ -11,7 +15,6 @@ import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedPath
 import io.novafoundation.nova.common.utils.Fraction
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 
-import kotlinx.coroutines.flow.last
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapAmountInputConstraints
 import io.novafoundation.nova.common.view.input.DecimalInputConstraints
 import io.novafoundation.nova.feature_swap_impl.domain.swap.inputConstraintsForPair
@@ -38,7 +41,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAPayLi
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAQuoteArgs
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAQuoteResult
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerASwapPair
-import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerATaoCatalogue
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerACatalogue
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetWithAmount
 import io.novafoundation.nova.test_shared.any
 import io.novafoundation.nova.feature_swap_impl.domain.swap.QuoteProviderException.DepositLimit
@@ -74,33 +77,53 @@ import org.mockito.Mockito.times
 import org.mockito.Mockito.mockStatic
 
 class SwapQuoteErrorsTest {
+
     private val input = asset(0)
+
     private val output = asset(2)
+
     private val depositFees = mock(SwapDepositFeeEstimator::class.java)
+
+    private val catalogue = mock(ExchangerACatalogue::class.java)
+
+    private val quotes = mock(ExchangerAQuoteRepository::class.java)
+
+    private val source = mock(ExchangerASource::class.java)
+
+    private val constraints = ExchangerAAmountConstraints()
+
+    private val exchange = ExchangerAAssetExchange(
+        catalogue = catalogue,
+        quotes = quotes,
+        constraints = constraints,
+        source = source,
+        depositFees = depositFees
+    )
+
     private val cache = TestComputationalCache()
+
     private val factory = RealPathQuoterFactory(cache)
 
     @Test
     fun `form limits follow the direct deposit pair and reset for an on-chain destination`() = runBlocking {
-        val tao = asset(ExchangerATaoCatalogue.receiveAsset.assetId)
-        `when`(tao.chainId).thenReturn(ExchangerATaoCatalogue.receiveAsset.chainId)
+        val tao = asset(0)
+        `when`(tao.chainId).thenReturn(Chain.Geneses.BITTENSOR)
         `when`(tao.precision).thenReturn(9.asPrecision())
         `when`(input.precision).thenReturn(12.asPrecision())
 
-        val catalogue = mock(ExchangerATaoCatalogue::class.java)
-        val quotes = mock(ExchangerAQuoteRepository::class.java)
-        val source = mock(ExchangerASource::class.java)
-        val constraints = ExchangerAAmountConstraints()
-        val exchange = ExchangerAAssetExchange(catalogue, quotes, constraints, source, depositFees)
-        `when`(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(input, tao)))
+        `when`(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(assetIn = input, assetOut = tao)))
         val connections = exchange.availableDirectSwapConnections()
 
-        val direct = exchange.inputConstraintsForPair(input, tao) { connections }.last()
+        val prototype = mock(AtomicSwapOperationPrototype::class.java)
+        val prefix = onChainEdge(output, input, prototype, rate = 1)
+        val graph = Graph.create(listOf(prefix) + connections)
+        val filter = EdgeVisitFilter<SwapGraphEdge> { _, _ -> true }
+        val direct = exchange.inputConstraintsForPair(input, tao, graph, filter)
         assertEquals(DecimalInputConstraints.Bounded(8, 15), direct.pay)
         assertEquals(DecimalInputConstraints.Bounded(8, 15), direct.receive)
 
         `when`(output.precision).thenReturn(12.asPrecision())
-        val routed = exchange.inputConstraintsForPair(output, tao) { connections }.last()
+        val routed = exchange.inputConstraintsForPair(output, tao, graph, filter)
         assertEquals(DecimalInputConstraints.FractionOnly(12), routed.pay)
         assertEquals(direct.receive, routed.receive)
 
@@ -122,13 +145,41 @@ class SwapQuoteErrorsTest {
             )
         }
 
-        val prefix = mock(OnChainSwapEdge::class.java)
         assertEquals(direct, direct.forQuotedRoute(null))
         assertEquals(direct, direct.forQuotedRoute(quote(connections)))
         assertEquals(routed, direct.forQuotedRoute(quote(listOf(prefix) + connections)))
 
-        assertEquals(SwapAmountInputConstraints(), exchange.inputConstraintsForPair(input, output) { error("unexpected catalogue load") }.last())
-        assertEquals(direct.receive, exchange.inputConstraintsForPair(null, tao) { error("unexpected catalogue load") }.last().receive)
+        assertEquals(SwapAmountInputConstraints(), direct.forQuotedRoute(quote(listOf(prefix))))
+        assertEquals(SwapAmountInputConstraints(), routed.forQuotedRoute(quote(listOf(prefix))))
+        assertEquals(SwapAmountInputConstraints(), exchange.inputConstraintsForPair(input, output, graph, filter))
+        assertEquals(direct.receive, exchange.inputConstraintsForPair(null, tao, graph, filter).receive)
+    }
+
+    @Test
+    fun `reverse direction limits follow the catalogue and do not leak into unrelated on-chain swaps`() = runBlocking {
+        val tao = asset(0)
+        whenever(tao.chainId).thenReturn(Chain.Geneses.BITTENSOR)
+        whenever(tao.precision).thenReturn(9.asPrecision())
+        whenever(input.precision).thenReturn(10.asPrecision())
+        whenever(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(assetIn = tao, assetOut = input)))
+        val connections = exchange.availableDirectSwapConnections()
+
+        val filter = EdgeVisitFilter<SwapGraphEdge> { _, _ -> true }
+        val graph = Graph.create(connections)
+        val reverse = exchange.inputConstraintsForPair(tao, input, graph, filter)
+
+        assertEquals(DecimalInputConstraints.Bounded(maxFractionDigits = 8, maxIntegerDigits = 15), reverse.pay)
+        assertEquals(reverse.pay, reverse.receive)
+        assertEquals(SwapAmountInputConstraints(), exchange.inputConstraintsForPair(input, tao, graph, filter))
+        assertEquals(SwapAmountInputConstraints(), exchange.inputConstraintsForPair(output, input, graph, filter))
+
+        val prototype = mock(AtomicSwapOperationPrototype::class.java)
+        val native = onChainEdge(tao, input, prototype, rate = 1)
+        val parallel = Graph.create(connections + native)
+        assertEquals(SwapAmountInputConstraints(), exchange.inputConstraintsForPair(tao, input, parallel, filter))
+
+        val blockedNative = EdgeVisitFilter<SwapGraphEdge> { edge, _ -> edge != native }
+        assertEquals(reverse, exchange.inputConstraintsForPair(tao, input, parallel, blockedNative))
     }
 
     @Test
@@ -219,12 +270,7 @@ class SwapQuoteErrorsTest {
 
     @Test
     fun `a provider refusal blocks all its pairs until the next directions load`() = runBlocking<Unit> {
-        val catalogue = mock(ExchangerATaoCatalogue::class.java)
-        val quotes = mock(ExchangerAQuoteRepository::class.java)
-        val source = mock(ExchangerASource::class.java)
-        val constraints = ExchangerAAmountConstraints()
-        val exchange = ExchangerAAssetExchange(catalogue, quotes, constraints, source, depositFees)
-        val pairs = listOf(ExchangerASwapPair(input, output), ExchangerASwapPair(asset(1), output))
+        val pairs = listOf(ExchangerASwapPair(assetIn = input, assetOut = output), ExchangerASwapPair(assetIn = asset(1), assetOut = output))
         `when`(catalogue.availablePairs()).thenReturn(pairs)
         var blockedAtEntry = false
         `when`(source.requireRegionAccess()).thenAnswer {
@@ -257,11 +303,8 @@ class SwapQuoteErrorsTest {
 
     @Test
     fun `deposit limits on a receive quote are reported in the deposit asset`() = runBlocking<Unit> {
-        val catalogue = mock(ExchangerATaoCatalogue::class.java)
-        val quotes = mock(ExchangerAQuoteRepository::class.java)
-        val source = mock(ExchangerASource::class.java)
-        `when`(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(input, output)))
-        val edge = ExchangerAAssetExchange(catalogue, quotes, ExchangerAAmountConstraints(), source, depositFees).availableDirectSwapConnections().single()
+        `when`(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(assetIn = input, assetOut = output)))
+        val edge = exchange.availableDirectSwapConnections().single()
 
         suspend fun quoteWithLimit(reason: ExchangerAQuoteResult.OutOfRange.Reason, maximum: BigInteger?): Throwable? {
             val args = ExchangerAQuoteArgs(input, output, BigInteger.TEN, SwapDirection.SPECIFIED_OUT)
@@ -285,12 +328,7 @@ class SwapQuoteErrorsTest {
     fun `terminal exchange quotes the intermediate deposit in both directions`() = runBlocking<Unit> {
         val bridge = asset(1)
         `when`(bridge.precision).thenReturn(10.asPrecision())
-        val catalogue = mock(ExchangerATaoCatalogue::class.java)
-        val quotes = mock(ExchangerAQuoteRepository::class.java)
-        val source = mock(ExchangerASource::class.java)
-        val constraints = ExchangerAAmountConstraints()
-        val exchange = ExchangerAAssetExchange(catalogue, quotes, constraints, source, depositFees)
-        `when`(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(bridge, output)))
+        `when`(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(assetIn = bridge, assetOut = output)))
         val terminal = exchange.availableDirectSwapConnections().single()
         val prefix = object : QuotableEdge {
             override val from = input.fullId
@@ -303,7 +341,7 @@ class SwapQuoteErrorsTest {
         `when`(charger.serviceCommissionIncludedIn(1080.toBigInteger())).thenReturn(50.toBigInteger())
         `when`(charger.serviceCommissionToAddOnTop(1000.toBigInteger())).thenReturn(50.toBigInteger())
         val fees = object : PathFeeEstimator<QuotableEdge> {
-            override suspend fun roughlyEstimateFee(path: Path<QuotedEdge<QuotableEdge>>) = PathRoughFeeEstimation.zero()
+            override suspend fun roughlyEstimateFee(path: Path<QuotedEdge<QuotableEdge>>, direction: SwapDirection) = PathRoughFeeEstimation.zero()
             override suspend fun outputCommission(path: Path<QuotableEdge>) =
                 path.indexOf(prefix).takeIf { it >= 0 }?.let { IndexedValue(it, charger) }
         }
@@ -313,24 +351,31 @@ class SwapQuoteErrorsTest {
             val args = call.getArgument<ExchangerAQuoteArgs>(0)
             requests += args
             ExchangerAQuoteResult.Quote(
-                args,
-                ExchangerAPayLimits(BigInteger.ONE, null),
-                ChainAssetWithAmount(bridge, if (args.swapDirection == SwapDirection.SPECIFIED_IN) args.amount else 1000.toBigInteger()),
-                ChainAssetWithAmount(output, 21.toBigInteger()),
-                null,
-                null,
-                duration,
-                null
+                args = args,
+                limits = ExchangerAPayLimits(min = BigInteger.ONE, max = null),
+                amountIn = bridge.withAmount(if (args.swapDirection == SwapDirection.SPECIFIED_IN) args.amount else 1000.toBigInteger()),
+                amountOut = output.withAmount(21.toBigInteger()),
+                depositFee = null,
+                withdrawalFee = null,
+                executionTime = duration,
+                warning = "Network delay",
+                simulation = ChangeNowSimulation.WARNING,
             )
         }
         mockStatic(Log::class.java).use {
             val graph = Graph.create(listOf(prefix, terminal))
             val quoter = factory.create(flowOf(graph), this, fees, null)
             val sell = quoter.findBestPath(input, output, 540.toBigInteger(), SwapDirection.SPECIFIED_IN).bestPath
+            assertEquals(ChangeNowSimulation.DISABLED, sell.path.first().simulation)
+            assertEquals(ChangeNowSimulation.WARNING, sell.path.last().simulation)
+            assertEquals("Network delay", sell.path.last().providerWarning)
             assertEquals(duration, sell.path.last().executionTime)
             assertEquals(1000.toBigInteger(), sell.path.last().quotedAmount)
             assertEquals(21.toBigInteger(), sell.path.last().quote)
             val buy = quoter.findBestPath(input, output, 20.toBigInteger(), SwapDirection.SPECIFIED_OUT).bestPath
+            assertEquals(ChangeNowSimulation.DISABLED, buy.path.first().simulation)
+            assertEquals(ChangeNowSimulation.WARNING, buy.path.last().simulation)
+            assertEquals("Network delay", buy.path.last().providerWarning)
             assertEquals(duration, buy.path.last().executionTime)
             assertEquals(21.toBigInteger(), buy.path.last().quotedAmount)
             assertEquals(525.toBigInteger(), buy.path.first().quote)
@@ -377,7 +422,7 @@ class SwapQuoteErrorsTest {
         val path: Path<SwapGraphEdge> = listOf(hopA, hopB, tail)
         val fees = object : PathFeeEstimator<SwapGraphEdge> {
             override suspend fun outputCommission(path: Path<SwapGraphEdge>) = path.outputCommission()
-            override suspend fun roughlyEstimateFee(path: Path<QuotedEdge<SwapGraphEdge>>) = PathRoughFeeEstimation.zero()
+            override suspend fun roughlyEstimateFee(path: Path<QuotedEdge<SwapGraphEdge>>, direction: SwapDirection) = PathRoughFeeEstimation.zero()
         }
         assertEquals(listOf(1, 2), path.operationPrototypes().map { it.index })
         assertEquals(1, path.outputCommission()?.index)

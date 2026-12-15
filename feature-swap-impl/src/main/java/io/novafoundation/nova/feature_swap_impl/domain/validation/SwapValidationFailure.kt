@@ -13,7 +13,7 @@ sealed class SwapValidationFailure {
 
     object NonPositiveAmount : SwapValidationFailure()
 
-    class HighPriceImpact(val priceImpact: Fraction) : SwapValidationFailure()
+    data class HighPriceImpact(val priceImpact: Fraction) : SwapValidationFailure()
 
     class InvalidSlippage(val minSlippage: Fraction, val maxSlippage: Fraction) : SwapValidationFailure()
 
@@ -109,7 +109,7 @@ sealed class SwapValidationFailure {
         ) : SwapValidationFailure()
     }
 
-    class TooSmallRemainingBalance(
+    data class TooSmallRemainingBalance(
         val assetIn: Chain.Asset,
         val remainingBalance: Balance,
         val assetInExistentialDeposit: Balance

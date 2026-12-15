@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main.di
 
+import io.novafoundation.nova.common.data.storage.DebugSettings
 import io.novafoundation.nova.feature_swap_impl.presentation.main.chart.SwapChartMixinFactory
 import androidx.lifecycle.ViewModelStoreOwner
 import io.novafoundation.nova.feature_swap_api.presentation.state.SwapSettingsState
@@ -96,6 +97,7 @@ class SwapMainSettingsModule {
         swapHistoryInteractor: SwapHistoryInteractor,
         resourceManager: ResourceManager,
         swapSettingsState: SwapSettingsState,
+        debugSettings: DebugSettings,
         selectionInteractor: SwapSelectionInteractor,
         chartMixinFactory: SwapChartMixinFactory,
         tokenSelectionCommunicator: SwapTokenSelectionCommunicator,
@@ -131,6 +133,7 @@ class SwapMainSettingsModule {
             swapInteractor = swapInteractor,
             swapHistoryInteractor = swapHistoryInteractor,
             swapSettingsState = swapSettingsState,
+            debugSettings = debugSettings,
             selectionInteractor = selectionInteractor,
             chartMixinFactory = chartMixinFactory,
             tokenSelectionCommunicator = tokenSelectionCommunicator,

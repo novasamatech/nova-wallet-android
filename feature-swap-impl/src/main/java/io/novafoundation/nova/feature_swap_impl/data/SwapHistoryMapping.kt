@@ -1,6 +1,9 @@
 package io.novafoundation.nova.feature_swap_impl.data
 
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.core_db.model.AssetAndChainId
+import io.novafoundation.nova.core_db.model.SwapFeeLocal
+import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
 import io.novafoundation.nova.core_db.model.SwapRouteEdgeLocal
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
@@ -25,7 +28,11 @@ fun mapSwapHistoryRecordFromLocal(
         when (step.type) {
             SwapStepLocal.Type.EXCHANGER_A -> {
                 check(route.size == 1 && step.execution == null) { "An external order must have its own execution step" }
-                SwapHistoryStep.ExchangerA(route = route, attempts = orders.sortedBy { it.attemptIndex })
+                SwapHistoryStep.ExchangerA(
+                    route = route,
+                    attempts = orders.sortedBy { it.attemptIndex },
+                    simulation = step.route.single().simulationScenario ?: ChangeNowSimulation.DISABLED,
+                )
             }
             SwapStepLocal.Type.ON_CHAIN -> {
                 check(orders.isEmpty()) { "An on-chain step cannot contain external orders" }
@@ -38,6 +45,9 @@ fun mapSwapHistoryRecordFromLocal(
         amountIn = saved.swap.amountIn.toBigDecimal(),
         estimatedAmountOut = saved.swap.estimatedAmountOut.toBigDecimal(),
         createdAt = saved.swap.createdAt,
+        slippage = saved.swap.slippage,
+        submissionFees = saved.swap.confirmedFees.filter { it.kind == SwapFeeLocal.Kind.SUBMISSION }
+            .associate { it.segmentIndex to mapSwapRouteAssetToCreateParams(it.asset).withAmount(it.amountInPlanks.toBigInteger()) },
         steps = steps,
     )
 }
@@ -51,6 +61,7 @@ fun mapSwapStepsToLocal(params: CreateSwapHistoryEntryParams): List<SwapStepLoca
                 assetIn = mapSwapRouteAssetToLocal(edge.assetIn),
                 assetOut = mapSwapRouteAssetToLocal(edge.assetOut),
                 poolId = edge.poolId,
+                simulationScenario = edge.simulation.takeUnless { it == ChangeNowSimulation.DISABLED },
             )
         }
         val type = if (route.any { it.exchangeType == SwapExchangeTypeLocal.EXCHANGER_A }) {
@@ -77,6 +88,7 @@ fun mapSwapStepsToCreateParams(steps: List<SwapStepLocal>): List<CreateSwapHisto
                 poolId = edge.poolId,
                 segmentIndex = step.position,
                 position = edgePosition,
+                simulation = edge.simulationScenario ?: ChangeNowSimulation.DISABLED,
             )
         }
     }

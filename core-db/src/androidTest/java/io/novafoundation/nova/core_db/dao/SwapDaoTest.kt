@@ -148,8 +148,21 @@ class SwapDaoTest {
         db.swapDao().saveSwap(swap(owner), listOf(step()))
         listOf("first", "second").forEach { id ->
             db.exchangerAOrderDao().insertIfAbsent(order(owner).copy(orderAttemptId = id))
-            db.swapDao().linkOrder(SwapExchangerAOrderLinkLocal(metaId = owner, orderAttemptId = id, swapId = "swap", stepId = "0"))
+            db.swapDao().linkOrder(
+                link = SwapExchangerAOrderLinkLocal(metaId = owner, orderAttemptId = id, swapId = "swap", stepId = "0"),
+                expectedPreviousAttemptId = if (id == "second") "first" else null,
+            )
         }
+        val stale = runCatching {
+            db.exchangerAOrderDao().runInTransaction {
+                db.exchangerAOrderDao().insertIfAbsent(order(owner).copy(orderAttemptId = "stale"))
+                db.swapDao().linkOrder(
+                    link = SwapExchangerAOrderLinkLocal(metaId = owner, orderAttemptId = "stale", swapId = "swap", stepId = "0"),
+                    expectedPreviousAttemptId = "first",
+                )
+            }
+        }
+        assertTrue(stale.exceptionOrNull() is IllegalStateException)
         val saved = db.swapDao().findSwap("swap")!!
         assertEquals(2, count("exchanger_a_orders"))
         assertEquals(listOf(0, 1), saved.orderLinks.map { it.attemptIndex }.sorted())

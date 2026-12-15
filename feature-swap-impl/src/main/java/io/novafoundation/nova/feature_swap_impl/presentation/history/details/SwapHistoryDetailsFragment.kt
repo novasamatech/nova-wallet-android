@@ -14,6 +14,7 @@ import io.novafoundation.nova.common.utils.payload
 import io.novafoundation.nova.common.utils.setTextOrHide
 import io.novafoundation.nova.common.utils.setVisible
 import io.novafoundation.nova.common.view.TableCellView
+import io.novafoundation.nova.common.view.ButtonState
 import io.novafoundation.nova.feature_account_api.presenatation.actions.setupExternalActions
 import io.novafoundation.nova.feature_swap_api.di.SwapFeatureApi
 import io.novafoundation.nova.feature_swap_impl.R
@@ -41,6 +42,12 @@ class SwapHistoryDetailsFragment : BaseFragment<SwapHistoryDetailsViewModel, Fra
         setupExternalActions(viewModel)
         observeRetries(viewModel)
         viewModel.details.observeAndResume(::showState)
+        viewModel.actionInProgress.observe { binder.swapHistoryDetailsAction.setState(if (it) ButtonState.PROGRESS else ButtonState.NORMAL) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.screenResumed()
     }
 
     private fun showState(state: ExtendedLoadingState<SwapHistoryDetailsModel?>) {
@@ -50,6 +57,11 @@ class SwapHistoryDetailsFragment : BaseFragment<SwapHistoryDetailsViewModel, Fra
         binder.swapHistoryDetailsSupport.letOrHide(state.dataOrNull?.support) { support ->
             binder.swapHistoryDetailsSupport.setText(support.label)
             binder.swapHistoryDetailsSupport.setOnClickListener { viewModel.supportClicked(support) }
+        }
+        binder.swapHistoryDetailsActions.setVisible(state.dataOrNull?.let { it.support != null || it.button != null } == true)
+        binder.swapHistoryDetailsAction.letOrHide(state.dataOrNull?.button) { button ->
+            binder.swapHistoryDetailsAction.setText(button.label)
+            binder.swapHistoryDetailsAction.setOnClickListener { viewModel.actionClicked(button) }
         }
         state.dataOrNull?.let(::showDetails)
     }

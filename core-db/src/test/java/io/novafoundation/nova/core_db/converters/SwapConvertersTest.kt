@@ -1,5 +1,6 @@
 package io.novafoundation.nova.core_db.converters
 
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import io.novafoundation.nova.core_db.model.AssetAndChainId
@@ -33,6 +34,16 @@ class SwapConvertersTest {
         assertEquals("omnipool", route.first().poolId)
         assertEquals(jsonParser.parse(json), jsonParser.parse(converters.fromRoute(route)))
         assertEquals(emptyList<SwapRouteEdgeLocal>(), converters.toRoute("[]"))
+    }
+
+    @Test
+    fun `simulation survives route storage without changing ordinary routes`() {
+        val json = """[{"exchangeType":"EXCHANGER_A","assetIn":{"chainId":"in","assetId":1},
+            "assetOut":{"chainId":"out","assetId":2},"simulationScenario":"EXPIRED"}]"""
+        val route = converters.toRoute(json)
+
+        assertEquals(ChangeNowSimulation.EXPIRED, route.single().simulationScenario)
+        assertEquals(jsonParser.parse(json), jsonParser.parse(converters.fromRoute(route)))
     }
 
     @Test

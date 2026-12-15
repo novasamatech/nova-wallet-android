@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history
 
 import io.novafoundation.nova.common.resources.ResourceManager
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.utils.TokenSymbol
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
@@ -11,6 +12,7 @@ import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.TokenConfig
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import java.math.BigDecimal
+import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -24,9 +26,10 @@ class SwapHistoryFormatterTest {
             "getString" -> when (call.arguments[0]) {
                 R.string.swap_history_unknown_token -> "Unknown token"
                 R.string.swap_history_estimated_amount -> "≈ ${call.arguments[1]}"
+                R.string.swap_simulation_status -> "Simulation · ${call.arguments[1]}"
                 else -> call.arguments[0].toString()
             }
-            "formatDateTime" -> call.arguments[0].toString()
+            "formatDateTime", "formatDate", "formatTime" -> call.arguments[0].toString()
             else -> null
         }
     }
@@ -37,7 +40,7 @@ class SwapHistoryFormatterTest {
         }
     }
 
-    private val formatter = SwapHistoryFormatter(tokenFormatter, resourceManager)
+    private val formatter = SwapHistoryFormatter(tokenFormatter = tokenFormatter, resourceManager = resourceManager)
 
     @Test
     fun `pending row shows its input amount without claiming the estimate was paid out`() {
@@ -46,6 +49,16 @@ class SwapHistoryFormatterTest {
 
         assertEquals("≈ 10 Unknown token", item.amount)
         assertNull(item.date)
+    }
+
+    @Test
+    fun `simulation remains visibly labelled in the history list`() {
+        val simulated = record(receive = SwapHistoryReceive.Estimated(BigDecimal.ONE), status = SwapHistoryRecord.Status.PENDING)
+        whenever(simulated.simulation).thenReturn(ChangeNowSimulation.COMPLETED)
+
+        val item = formatter.format(simulated, emptyMap())
+
+        assertEquals("Simulation · ${R.string.transaction_status_pending}", item.status)
     }
 
     @Test
@@ -72,6 +85,35 @@ class SwapHistoryFormatterTest {
         assertEquals("—", formatter.format(refunded, emptyMap()).amount)
     }
 
+    @Test
+    fun `date groups use local days order recent swaps first and retain unknown dates`() {
+        val originalTimeZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("GMT-08:00"))
+        try {
+            val early = item("early", 10 * 60 * 60 * 1000L)
+            val late = item("late", 25 * 60 * 60 * 1000L)
+            val nextDay = item("next", 34 * 60 * 60 * 1000L)
+            val unknown = item("unknown", null)
+            val grouped = formatter.group(listOf(unknown, early, nextDay, late))
+
+            assertEquals(3, grouped.size)
+            assertEquals(listOf("next", "late", "early", "unknown"), grouped.values.flatten().map { it.id.swapId })
+            assertEquals(listOf(late, early), grouped.values.elementAt(1))
+            assertNull(grouped.keys.last().startOfDay)
+        } finally {
+            TimeZone.setDefault(originalTimeZone)
+        }
+    }
+
+    private fun item(id: String, createdAt: Long?) = SwapHistoryItemModel(
+        id = SwapHistoryItemId(metaAccountId = 7, swapId = id),
+        pair = "pair",
+        amount = "1",
+        status = "Pending",
+        date = null,
+        createdAt = createdAt,
+    )
+
     private fun record(receive: SwapHistoryReceive, status: SwapHistoryRecord.Status): SwapHistoryRecord {
         val record = mock(SwapHistoryRecord::class.java)
         whenever(record.id).thenReturn(SwapHistoryItemId(metaAccountId = 7, swapId = "review"))
@@ -80,7 +122,9 @@ class SwapHistoryFormatterTest {
         whenever(record.pay).thenReturn(SwapHistoryPay.Estimated(BigDecimal.TEN))
         whenever(record.receive).thenReturn(receive)
         whenever(record.status).thenReturn(status)
+        whenever(record.simulation).thenReturn(ChangeNowSimulation.DISABLED)
         whenever(record.createdAt).thenReturn(null)
+        whenever(record.steps).thenReturn(emptyList())
         return record
     }
 }

@@ -5,11 +5,10 @@ import io.novafoundation.nova.feature_account_api.presenatation.actions.External
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.ExternalSwapExecutionFormatter
-import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecutionTracker
+import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapExecutionInteractor
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionProgressFormatter
+import io.novafoundation.nova.common.validation.ValidationExecutor
 import io.novafoundation.nova.common.utils.CopyValueMixin
-import io.novafoundation.nova.runtime.repository.ChainStateRepository
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionPayload
 import dagger.Module
 import dagger.Provides
 import dagger.multibindings.IntoMap
@@ -18,11 +17,11 @@ import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
-import io.novafoundation.nova.feature_account_api.presenatation.navigation.ExtrinsicNavigationWrapper
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionViewModel
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
@@ -34,17 +33,15 @@ import io.novafoundation.nova.feature_wallet_api.data.repository.UsdRateReposito
 class SwapExecutionModule {
 
     @Provides
-    fun provideOperation(payload: SwapExecutionPayload): SwapOperationPayload = payload.operation
-
-    @Provides
     @IntoMap
     @ViewModelKey(SwapExecutionViewModel::class)
     internal fun provideViewModel(
         operationLoader: SwapOperationLoader,
-        payload: SwapExecutionPayload,
-        tracker: ExternalSwapExecutionTracker,
-        chainStateRepository: ChainStateRepository,
-        externalFormatter: ExternalSwapExecutionFormatter,
+        continuationLoader: SwapContinuationLoader,
+        operationPayload: SwapOperationPayload,
+        executionInteractor: SwapExecutionInteractor,
+        progressFormatter: SwapExecutionProgressFormatter,
+        validationExecutor: ValidationExecutor,
         copyValueMixin: CopyValueMixin,
         savedState: SwapExecutionSavedState,
         externalActions: ExternalActions.Presentation,
@@ -56,16 +53,16 @@ class SwapExecutionModule {
         confirmationDetailsFormatter: SwapConfirmationDetailsFormatter,
         feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
         descriptionBottomSheetLauncher: DescriptionBottomSheetLauncher,
-        extrinsicNavigationWrapper: ExtrinsicNavigationWrapper,
         analyticsService: AnalyticsService,
         usdRateRepository: UsdRateRepository,
     ): ViewModel {
         return SwapExecutionViewModel(
             operationLoader = operationLoader,
-            payload = payload,
-            tracker = tracker,
-            chainStateRepository = chainStateRepository,
-            externalFormatter = externalFormatter,
+            continuationLoader = continuationLoader,
+            operationPayload = operationPayload,
+            executionInteractor = executionInteractor,
+            progressFormatter = progressFormatter,
+            validationExecutor = validationExecutor,
             copyValueMixin = copyValueMixin,
             savedState = savedState,
             externalActions = externalActions,
@@ -77,7 +74,6 @@ class SwapExecutionModule {
             confirmationDetailsFormatter = confirmationDetailsFormatter,
             feeLoaderMixinFactory = feeLoaderMixinFactory,
             descriptionBottomSheetLauncher = descriptionBottomSheetLauncher,
-            extrinsicNavigationWrapper = extrinsicNavigationWrapper,
             analyticsService = analyticsService,
             usdRateRepository = usdRateRepository
         )

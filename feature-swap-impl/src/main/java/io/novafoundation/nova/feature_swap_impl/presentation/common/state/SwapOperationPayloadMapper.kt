@@ -69,6 +69,8 @@ class SwapOperationPayloadMapper @Inject constructor(
                         pool = it.edge.poolId?.identifier,
                         quotedAmount = it.quotedAmount,
                         quote = it.quote,
+                        simulation = it.simulation,
+                        providerWarning = it.providerWarning,
                         executionTime = it.executionTime?.let { time ->
                             SwapExecutionTimeRangePayload(time.start.inWholeMilliseconds, time.endInclusive.inWholeMilliseconds)
                         }
@@ -95,7 +97,14 @@ class SwapOperationPayloadMapper @Inject constructor(
         val direction = snapshot.direction.mapFromModel()
         val quotedEdges = route.zip(snapshot.route) { edge, saved ->
             val time = saved.executionTime?.let { it.minMillis.milliseconds..it.maxMillis.milliseconds }
-            QuotedEdge(saved.quotedAmount, saved.quote, edge, time)
+            QuotedEdge(
+                quotedAmount = saved.quotedAmount,
+                quote = saved.quote,
+                edge = edge,
+                executionTime = time,
+                simulation = saved.simulation,
+                providerWarning = saved.providerWarning,
+            )
         }
         val executionEstimate = snapshot.executionMillis?.let { operationTimes ->
             SwapExecutionEstimate(

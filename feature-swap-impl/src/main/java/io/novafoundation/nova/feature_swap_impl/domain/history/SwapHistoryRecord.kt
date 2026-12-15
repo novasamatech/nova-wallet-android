@@ -1,7 +1,9 @@
 package io.novafoundation.nova.feature_swap_impl.domain.history
 
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
+import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetIdWithAmount
 import java.math.BigDecimal
 
 data class SwapHistoryRecord(
@@ -10,7 +12,15 @@ data class SwapHistoryRecord(
     val estimatedAmountOut: BigDecimal,
     val createdAt: Long?,
     val steps: List<SwapHistoryStep>,
+    val slippage: Double = 0.0,
+    val submissionFees: Map<Int, ChainAssetIdWithAmount> = emptyMap(),
 ) {
+
+    val simulation: ChangeNowSimulation
+        get() = (steps.lastOrNull() as? SwapHistoryStep.ExchangerA)?.simulation ?: ChangeNowSimulation.DISABLED
+
+    val continuation: SwapContinuation
+        get() = resolveContinuation()
 
     private val previousStepsComplete: Boolean
         get() = steps.dropLast(1).all { it.status == Status.COMPLETED }
@@ -55,12 +65,17 @@ data class SwapHistoryRecord(
 
     val pay: SwapHistoryPay
         get() {
-            // TODO(NW-2529): Persist actual input from correlated execution facts; quotes remain estimates, including exact-out swaps.
-            if (steps.size != 1) return SwapHistoryPay.Estimated(amountIn)
-
-            return when (val step = steps.single()) {
-                is SwapHistoryStep.ExchangerA -> step.pay(amountIn)
-                is SwapHistoryStep.OnChain -> SwapHistoryPay.Estimated(amountIn)
+            return when (val firstStep = steps.first()) {
+                is SwapHistoryStep.ExchangerA -> firstStep.pay(amountIn)
+                is SwapHistoryStep.OnChain -> {
+                    val spent = firstStep.execution?.actualSpentAmountInPlanks
+                    val precision = firstStep.assetIn.chainAsset?.precision
+                    if (spent != null && precision != null) {
+                        SwapHistoryPay.Paid(spent.toBigDecimal().movePointLeft(precision.value))
+                    } else {
+                        SwapHistoryPay.Estimated(amountIn)
+                    }
+                }
             }
         }
 

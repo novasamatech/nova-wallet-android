@@ -42,11 +42,11 @@ class SwapHistoryViewModelTest {
 
     private val retryMixinFactory = RealRetryMixinFactory(resourceManager)
 
-    private val interactor = mock(SwapHistoryInteractor::class.java)
+    private val historyInteractor = mock(SwapHistoryInteractor::class.java)
 
     private val chainRegistry = mock(ChainRegistry::class.java)
 
-    private val formatter = mock(SwapHistoryFormatter::class.java)
+    private val historyFormatter = mock(SwapHistoryFormatter::class.java)
 
     @Test
     fun `switching the selected account clears old history and cancels its observation`() = runTest {
@@ -61,15 +61,34 @@ class SwapHistoryViewModelTest {
         val chains = MutableStateFlow<Map<String, Chain>>(emptyMap())
         val firstRecord = mock(SwapHistoryRecord::class.java)
         val secondRecord = mock(SwapHistoryRecord::class.java)
-        val firstItem = SwapHistoryItemModel(SwapHistoryItemId(1L, "first"), "pair", "1", "Pending", null)
-        val secondItem = SwapHistoryItemModel(SwapHistoryItemId(2L, "second"), "pair", "2", "Pending", null)
+        val firstItem = SwapHistoryItemModel(
+            id = SwapHistoryItemId(metaAccountId = 1L, swapId = "first"),
+            pair = "pair",
+            amount = "1",
+            status = "Pending",
+            date = null,
+        )
+        val secondItem = SwapHistoryItemModel(
+            id = SwapHistoryItemId(metaAccountId = 2L, swapId = "second"),
+            pair = "pair",
+            amount = "2",
+            status = "Pending",
+            date = null,
+        )
         whenever(selectedAccountUseCase.selectedMetaAccountFlow()).thenReturn(selectedAccount)
-        whenever(interactor.observeHistory(1L)).thenReturn(firstHistory)
-        whenever(interactor.observeHistory(2L)).thenReturn(secondHistory)
+        whenever(historyInteractor.observeHistory(1L)).thenReturn(firstHistory)
+        whenever(historyInteractor.observeHistory(2L)).thenReturn(secondHistory)
         whenever(chainRegistry.chainsById).thenReturn(chains)
-        whenever(formatter.format(firstRecord, emptyMap())).thenReturn(firstItem)
-        whenever(formatter.format(secondRecord, emptyMap())).thenReturn(secondItem)
-        val viewModel = SwapHistoryViewModel(selectedAccountUseCase, router, retryMixinFactory, interactor, chainRegistry, formatter)
+        whenever(historyFormatter.format(firstRecord, emptyMap())).thenReturn(firstItem)
+        whenever(historyFormatter.format(secondRecord, emptyMap())).thenReturn(secondItem)
+        val viewModel = SwapHistoryViewModel(
+            selectedAccountUseCase = selectedAccountUseCase,
+            router = router,
+            retryMixinFactory = retryMixinFactory,
+            historyInteractor = historyInteractor,
+            chainRegistry = chainRegistry,
+            historyFormatter = historyFormatter,
+        )
         try {
             val states = Channel<ExtendedLoadingState<List<SwapHistoryItemModel>>>(Channel.UNLIMITED)
             val screen = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {

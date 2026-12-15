@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_api.domain.model
 
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.utils.Fraction
 import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedPath
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
@@ -19,6 +20,9 @@ data class SwapQuote(
     /** The amount entered on Pay or Receive. A floating-rate quote can estimate a different Receive amount. */
     val requestedAmount: Balance,
 ) {
+
+    val simulation: ChangeNowSimulation
+        get() = quotedPath.path.lastOrNull()?.simulation ?: ChangeNowSimulation.DISABLED
 
     val hasExternalStep: Boolean
         get() = quotedPath.path.any { it.edge !is OnChainSwapEdge }

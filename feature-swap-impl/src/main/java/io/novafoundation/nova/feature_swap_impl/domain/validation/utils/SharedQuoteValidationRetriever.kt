@@ -30,7 +30,10 @@ class SharedQuoteValidationRetriever(
                 route = value.fee.route,
             )
 
-            result = swapService.quote(quoteArgs, CoroutineScope(coroutineContext))
+            result = swapService.quote(quoteArgs, CoroutineScope(coroutineContext)).mapCatching { fresh ->
+                check(fresh.simulation == value.swapQuote.simulation) { "The ChangeNOW simulation changed during review" }
+                fresh
+            }
         }
 
         return result!!

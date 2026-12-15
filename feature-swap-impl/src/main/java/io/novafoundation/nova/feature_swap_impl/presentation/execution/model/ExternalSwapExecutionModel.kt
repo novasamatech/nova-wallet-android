@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution.model
 
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteModel
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRepeat
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Content
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Stage
 import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetsView
@@ -16,6 +17,10 @@ internal class ExternalSwapExecutionModel(
     val executionTime: String?,
     val exchangeId: String,
     val content: Content,
+    val depositTransaction: String? = null,
+    val providerDepositTransaction: String? = null,
+    val repeat: SwapHistoryRepeat? = null,
+    val isSimulated: Boolean = false,
 ) {
     sealed interface Content {
 
@@ -25,6 +30,8 @@ internal class ExternalSwapExecutionModel(
             val message: String,
             val countdown: Duration?,
             val steps: List<SwapProgressModel.Step>,
+            val canClose: Boolean = stage != Stage.DEPOSIT,
+            val action: Action? = null,
         ) : Content
 
         class Result(
@@ -36,7 +43,7 @@ internal class ExternalSwapExecutionModel(
         ) : Content
     }
 
-    enum class Stage { DEPOSIT, CONFIRMATION, PAYOUT, UNKNOWN }
+    enum class Stage { DEPOSIT, CONFIRMATION, PAYOUT, UNKNOWN, ON_HOLD }
 
     sealed interface Action {
 
@@ -45,14 +52,13 @@ internal class ExternalSwapExecutionModel(
         data object Retry : Action
 
         data object ContactSupport : Action
+
+        data object Close : Action
     }
 }
 
 internal val ExternalSwapExecutionModel?.canClose: Boolean
     get() = when (val content = this?.content) {
-        is Content.Running -> when (content.stage) {
-            Stage.DEPOSIT -> false
-            Stage.CONFIRMATION, Stage.PAYOUT, Stage.UNKNOWN -> true
-        }
+        is Content.Running -> content.canClose
         is Content.Result, null -> true
     }

@@ -69,7 +69,7 @@ class ExternalSwapExecutionTracker @Inject constructor(
                 if (execution.isFinished) return
 
                 refreshSafely("provider status") { orderRepository.refreshExecution(key) }
-                refreshSafely("deposit transaction") { depositReconciler.reconcile(key) }
+                if (!execution.isSimulated) refreshSafely("deposit transaction") { depositReconciler.reconcile(key) }
 
                 val updated = orderRepository.getExecution(key) ?: return
                 if (updated.isFinished) return

@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
+import io.novafoundation.nova.common.data.storage.DebugSettings
 import kotlinx.coroutines.flow.onStart
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapAmountInputConstraints
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapFlowSession
@@ -9,7 +10,6 @@ import kotlinx.coroutines.plus
 import kotlinx.coroutines.cancel
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import io.novafoundation.nova.feature_swap_impl.domain.swap.QuoteProviderException
-import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.common.utils.formatting.toStripTrailingZerosString
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetWithAmount
 import io.novafoundation.nova.feature_swap_api.domain.model.SlippageConfig
@@ -109,7 +109,6 @@ import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapMaxA
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationPayloadMapper
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
-import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapAmountInputMixin
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapAmountInputMixinFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapInputMixinPriceImpactFiatFormatterFactory
@@ -174,6 +173,7 @@ class SwapMainSettingsViewModel(
     private val swapInteractor: SwapInteractor,
     swapHistoryInteractor: SwapHistoryInteractor,
     private val swapSettingsState: SwapSettingsState,
+    private val debugSettings: DebugSettings,
     private val selectionInteractor: SwapSelectionInteractor,
     chartMixinFactory: SwapChartMixinFactory,
     private val tokenSelectionCommunicator: SwapTokenSelectionCommunicator,
@@ -678,12 +678,7 @@ class SwapMainSettingsViewModel(
             metaAccountId = validPayload.metaAccountId,
             returnToTab = isTab
         )
-        val confirmation = SwapConfirmationPayload(
-            operation = operation,
-            orderAttemptId = OrderAttemptId.create().value,
-            swapId = UUID.randomUUID().toString()
-        )
-        swapRouter.openSwapConfirmation(confirmation)
+        swapRouter.openSwapConfirmation(operation)
     }
 
     private fun SwapFeeSnapshotState.Ready.toOperationPayload(): SwapOperationPayload {
@@ -909,7 +904,7 @@ class SwapMainSettingsViewModel(
 
     private fun setupPerSwapSettingQuoting() {
         var previousSettings: SwapSettings? = null
-        combine(swapSettings, active) { settings, isActive -> settings to isActive }
+        combine(swapSettings, active, debugSettings.observeChangeNowSimulation()) { settings, isActive, _ -> settings to isActive }
             .onEach { (settings, isActive) ->
                 if (settings != swapSettings.first()) return@onEach
 

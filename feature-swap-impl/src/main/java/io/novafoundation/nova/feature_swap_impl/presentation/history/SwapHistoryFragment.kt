@@ -7,6 +7,7 @@ import io.novafoundation.nova.common.domain.ExtendedLoadingState
 import io.novafoundation.nova.common.domain.dataOrNull
 import io.novafoundation.nova.common.domain.isLoading
 import io.novafoundation.nova.common.list.CustomPlaceholderAdapter
+import io.novafoundation.nova.common.view.tabs.addTab
 import io.novafoundation.nova.common.mixin.impl.observeRetries
 import io.novafoundation.nova.common.utils.setVisible
 import io.novafoundation.nova.feature_swap_api.di.SwapFeatureApi
@@ -31,13 +32,23 @@ class SwapHistoryFragment : BaseFragment<SwapHistoryViewModel, FragmentSwapHisto
 
     override fun initViews() {
         binder.swapHistoryToolbar.setHomeButtonListener { viewModel.backClicked() }
+        SwapHistoryStatusFilter.entries.forEach { binder.swapHistoryStatusFilter.addTab(it.title) }
+        SwapHistoryRouteFilter.entries.forEach { binder.swapHistoryRouteFilter.addTab(it.title) }
+        binder.swapHistoryStatusFilter.onTabSelected { viewModel.statusFilterChanged(SwapHistoryStatusFilter.entries[it]) }
+        binder.swapHistoryRouteFilter.onTabSelected { viewModel.routeFilterChanged(SwapHistoryRouteFilter.entries[it]) }
         binder.swapHistoryList.itemAnimator = null
         binder.swapHistoryList.adapter = ConcatAdapter(loadingAdapter, historyAdapter)
     }
 
     override fun subscribe(viewModel: SwapHistoryViewModel) {
         observeRetries(viewModel)
-        viewModel.history.observeAndResume { state ->
+        viewModel.selectedStatusFilter.observe {
+            binder.swapHistoryStatusFilter.setCheckedTab(SwapHistoryStatusFilter.entries.indexOf(it), triggerListener = false)
+        }
+        viewModel.selectedRouteFilter.observe {
+            binder.swapHistoryRouteFilter.setCheckedTab(SwapHistoryRouteFilter.entries.indexOf(it), triggerListener = false)
+        }
+        viewModel.groupedHistory.observeAndResume { state ->
             loadingAdapter.show(state.isLoading)
             historyAdapter.submitList(state.dataOrNull.orEmpty())
             binder.swapHistoryEmpty.setVisible(state is ExtendedLoadingState.Loaded && state.data.isEmpty())

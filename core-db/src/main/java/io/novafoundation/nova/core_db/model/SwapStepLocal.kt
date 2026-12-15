@@ -16,7 +16,11 @@ import androidx.room.Index
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index(value = ["swapId", "position"], unique = true), Index(value = ["execution_sessionId"], unique = true)]
+    indices = [
+        Index(value = ["swapId", "position"], unique = true),
+        Index(value = ["execution_sessionId"], unique = true),
+        Index(value = ["execution_destinationChainId", "execution_messageId"], unique = true),
+    ]
 )
 data class SwapStepLocal(
     val swapId: String,

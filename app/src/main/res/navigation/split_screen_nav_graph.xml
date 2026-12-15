@@ -726,6 +726,12 @@
         tools:layout="@layout/fragment_swap_execution">
 
         <action
+            android:id="@+id/action_review_remaining_swap"
+            app:destination="@id/swapConfirmationFragment"
+            app:popUpTo="@id/swapExecutionFragment"
+            app:popUpToInclusive="true" />
+
+        <action
             android:id="@+id/action_swapExecutionFragment_to_balanceDetailFragment"
             app:destination="@id/balanceDetailFragment"
             app:enterAnim="@anim/fragment_close_enter"

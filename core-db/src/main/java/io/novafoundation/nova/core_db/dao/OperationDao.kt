@@ -67,6 +67,25 @@ abstract class OperationDao {
     }
 
     @Transaction
+    open suspend fun insertPending(operation: OperationLocal) {
+        val base = operation.base
+        val hash = checkNotNull(base.hash)
+        // A block or indexer update can arrive while the RPC response is still in flight.
+        if (hasNetworkOperation(base.address, base.assetId.chainId, base.assetId.assetId, hash, OperationBaseLocal.Source.APP)) return
+
+        insert(operation)
+    }
+
+    @Query("SELECT EXISTS(SELECT 1 FROM operations WHERE $ID_FILTER AND hash = :hash AND source != :appSource)")
+    protected abstract suspend fun hasNetworkOperation(
+        address: String,
+        chainId: String,
+        chainAssetId: Int,
+        hash: String,
+        appSource: OperationBaseLocal.Source,
+    ): Boolean
+
+    @Transaction
     open suspend fun insertAll(operations: List<OperationLocal>) {
         insertAllInternal(operations)
     }
@@ -158,7 +177,7 @@ abstract class OperationDao {
 
         val oldestTime = operations.minOfOrNull { it.base.time }
         oldestTime?.let {
-            clearOld(accountAddress, chainId, chainAssetId, oldestTime)
+            clearOld(accountAddress, chainId, chainAssetId, oldestTime, OperationBaseLocal.Status.PENDING)
         }
 
         insertAllInternal(operations)
@@ -204,12 +223,13 @@ abstract class OperationDao {
         source: OperationBaseLocal.Source
     ): Int
 
-    @Query("DELETE FROM operations WHERE time < :minTime AND $ID_FILTER")
+    @Query("DELETE FROM operations WHERE time < :minTime AND status != :pending AND $ID_FILTER")
     protected abstract suspend fun clearOld(
         address: String,
         chainId: String,
         chainAssetId: Int,
-        minTime: Long
+        minTime: Long,
+        pending: OperationBaseLocal.Status,
     ): Int
 
     @Query("DELETE FROM operations WHERE $ID_FILTER AND hash in (:hashes)")

@@ -1,5 +1,10 @@
 package io.novafoundation.nova.feature_swap_impl.data.repository
 
+import io.novafoundation.nova.core_db.converters.SwapConverters
+import com.google.gson.Gson
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapContinuation
+import org.junit.Assert.assertTrue
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.core_db.model.SwapStepExecutionLocal
 import io.novafoundation.nova.core_db.model.SwapRouteEdgeLocal
 import io.novafoundation.nova.core_db.model.AssetAndChainId
@@ -79,6 +84,27 @@ class SwapHistoryRepositoryTest {
         assertEquals(SwapHistoryItemId(7, "swap"), snapshot.records.single().id)
         assertEquals(SwapHistoryRecord.Status.NOT_STARTED, snapshot.records.single().status)
         assertEquals(emptySet<OrderAttemptKey>(), snapshot.orderKeys)
+    }
+
+    @Test
+    fun `removed simulation scenarios stay readable and cannot continue as live swaps`() = runTest {
+        val link = SwapExchangerAOrderLinkLocal(metaId = 7, orderAttemptId = "original", swapId = "swap", stepId = "0")
+        val original = savedSwap(listOf(link))
+        val json = """[{"exchangeType":"EXCHANGER_A","assetIn":{"chainId":"pay","assetId":0},
+            "assetOut":{"chainId":"pay","assetId":1},"simulationScenario":"REMOVED_SCENARIO"}]"""
+        val gson = Gson()
+        val swapConverters = SwapConverters(gson)
+        val step = original.steps.single().copy(route = swapConverters.toRoute(json))
+        val saved = SwapWithDetails(swap = original.swap, steps = listOf(step), orderLinks = original.orderLinks)
+        val key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString(link.orderAttemptId))
+        whenever(orderRepository.observeHistoryState(key)).thenReturn(flowOf(ExternalSwapHistoryState.CreationPending))
+        whenever(swapSource.observeHistory(7)).thenReturn(flowOf(listOf(saved)))
+
+        val record = repository.observeHistory(7).first().records.single()
+
+        assertEquals(ChangeNowSimulation.UNSUPPORTED, record.simulation)
+        assertEquals(SwapContinuation.Unavailable, record.continuation)
+        assertEquals(ChangeNowSimulation.UNSUPPORTED, mapSwapStepsToCreateParams(saved.steps).single().simulation)
     }
 
     @Test
@@ -177,6 +203,7 @@ class SwapHistoryRepositoryTest {
                 assetOut = FullChainAssetId(chainId = "chain", assetId = index + 1),
                 poolId = "pool-$index",
                 segmentIndex = if (index == 2) 1 else 0,
+                simulation = if (index == 2) ChangeNowSimulation.ON_HOLD else ChangeNowSimulation.DISABLED,
                 position = index,
             )
         }
@@ -191,6 +218,8 @@ class SwapHistoryRepositoryTest {
         assertEquals(listOf("0", "2"), stored.map { it.id })
         assertEquals(listOf(0, 1), stored.map { it.position })
         assertEquals(listOf(SwapStepLocal.Type.ON_CHAIN, SwapStepLocal.Type.EXCHANGER_A), stored.map { it.type })
+        assertTrue(stored.first().route.all { it.simulationScenario == null })
+        assertEquals(ChangeNowSimulation.ON_HOLD, stored.last().route.single().simulationScenario)
         assertEquals(steps, mapSwapStepsToCreateParams(stored.reversed()))
     }
 

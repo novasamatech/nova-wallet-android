@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.common.state
 
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.common.utils.Fraction.Companion.fractions
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
@@ -152,6 +153,7 @@ class SwapOperationPayloadMapperTest {
     fun `restoring a floating receive quote preserves the amount entered for the next request`() = runBlocking {
         prepare()
         val state = state()
+        `when`(edge.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
         val requested = 100_000_000.toBigInteger()
         val estimated = 99_999_997.toBigInteger()
         val direction = SwapDirection.SPECIFIED_OUT
@@ -161,16 +163,27 @@ class SwapOperationPayloadMapperTest {
             amountOut = output.withAmount(estimated),
             quotedPath = QuotedPath(
                 direction = direction,
-                path = listOf(QuotedEdge(estimated, state.quote.planksIn, edge)),
+                path = listOf(
+                    QuotedEdge(
+                        quotedAmount = estimated,
+                        quote = state.quote.planksIn,
+                        edge = edge,
+                        simulation = ChangeNowSimulation.WARNING,
+                        providerWarning = "Slow network",
+                    )
+                ),
                 roughFeeEstimation = PathRoughFeeEstimation.zero(),
                 netAmountOut = estimated,
             ),
         )
-        val payload = mapper.toPayload(SwapState(quote, state.fee, state.slippage), 42, true)
+        val payload = mapper.toPayload(SwapState(quote = quote, fee = state.fee, slippage = state.slippage), 42, returnToTab = true)
         `when`(service.resolveRoute(listOf(edge.routeId()), this)).thenReturn(listOf(edge))
         `when`(service.constructOperations(any() ?: unusedArgs)).thenReturn(listOf(operation))
 
         val restored = mapper.fromPayload(payload, this).quote
+        assertEquals(ChangeNowSimulation.WARNING, payload.quote.simulation)
+        assertEquals(ChangeNowSimulation.WARNING, restored.simulation)
+        assertEquals("Slow network", restored.quotedPath.path.single().providerWarning)
         assertEquals(requested, restored.requestedAmount)
         assertEquals(estimated, restored.planksOut)
     }

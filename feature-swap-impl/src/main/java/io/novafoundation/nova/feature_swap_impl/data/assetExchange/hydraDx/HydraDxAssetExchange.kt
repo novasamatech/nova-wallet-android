@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.data.assetExchange.hydraDx
 
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.common.data.network.runtime.binding.bindNumberOrNull
 import io.novafoundation.nova.common.data.network.runtime.binding.bindNumber
 import io.novafoundation.nova.common.utils.Modules
 import io.novafoundation.nova.common.utils.atLeastZero
@@ -428,7 +429,10 @@ internal class HydraDxAssetExchange(
                     } else {
                         grossReceived
                     }
-                    SwapExecutionCorrection(actualReceivedAmount = netReceived)
+                    SwapExecutionCorrection(
+                        actualReceivedAmount = netReceived,
+                        actualSpentAmount = it.requireOutcomeOk().emittedEvents.determineActualSpentAmount(),
+                    )
                 }
         }
 
@@ -495,6 +499,13 @@ internal class HydraDxAssetExchange(
             val commissionCall: GenericCall.Instance = assetSourceRegistry.sourceFor(assetOut).transfers
                 .constructTransferCall(transferBase)
             call(commissionCall)
+        }
+
+        private fun List<GenericEvent.Instance>.determineActualSpentAmount(): Balance? {
+            val router = findEvent(Modules.ROUTER, "RouteExecuted") ?: findEvent(Modules.ROUTER, "Executed")
+            if (router != null) return bindNumberOrNull(router.arguments.getOrNull(2))
+            val omnipool = findEvent(Modules.OMNIPOOL, "BuyExecuted") ?: findEvent(Modules.OMNIPOOL, "SellExecuted")
+            return bindNumberOrNull(omnipool?.arguments?.getOrNull(3))
         }
 
         private fun List<GenericEvent.Instance>.determineActualSwappedAmount(): Balance {

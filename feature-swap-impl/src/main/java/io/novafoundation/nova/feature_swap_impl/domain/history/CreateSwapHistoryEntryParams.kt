@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain.history
 
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
@@ -26,6 +27,7 @@ data class CreateSwapHistoryEntryParams(
         val poolId: String?,
         val segmentIndex: Int,
         val position: Int,
+        val simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
     )
 
     data class Fee(

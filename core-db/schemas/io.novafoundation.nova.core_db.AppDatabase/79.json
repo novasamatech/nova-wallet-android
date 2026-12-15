@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 79,
-    "identityHash": "1d054e3b031763b9a0d63d6cb686dcdd",
+    "identityHash": "4c204ec6453a7455c77a7bf4e12644fe",
     "entities": [
       {
         "tableName": "users",
@@ -3475,7 +3475,7 @@
       },
       {
         "tableName": "swap_steps",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`swapId` TEXT NOT NULL, `id` TEXT NOT NULL, `position` INTEGER NOT NULL, `type` TEXT NOT NULL, `route` TEXT NOT NULL, `execution_sessionId` TEXT, `execution_confirmedFees` TEXT, `execution_chainId` TEXT, `execution_createdAt` INTEGER, `execution_state` TEXT, `execution_amountInPlanks` TEXT, `execution_estimatedAmountOutPlanks` TEXT, `execution_limitInPlanks` TEXT, `execution_specifiedIn` INTEGER, `execution_signedHash` TEXT, `execution_blockHash` TEXT, `execution_receivedAmountInPlanks` TEXT, `execution_executingAccount` TEXT, `execution_signingAccount` TEXT, `execution_executionType` TEXT, PRIMARY KEY(`swapId`, `id`), FOREIGN KEY(`swapId`) REFERENCES `swaps`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`swapId` TEXT NOT NULL, `id` TEXT NOT NULL, `position` INTEGER NOT NULL, `type` TEXT NOT NULL, `route` TEXT NOT NULL, `execution_sessionId` TEXT, `execution_confirmedFees` TEXT, `execution_chainId` TEXT, `execution_createdAt` INTEGER, `execution_state` TEXT, `execution_amountInPlanks` TEXT, `execution_estimatedAmountOutPlanks` TEXT, `execution_limitInPlanks` TEXT, `execution_specifiedIn` INTEGER, `execution_signedHash` TEXT, `execution_blockHash` TEXT, `execution_receivedAmountInPlanks` TEXT, `execution_executingAccount` TEXT, `execution_signingAccount` TEXT, `execution_executionType` TEXT, `execution_actualSpentAmountInPlanks` TEXT, `execution_destinationChainId` TEXT, `execution_nextDestinationBlock` TEXT, `execution_messageId` TEXT, `execution_destinationBlockHash` TEXT, PRIMARY KEY(`swapId`, `id`), FOREIGN KEY(`swapId`) REFERENCES `swaps`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "swapId",
@@ -3596,6 +3596,36 @@
             "columnName": "execution_executionType",
             "affinity": "TEXT",
             "notNull": false
+          },
+          {
+            "fieldPath": "execution.actualSpentAmountInPlanks",
+            "columnName": "execution_actualSpentAmountInPlanks",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "execution.destinationChainId",
+            "columnName": "execution_destinationChainId",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "execution.nextDestinationBlock",
+            "columnName": "execution_nextDestinationBlock",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "execution.messageId",
+            "columnName": "execution_messageId",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "execution.destinationBlockHash",
+            "columnName": "execution_destinationBlockHash",
+            "affinity": "TEXT",
+            "notNull": false
           }
         ],
         "primaryKey": {
@@ -3624,6 +3654,16 @@
             ],
             "orders": [],
             "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_swap_steps_execution_sessionId` ON `${TABLE_NAME}` (`execution_sessionId`)"
+          },
+          {
+            "name": "index_swap_steps_execution_destinationChainId_execution_messageId",
+            "unique": true,
+            "columnNames": [
+              "execution_destinationChainId",
+              "execution_messageId"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_swap_steps_execution_destinationChainId_execution_messageId` ON `${TABLE_NAME}` (`execution_destinationChainId`, `execution_messageId`)"
           }
         ],
         "foreignKeys": [
@@ -4107,7 +4147,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1d054e3b031763b9a0d63d6cb686dcdd')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '4c204ec6453a7455c77a7bf4e12644fe')"
     ]
   }
 }

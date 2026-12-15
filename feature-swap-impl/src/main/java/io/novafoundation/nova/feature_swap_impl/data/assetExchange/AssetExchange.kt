@@ -11,7 +11,6 @@ import io.novafoundation.nova.feature_swap_core_api.data.primitive.SwapQuoting.Q
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 
@@ -21,8 +20,6 @@ interface AssetExchange {
     interface External : AssetExchange {
 
         val exchangeType: SwapExchangeType
-
-        fun supportsDestination(asset: FullChainAssetId): Boolean
 
         fun amountInputConstraints(asset: Chain.Asset): DecimalInputConstraints
     }
