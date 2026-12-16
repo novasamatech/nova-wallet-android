@@ -9,7 +9,6 @@ import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.ViewModelProvider
 import io.novafoundation.nova.common.databinding.BottomSheetActionBinding
 import io.novafoundation.nova.common.utils.dp
-import io.novafoundation.nova.common.utils.showBrowser
 import io.novafoundation.nova.common.view.bottomSheet.BaseBottomSheet
 import io.novafoundation.nova.common.view.bottomSheet.action.ActionBottomSheetPayload
 import io.novafoundation.nova.common.view.bottomSheet.action.ButtonPreferences
@@ -18,7 +17,6 @@ import io.novafoundation.nova.common.view.bottomSheet.action.TextAction
 import io.novafoundation.nova.common.view.bottomSheet.action.primary
 import io.novafoundation.nova.common.view.bottomSheet.action.setupView
 import io.novafoundation.nova.feature_swap_impl.R
-import io.novafoundation.nova.feature_swap_impl.presentation.common.CHANGE_NOW_TERMS_URL
 
 class SwapTermsBottomSheet : DialogFragment() {
 
@@ -31,13 +29,24 @@ class SwapTermsBottomSheet : DialogFragment() {
         }
     }
 
-    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog = SwapTermsDialog(requireContext()) {
-        val review = ViewModelProvider(requireParentFragment()).get(SwapConfirmationViewModel::class.java)
-        review.termsAccepted()
+    private val review by lazy(LazyThreadSafetyMode.NONE) {
+        ViewModelProvider(requireParentFragment())[SwapConfirmationViewModel::class.java]
+    }
+
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        return SwapTermsDialog(
+            context = requireContext(),
+            onTermsClicked = { review.termsClicked() },
+            onContinue = { review.termsAccepted() }
+        )
     }
 }
 
-private class SwapTermsDialog(context: Context, onContinue: () -> Unit) : BaseBottomSheet<BottomSheetActionBinding>(context) {
+private class SwapTermsDialog(
+    context: Context,
+    onTermsClicked: () -> Unit,
+    onContinue: () -> Unit,
+) : BaseBottomSheet<BottomSheetActionBinding>(context) {
 
     override val binder = BottomSheetActionBinding.inflate(LayoutInflater.from(context))
 
@@ -50,7 +59,7 @@ private class SwapTermsDialog(context: Context, onContinue: () -> Unit) : BaseBo
             checkBoxPreferences = CheckBoxPreferences(context.getString(R.string.swap_changenow_terms_agreement, termsLabel)) { checked ->
                 binder.actionBottomSheetPositiveBtn.isEnabled = checked
             },
-            secondaryTextAction = TextAction(termsLabel) { context.showBrowser(CHANGE_NOW_TERMS_URL) },
+            secondaryTextAction = TextAction(text = termsLabel, onClick = onTermsClicked),
             actionButtonPreferences = ButtonPreferences.primary(context.getString(R.string.common_continue), onContinue)
         )
 

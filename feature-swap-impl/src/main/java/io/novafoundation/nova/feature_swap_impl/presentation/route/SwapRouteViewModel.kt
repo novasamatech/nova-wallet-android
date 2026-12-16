@@ -5,7 +5,7 @@ import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.common.base.BaseViewModel
 import io.novafoundation.nova.common.domain.onError
 import io.novafoundation.nova.common.mixin.api.Retriable
-import io.novafoundation.nova.feature_swap_impl.presentation.common.CHANGE_NOW_TERMS_URL
+import io.novafoundation.nova.common.data.network.AppLinksProvider
 import io.novafoundation.nova.common.mixin.api.Browserable
 import io.novafoundation.nova.common.utils.withSafeLoading
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
@@ -17,6 +17,7 @@ class SwapRouteViewModel(
     private val operationLoader: SwapOperationLoader,
     private val formatter: SwapRouteDetailsFormatter,
     private val router: SwapRouter,
+    private val appLinksProvider: AppLinksProvider,
     operationPayload: SwapOperationPayload,
 ) : BaseViewModel(), Retriable by operationLoader, Browserable.Presentation by Browserable() {
 
@@ -33,7 +34,7 @@ class SwapRouteViewModel(
     val showRouteDescription = showProviderTerms.map { !it }
 
     fun termsClicked() {
-        showBrowser(CHANGE_NOW_TERMS_URL)
+        showBrowser(appLinksProvider.changeNowTermsUrl)
     }
 
     fun backClicked() {

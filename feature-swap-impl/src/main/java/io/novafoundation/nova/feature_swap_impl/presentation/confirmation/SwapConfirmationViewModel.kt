@@ -10,6 +10,7 @@ import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.address.AddressModel
 import io.novafoundation.nova.common.base.BaseViewModel
 import io.novafoundation.nova.common.base.errors.shouldIgnore
+import io.novafoundation.nova.common.data.network.AppLinksProvider
 import io.novafoundation.nova.common.mixin.api.Validatable
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.combineToPair
@@ -109,6 +110,7 @@ class SwapConfirmationViewModel(
     private val validationExecutor: ValidationExecutor,
     private val tokenRepository: TokenRepository,
     private val externalActions: ExternalActions.Presentation,
+    private val appLinksProvider: AppLinksProvider,
     private val operationLoader: SwapOperationLoader,
     private val operationPayload: SwapOperationPayload,
     private val operationMapper: SwapOperationPayloadMapper,
@@ -322,6 +324,10 @@ class SwapConfirmationViewModel(
             SwapConfirmationAction.EXECUTE -> validateSwap()
             SwapConfirmationAction.UNAVAILABLE -> Unit
         }
+    }
+
+    internal fun termsClicked() {
+        externalActions.showBrowser(appLinksProvider.changeNowTermsUrl)
     }
 
     internal fun termsAccepted() {

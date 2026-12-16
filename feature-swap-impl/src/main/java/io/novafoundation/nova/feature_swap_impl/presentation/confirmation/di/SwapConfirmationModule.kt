@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import dagger.Module
 import dagger.Provides
 import dagger.multibindings.IntoMap
+import io.novafoundation.nova.common.data.network.AppLinksProvider
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
@@ -51,6 +52,7 @@ class SwapConfirmationModule {
         validationExecutor: ValidationExecutor,
         tokenRepository: TokenRepository,
         externalActions: ExternalActions.Presentation,
+        appLinksProvider: AppLinksProvider,
         feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
         swapFeeFormatter: SwapFeeFormatter,
         descriptionBottomSheetLauncher: DescriptionBottomSheetLauncher,
@@ -77,6 +79,7 @@ class SwapConfirmationModule {
             validationExecutor = validationExecutor,
             tokenRepository = tokenRepository,
             externalActions = externalActions,
+            appLinksProvider = appLinksProvider,
             operationLoader = operationLoader,
             operationPayload = operationPayload,
             operationMapper = operationMapper,

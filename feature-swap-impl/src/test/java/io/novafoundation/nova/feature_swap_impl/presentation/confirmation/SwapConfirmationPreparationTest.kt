@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.confirmation
 
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
+import io.novafoundation.nova.common.data.network.AppLinksProvider
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
 import android.util.Log
 import androidx.arch.core.executor.ArchTaskExecutor
@@ -116,6 +117,8 @@ class SwapConfirmationPreparationTest {
 
     private val externalActions = mock(ExternalActions.Presentation::class.java)
 
+    private val appLinksProvider = mock(AppLinksProvider::class.java)
+
     private val operationLoader = mock(SwapOperationLoader::class.java)
 
     private val operationMapper = mock(SwapOperationPayloadMapper::class.java)
@@ -208,6 +211,19 @@ class SwapConfirmationPreparationTest {
     @After
     fun teardown() {
         ArchTaskExecutor.getInstance().setDelegate(null)
+    }
+
+    @Test
+    fun `terms link opens the configured provider page without starting confirmation`() = runTest {
+        val termsUrl = "https://example.org/provider-terms"
+        whenever(appLinksProvider.changeNowTermsUrl).thenReturn(termsUrl)
+
+        withViewModel { viewModel ->
+            viewModel.termsClicked()
+
+            verify(externalActions).showBrowser(termsUrl)
+            verifyNoInteractions(executionInteractor)
+        }
     }
 
     @Test
@@ -415,6 +431,7 @@ class SwapConfirmationPreparationTest {
             validationExecutor = validationExecutor,
             tokenRepository = tokenRepository,
             externalActions = externalActions,
+            appLinksProvider = appLinksProvider,
             operationLoader = operationLoader,
             operationMapper = operationMapper,
             feeLoaderMixinFactory = feeLoaderMixinFactory,

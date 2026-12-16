@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import dagger.Module
 import dagger.Provides
 import dagger.multibindings.IntoMap
+import io.novafoundation.nova.common.data.network.AppLinksProvider
 import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
@@ -24,12 +25,14 @@ class SwapRouteModule {
         operationLoader: SwapOperationLoader,
         formatter: SwapRouteDetailsFormatter,
         router: SwapRouter,
+        appLinksProvider: AppLinksProvider,
         operationPayload: SwapOperationPayload,
     ): ViewModel {
         return SwapRouteViewModel(
             operationLoader = operationLoader,
             formatter = formatter,
             router = router,
+            appLinksProvider = appLinksProvider,
             operationPayload = operationPayload,
         )
     }
