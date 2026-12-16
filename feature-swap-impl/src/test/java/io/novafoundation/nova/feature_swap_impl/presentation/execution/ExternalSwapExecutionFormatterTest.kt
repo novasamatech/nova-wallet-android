@@ -9,6 +9,8 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.details.Swap
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapExecutionTimeRangePayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapRouteEdgePayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeAmountPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeePayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeSegmentPayload
@@ -48,6 +50,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 class ExternalSwapExecutionFormatterTest {
@@ -143,6 +146,27 @@ class ExternalSwapExecutionFormatterTest {
         assertEquals(SwapStageStatus.COMPLETED, requireNotNull(model.completedOperations).operations.single().status)
         assertEquals(Action.ShowHistory(record.id), (model.content as Content.Running).action)
         assertNull(model.repeat)
+    }
+
+    @Test
+    fun `only known amounts on both sides produce an executed rate`() = runTest {
+        whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
+        val completed = terminalOrder(status = Status.COMPLETED, simulated = false)
+        for (mixed in listOf(false, true)) {
+            val record = record(completed, mixed)
+            val input = requireNotNull(record.steps.first().assetIn.chainAsset)
+            val output = requireNotNull(record.steps.last().assetOut.chainAsset)
+            whenever(rateFormatter.format(BigDecimal("0.1"), input, output, isEstimate = false)).thenReturn("1 DOT = 0.1 TAO")
+            whenever(rateFormatter.format(BigDecimal("0.1"), input, output, isEstimate = true)).thenReturn("1 DOT ≈ 0.1 TAO")
+
+            val model = formatter.format(SwapExecutionProgress.Order(record = record), operation(), depositMillisRemaining = null)
+
+            assertEquals("1 DOT = 0.1 TAO", model.executedRate)
+            assertEquals("1 DOT ≈ 0.1 TAO", model.rate)
+        }
+        val incomplete = record(completed.copy(actualReceiveAmount = null), mixed = false)
+        val model = formatter.format(SwapExecutionProgress.Order(record = incomplete), operation(), depositMillisRemaining = null)
+        assertNull(model.executedRate)
     }
 
     @Test
@@ -272,6 +296,30 @@ class ExternalSwapExecutionFormatterTest {
         val result = render(Status.DEPOSIT_FAILED) as Content.Result
 
         assertTrue(requireNotNull(result.message).startsWith(R.string.swap_external_deposit_rejected.toString()))
+    }
+
+    @Test
+    fun `a direct exchange keeps its minute range next to a separate deposit countdown`() = runTest {
+        whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
+        val operation = operation()
+        val terminal = mock(SwapRouteEdgePayload::class.java)
+        val range = SwapExecutionTimeRangePayload(minMillis = 1.minutes.inWholeMilliseconds, maxMillis = 15.minutes.inWholeMilliseconds)
+        whenever(terminal.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
+        whenever(terminal.executionTime).thenReturn(range)
+        whenever(operation.quote.route).thenReturn(listOf(terminal))
+        whenever(operation.quote.executionMillis).thenReturn(emptyList())
+        val order = execution.copy(depositState = DepositState.Submitted)
+        val progress = SwapExecutionProgress.Order(record = record(order = order, mixed = false))
+
+        val model = formatter.format(progress = progress, operation = operation, depositMillisRemaining = 6_000L)
+
+        assertEquals("${R.string.swap_execution_time_range_minutes} 1 15", model.executionTime)
+        assertEquals(6.seconds, (model.content as Content.Running).countdown)
+
+        whenever(terminal.executionTime).thenReturn(null)
+        val withoutRange = formatter.format(progress = progress, operation = operation, depositMillisRemaining = 5_000L)
+        assertNull(withoutRange.executionTime)
+        assertEquals(5.seconds, (withoutRange.content as Content.Running).countdown)
     }
 
     @Test

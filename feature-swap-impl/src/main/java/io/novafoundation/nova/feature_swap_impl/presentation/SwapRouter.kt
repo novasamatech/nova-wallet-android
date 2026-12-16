@@ -7,6 +7,7 @@ import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPa
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
 
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
 
 interface SwapRouter : ReturnableRouter {
 
@@ -18,9 +19,9 @@ interface SwapRouter : ReturnableRouter {
 
     fun openSwapConfirmation(payload: SwapOperationPayload)
 
-    fun openSwapRoute(payload: SwapOperationPayload)
+    fun openSwapRoute(payload: SwapBreakdownPayload)
 
-    fun openSwapFee(payload: SwapOperationPayload)
+    fun openSwapFee(payload: SwapBreakdownPayload)
 
     fun openSwapExecution(payload: SwapOperationPayload)
 

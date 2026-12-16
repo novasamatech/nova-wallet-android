@@ -10,7 +10,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.novafoundation.nova.common.utils.mapAsync
 import io.novafoundation.nova.core_db.AppDatabase
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal
 import io.novafoundation.nova.core_db.model.SwapExchangerAOrderLinkLocal
+import io.novafoundation.nova.core_db.model.SwapFeeLocal
 import io.novafoundation.nova.core_db.model.SwapLocal
 import io.novafoundation.nova.core_db.model.AssetAndChainId
 import io.novafoundation.nova.core_db.model.SwapRouteEdgeLocal
@@ -70,6 +72,40 @@ class SwapDaoTest {
         db.metaAccountDao().deleteByIds(listOf(owner))
         assertEquals(0, count("swaps"))
         assertEquals(0, count("swap_steps"))
+    }
+
+    @Test
+    fun onlyTheCurrentSignedDepositCanSettleFeesAndTheEstimateSurvives() = runBlocking {
+        val owner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
+        val fee = SwapFeeLocal(
+            segmentIndex = 0,
+            asset = AssetAndChainId(chainId = "hub", assetId = 0),
+            amountInPlanks = "12",
+            kind = SwapFeeLocal.Kind.SUBMISSION,
+            executingAccount = "sender",
+            signingAccount = "sender",
+        )
+        val dao = db.swapDao()
+        dao.saveSwap(swap(owner).copy(confirmedFees = listOf(fee)), listOf(step()))
+        val submission = ExchangerAOrderLocal.Submission(
+            state = ExchangerAOrderLocal.Submission.State.SUBMITTED,
+            signingOwner = "session",
+            attempt = 1,
+            transactionHash = "signed",
+        )
+        db.exchangerAOrderDao().insertIfAbsent(order(owner).copy(submission = submission))
+        dao.linkOrder(SwapExchangerAOrderLinkLocal(metaId = owner, orderAttemptId = "review", swapId = "swap", stepId = "0"))
+        val paid = fee.copy(payment = SwapFeeLocal.Payment(transactionHash = "signed", amountInPlanks = "11"))
+        val stale = fee.copy(payment = SwapFeeLocal.Payment(transactionHash = "another", amountInPlanks = "99"))
+
+        dao.recordPaidFees(owner + 1, "swap", listOf(paid))
+        dao.recordPaidFees(owner, "swap", listOf(stale))
+        assertEquals(listOf(fee), dao.findSwap("swap")?.swap?.confirmedFees)
+        dao.recordPaidFees(owner, "swap", listOf(paid))
+        dao.recordPaidFees(owner, "swap", listOf(stale))
+        db.close()
+        open()
+        assertEquals(listOf(paid), db.swapDao().findSwap("swap")?.swap?.confirmedFees)
     }
 
     @Test
@@ -167,6 +203,61 @@ class SwapDaoTest {
         assertEquals(2, count("exchanger_a_orders"))
         assertEquals(listOf(0, 1), saved.orderLinks.map { it.attemptIndex }.sorted())
         assertEquals(setOf("0"), saved.orderLinks.map { it.stepId }.toSet())
+    }
+
+    @Test
+    fun statusProjectionUsesOnlyLatestAttemptOfSelectedWalletAndSurvivesUpdates() = runBlocking {
+        val owner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
+        val other = db.metaAccountDao().insertMetaAccount(testMetaAccount())
+        val prefix = step().copy(id = "prefix", type = SwapStepLocal.Type.ON_CHAIN)
+        val external = step().copy(position = 1)
+        db.swapDao().saveSwap(swap(owner), listOf(prefix, external))
+        db.swapDao().saveSwap(swap(other).copy(id = "other"), listOf(step().copy(swapId = "other")))
+
+        assertEquals(listOf(0, 1), db.swapDao().observeStepStatuses(owner).first().map { it.position })
+        listOf("first", "second").forEach { id ->
+            db.exchangerAOrderDao().insertIfAbsent(order(owner).copy(orderAttemptId = id))
+            db.swapDao().linkOrder(
+                link = SwapExchangerAOrderLinkLocal(metaId = owner, orderAttemptId = id, swapId = "swap", stepId = "0"),
+                expectedPreviousAttemptId = if (id == "second") "first" else null,
+            )
+        }
+        val latest = checkNotNull(db.exchangerAOrderDao().find(owner, "second"))
+        db.exchangerAOrderDao().update(
+            latest.copy(
+                created = ExchangerAOrderLocal.Created(
+                    orderId = "provider", deposit = null, blockReason = ExchangerAOrderLocal.BlockReason.INCOMPLETE_RESPONSE,
+                ),
+                submission = ExchangerAOrderLocal.Submission(
+                    state = ExchangerAOrderLocal.Submission.State.REJECTED, signingOwner = "owner", attempt = 0,
+                ),
+            )
+        )
+        val status = ExchangerAOrderStatusLocal(
+            orderId = "provider", state = ExchangerAOrderStatusLocal.State.EXPIRED, depositClosed = true, pollAfterSeconds = null,
+            expectedPayAmount = null, expectedReceiveAmount = null, actualPayAmount = null, actualReceiveAmount = null,
+            refundAmount = null, depositTxHash = null, payoutTxHash = null, refundTxHash = null, createdAt = null, updatedAt = null,
+        )
+        db.exchangerAOrderDao().saveStatus(status)
+        val pending = execution("prefix").copy(state = SwapStepExecutionLocal.State.COMPLETED, receivedAmountInPlanks = "200")
+        db.swapDao().updateExecution(prefix, prefix.copy(execution = pending))
+
+        val projection = db.swapDao().observeStepStatuses(owner).first()
+        assertEquals(2, projection.size)
+        assertEquals(SwapStepExecutionLocal.State.COMPLETED, projection.first().executionState)
+        assertNull(projection.first().orderAttemptId)
+        assertEquals("second", projection.last().orderAttemptId)
+        assertEquals("provider", projection.last().createdOrderId)
+        assertEquals(ExchangerAOrderLocal.BlockReason.INCOMPLETE_RESPONSE, projection.last().blockReason)
+        assertEquals(ExchangerAOrderLocal.Submission.State.REJECTED, projection.last().submissionState)
+        assertEquals(ExchangerAOrderStatusLocal.State.EXPIRED, projection.last().providerState)
+        assertEquals(true, projection.last().depositClosed)
+        assertEquals("other", db.swapDao().observeStepStatuses(other).first().single().swapId)
+
+        db.exchangerAOrderDao().saveStatus(status.copy(state = ExchangerAOrderStatusLocal.State.UNKNOWN))
+        assertEquals(ExchangerAOrderStatusLocal.State.UNKNOWN, db.swapDao().observeStepStatuses(owner).first().last().providerState)
+        db.metaAccountDao().deleteByIds(listOf(owner))
+        assertTrue(db.swapDao().observeStepStatuses(owner).first().isEmpty())
     }
 
     private fun swap(owner: Long) = SwapLocal(

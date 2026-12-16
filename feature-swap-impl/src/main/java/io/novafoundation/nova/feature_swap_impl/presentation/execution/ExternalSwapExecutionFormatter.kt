@@ -5,7 +5,7 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.details.Swap
 import io.novafoundation.nova.common.utils.isPositive
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
 import io.novafoundation.nova.common.resources.ResourceManager
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionEstimate
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.executionEstimate
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapStartPayload
@@ -65,26 +65,18 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
         val output = record.steps.last().assetOut.chainAsset
         val deposit = record.steps.last().assetIn.chainAsset
         val quote = operation.quote
-        val range = quote.route.lastOrNull()?.executionTime
-        val estimate = quote.executionMillis?.let { durations ->
-            SwapExecutionEstimate(
-                atomicOperationsEstimates = durations.map { it.milliseconds },
-                additionalBuffer = quote.executionBufferMillis.milliseconds,
-                terminalTime = range?.let { it.minMillis.milliseconds..it.maxMillis.milliseconds },
-            )
-        }
-        val executionTime = executionTimeFormatter.format(estimate)
+        val executionTime = executionTimeFormatter.format(quote.executionEstimate())
         val pay = record.pay
         val receive = record.receive
         val executedRate = if (pay is SwapHistoryPay.Paid && receive is SwapHistoryReceive.Received) {
-            rate(pay.amount, receive.amount, input, output)
+            rate(pay.amount, receive.amount, input, output, isEstimate = false)
         } else {
             null
         }
         val estimatedRate = if (receive is SwapHistoryReceive.Estimated) {
-            rate(pay.amount, receive.amount, input, output)
+            rate(pay.amount, receive.amount, input, output, isEstimate = true)
         } else {
-            rate(record.amountIn, record.estimatedAmountOut, input, output)
+            rate(record.amountIn, record.estimatedAmountOut, input, output, isEstimate = true)
         }
         val depositSymbol = deposit?.symbol
         val unknown = resourceManager.getString(R.string.swap_history_unknown_token)
@@ -155,9 +147,9 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
         return if (record.needsTrackingRecovery || expiredWithUnknownDeposit || lostTracking) Action.ShowHistory(record.id) else null
     }
 
-    private fun rate(pay: BigDecimal, receive: BigDecimal, input: Chain.Asset?, output: Chain.Asset?): String? {
+    private fun rate(pay: BigDecimal, receive: BigDecimal, input: Chain.Asset?, output: Chain.Asset?, isEstimate: Boolean): String? {
         if (input == null || output == null || !pay.isPositive) return null
-        return swapRateFormatter.format(receive.divide(pay, MathContext.DECIMAL128), input, output)
+        return swapRateFormatter.format(receive.divide(pay, MathContext.DECIMAL128), input, output, isEstimate = isEstimate)
     }
 
     internal fun formatContent(

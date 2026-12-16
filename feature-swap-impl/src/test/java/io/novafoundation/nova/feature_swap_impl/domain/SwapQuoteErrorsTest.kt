@@ -5,6 +5,7 @@ import io.novafoundation.nova.test_shared.whenever
 import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionEstimate
 import io.novafoundation.nova.feature_swap_api.domain.model.routeId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.RouteScope
 import io.novafoundation.nova.feature_swap_impl.domain.swap.forRoutes
@@ -67,7 +68,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-import io.novafoundation.nova.feature_swap_api.domain.model.totalTime
+import io.novafoundation.nova.runtime.repository.ChainStateRepository
+import kotlinx.coroutines.CancellationException
+import io.novafoundation.nova.feature_swap_impl.domain.swap.estimatedDepositTime
 import io.novafoundation.nova.feature_swap_impl.domain.swap.executionEstimate
 import org.junit.Test
 import org.mockito.Mockito.mock
@@ -385,25 +388,62 @@ class SwapQuoteErrorsTest {
     }
 
     @Test
-    fun `execution time adds grouped on-chain operations to the terminal range`() = runBlocking {
+    fun `countdown adds a deposit block to grouped operations while the full estimate includes the provider range`() = runBlocking<Unit> {
         val duration = 10.minutes..60.minutes
         val delegate = mock(AtomicSwapOperationPrototype::class.java)
         val operation = object : AtomicSwapOperationPrototype by delegate {
             override suspend fun maximumExecutionTime() = 27.seconds
         }
         val bridge = asset(1)
+        `when`(output.chainId).thenReturn("deposit")
         val first = onChainEdge(input, bridge, operation, rate = 1)
         val second = onChainEdge(bridge, output, operation, rate = 1, appendTo = operation)
-        val prefix = listOf(first, second).map { QuotedEdge<SwapGraphEdge>(BigInteger.ONE, BigInteger.ONE, it) }
+        val prefix = listOf(first, second).map { QuotedEdge<SwapGraphEdge>(quotedAmount = BigInteger.ONE, quote = BigInteger.ONE, edge = it) }
         val external = mock(SwapGraphEdge::class.java)
-        val terminal = QuotedEdge(BigInteger.ONE, BigInteger.ONE, external, duration)
-        val unknown = QuotedEdge(BigInteger.ONE, BigInteger.ONE, external)
+        val depositAsset = output.fullId
+        `when`(external.from).thenReturn(depositAsset)
+        val terminal = QuotedEdge(quotedAmount = BigInteger.ONE, quote = BigInteger.ONE, edge = external, executionTime = duration)
+        val chainStateRepository = mock(ChainStateRepository::class.java)
+        `when`(chainStateRepository.expectedBlockTimeInMillis(depositAsset.chainId)).thenReturn(6000.toBigInteger())
 
-        assertEquals(duration, listOf(terminal).executionEstimate()?.totalTimeRange())
-        assertEquals((10.minutes + 30.seconds)..(60.minutes + 30.seconds), (prefix + terminal).executionEstimate()?.totalTimeRange())
-        assertEquals(30.seconds, prefix.executionEstimate()?.totalTime())
-        assertEquals(null, listOf(unknown).executionEstimate())
-        assertEquals(null, (prefix + unknown).executionEstimate())
+        val direct = listOf(terminal).executionEstimate(chainStateRepository) as SwapExecutionEstimate.External
+        assertEquals(duration, direct.totalTimeRange())
+        val onChain = prefix.executionEstimate(chainStateRepository)
+        assertEquals(30.seconds, onChain.remainingTimeWhenExecuting(stepIndex = 0))
+        val mixed = (prefix + terminal).executionEstimate(chainStateRepository) as SwapExecutionEstimate.External
+        assertEquals((10.minutes + 30.seconds)..(60.minutes + 30.seconds), mixed.totalTimeRange())
+        assertEquals(36.seconds, mixed.remainingTimeWhenExecuting(stepIndex = 0))
+
+        val unknown = QuotedEdge(quotedAmount = BigInteger.ONE, quote = BigInteger.ONE, edge = external)
+        val withoutProviderTime = (prefix + unknown).executionEstimate(chainStateRepository) as SwapExecutionEstimate.External
+        assertEquals(null, withoutProviderTime.totalTimeRange())
+        assertEquals(36.seconds, withoutProviderTime.remainingTimeWhenExecuting(stepIndex = 0))
+
+        val simulated = QuotedEdge(
+            quotedAmount = BigInteger.ONE,
+            quote = BigInteger.ONE,
+            edge = external,
+            executionTime = duration,
+            simulation = ChangeNowSimulation.WARNING
+        )
+        val simulation = (prefix + simulated).executionEstimate(chainStateRepository)
+        assertEquals(30.seconds, simulation.remainingTimeWhenExecuting(stepIndex = 0))
+        verify(chainStateRepository, times(2)).expectedBlockTimeInMillis(depositAsset.chainId)
+    }
+
+    @Test
+    fun `deposit time lookup is optional and propagates cancellation`() = runBlocking {
+        val chainStateRepository = mock(ChainStateRepository::class.java)
+        val cancelled = CancellationException()
+        `when`(chainStateRepository.expectedBlockTimeInMillis("deposit"))
+            .thenThrow(IllegalStateException("Runtime unavailable"))
+            .thenThrow(cancelled)
+
+        mockStatic(Log::class.java).use {
+            assertEquals(null, chainStateRepository.estimatedDepositTime("deposit"))
+            val result = runCatching { chainStateRepository.estimatedDepositTime("deposit") }
+            assertSame(cancelled, result.exceptionOrNull())
+        }
     }
 
     @Test

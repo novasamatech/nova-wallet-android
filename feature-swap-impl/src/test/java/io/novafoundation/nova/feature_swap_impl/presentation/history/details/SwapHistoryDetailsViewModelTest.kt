@@ -8,17 +8,23 @@ import io.novafoundation.nova.common.domain.ExtendedLoadingState
 import io.novafoundation.nova.common.mixin.retry.RealRetryMixinFactory
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.CopyValueMixin
+import io.novafoundation.nova.common.view.bottomSheet.description.RealDescriptionBottomSheetLauncher
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
-import io.novafoundation.nova.feature_swap_impl.R
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
+import io.novafoundation.nova.feature_swap_impl.R
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteModel
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
+import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountModel
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.test_shared.whenever
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
@@ -41,13 +47,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
-import io.novafoundation.nova.test_shared.whenever
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockStatic
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
-import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SwapHistoryDetailsViewModelTest {
@@ -65,6 +69,8 @@ class SwapHistoryDetailsViewModelTest {
     private val detailsProvider = mock(SwapHistoryDetailsProvider::class.java)
 
     private val resourceManager = mock(ResourceManager::class.java)
+
+    private val descriptionBottomSheetLauncher = RealDescriptionBottomSheetLauncher()
 
     private val retryMixinFactory = RealRetryMixinFactory(resourceManager)
 
@@ -295,20 +301,100 @@ class SwapHistoryDetailsViewModelTest {
         }
     }
 
+    @Test
+    fun `route opens the saved swap after loading and ignores a missing record`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val source = MutableStateFlow<SwapHistoryDetailsModel?>(null)
+        whenever(detailsProvider.observeDetails(42, payload.swapId)).thenReturn(source)
+        val viewModel = viewModel()
+        try {
+            viewModel.routeClicked()
+            verifyNoInteractions(router)
+            val screen = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.details.collect() }
+            runCurrent()
+            viewModel.routeClicked()
+            verifyNoInteractions(router)
+
+            source.value = details()
+            runCurrent()
+            viewModel.routeClicked()
+            verify(router).openSwapRoute(SwapBreakdownPayload.History(swapId = payload.swapId))
+
+            source.value = null
+            runCurrent()
+            viewModel.routeClicked()
+            verify(router, times(1)).openSwapRoute(SwapBreakdownPayload.History(swapId = payload.swapId))
+            verifyNoInteractions(continuationLoader)
+            screen.cancelAndJoin()
+        } finally {
+            viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun `network fees open the saved breakdown only while a fee row is available`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val source = MutableStateFlow<SwapHistoryDetailsModel?>(null)
+        whenever(detailsProvider.observeDetails(42, payload.swapId)).thenReturn(source)
+        val viewModel = viewModel()
+        val breakdown = SwapBreakdownPayload.History(swapId = payload.swapId)
+        try {
+            viewModel.networkFeeClicked()
+            verifyNoInteractions(router)
+            val screen = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.details.collect() }
+            runCurrent()
+            viewModel.networkFeeClicked()
+            source.value = details()
+            runCurrent()
+            viewModel.networkFeeClicked()
+            verifyNoInteractions(router)
+
+            source.value = details(fee = FeeDisplay(title = "—", subtitle = null))
+            runCurrent()
+            viewModel.networkFeeClicked()
+            verify(router).openSwapFee(breakdown)
+
+            source.value = null
+            runCurrent()
+            viewModel.networkFeeClicked()
+            source.value = details(fee = FeeDisplay(title = "≈ USD 1", subtitle = null))
+            runCurrent()
+            viewModel.backClicked()
+            viewModel.networkFeeClicked()
+            verify(router, times(1)).openSwapFee(breakdown)
+            verifyNoInteractions(continuationLoader)
+            screen.cancelAndJoin()
+        } finally {
+            viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
     private fun detailsWithButton(button: SwapHistoryDetailsModel.Button?) = SwapHistoryDetailsModel(
         status = "Pending",
         message = null,
-        rows = emptyList(),
+        date = null,
+        appearance = SwapHistoryDetailsModel.Appearance.PENDING,
+        rate = null,
+        route = SwapRouteModel(stops = emptyList()),
+        fee = null,
+        accounts = emptyList(),
+        transactions = emptyList(),
         support = null,
         amount = AmountModel(token = "5 DOT", fiat = null),
         assets = null,
         button = button,
     )
 
-    private fun details() = SwapHistoryDetailsModel(
+    private fun details(fee: FeeDisplay? = null) = SwapHistoryDetailsModel(
         status = "Pending",
         message = null,
-        rows = emptyList(),
+        date = null,
+        appearance = SwapHistoryDetailsModel.Appearance.PENDING,
+        rate = null,
+        route = SwapRouteModel(stops = emptyList()),
+        fee = fee,
+        accounts = emptyList(),
+        transactions = emptyList(),
         support = null,
         amount = AmountModel(token = "5 DOT", fiat = null),
         assets = null,
@@ -323,5 +409,7 @@ class SwapHistoryDetailsViewModelTest {
         detailsProvider = detailsProvider,
         retryMixinFactory = retryMixinFactory,
         continuationLoader = continuationLoader,
+        resourceManager = resourceManager,
+        descriptionBottomSheetLauncher = descriptionBottomSheetLauncher,
     )
 }

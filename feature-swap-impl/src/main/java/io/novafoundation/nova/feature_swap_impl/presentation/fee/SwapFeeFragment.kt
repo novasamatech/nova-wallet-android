@@ -1,6 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.fee
 
-import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
 import io.novafoundation.nova.common.mixin.impl.observeRetries
 import android.view.View
 import android.widget.LinearLayout.LayoutParams
@@ -9,15 +9,13 @@ import android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
 import androidx.core.view.updateMargins
 import io.novafoundation.nova.common.base.BaseBottomSheetFragment
 import io.novafoundation.nova.common.di.FeatureUtils
-import io.novafoundation.nova.common.domain.onLoaded
-import io.novafoundation.nova.common.domain.ExtendedLoadingState
+import io.novafoundation.nova.common.domain.dataOrNull
+import io.novafoundation.nova.common.domain.loadedAndEmpty
 import io.novafoundation.nova.common.domain.isLoading
 import io.novafoundation.nova.common.utils.FragmentPayloadCreator
 import io.novafoundation.nova.common.utils.PayloadCreator
 import io.novafoundation.nova.common.utils.payload
 import io.novafoundation.nova.common.utils.setVisible
-import io.novafoundation.nova.common.view.dialog.errorDialog
-import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.common.view.TableView
 import io.novafoundation.nova.feature_swap_api.di.SwapFeatureApi
 import io.novafoundation.nova.feature_swap_impl.databinding.FragmentSwapFeeBinding
@@ -30,7 +28,7 @@ import io.novafoundation.nova.feature_wallet_api.presentation.view.FeeView
 
 class SwapFeeFragment : BaseBottomSheetFragment<SwapFeeViewModel, FragmentSwapFeeBinding>() {
 
-    companion object : PayloadCreator<SwapOperationPayload> by FragmentPayloadCreator()
+    companion object : PayloadCreator<SwapBreakdownPayload> by FragmentPayloadCreator()
 
     override fun createBinding() = FragmentSwapFeeBinding.inflate(layoutInflater)
 
@@ -49,19 +47,11 @@ class SwapFeeFragment : BaseBottomSheetFragment<SwapFeeViewModel, FragmentSwapFe
     override fun subscribe(viewModel: SwapFeeViewModel) {
         observeRetries(viewModel)
 
-        viewModel.fees.observe { feeState ->
-            binder.swapFeeProgress.setVisible(feeState.isLoading)
-            feeState.onLoaded { fees ->
-                binder.swapFeeTotal.text = fees.total
-                showFeeSegments(fees.segments)
-            }
-            if (feeState is ExtendedLoadingState.Error) {
-                binder.swapFeeContent.removeAllViews()
-                errorDialog(requireContext(), onConfirm = viewModel::backClicked) {
-                    setMessage(R.string.common_undefined_error_message)
-                    setOnCancelListener { viewModel.backClicked() }
-                }
-            }
+        viewModel.fees.observeAndResume { state ->
+            binder.swapFeeProgress.setVisible(state.isLoading)
+            binder.swapFeeMissing.setVisible(state.loadedAndEmpty())
+            binder.swapFeeTotal.text = state.dataOrNull?.total
+            showFeeSegments(state.dataOrNull?.segments.orEmpty())
         }
     }
 

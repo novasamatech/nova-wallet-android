@@ -9,7 +9,9 @@ import dagger.multibindings.IntoMap
 import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
 import io.novafoundation.nova.common.mixin.retry.RetryMixin
+import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.CopyValueMixin
+import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
@@ -33,6 +35,8 @@ class SwapHistoryDetailsModule {
         detailsProvider: SwapHistoryDetailsProvider,
         retryMixinFactory: RetryMixin.Factory,
         continuationLoader: SwapContinuationLoader,
+        resourceManager: ResourceManager,
+        descriptionBottomSheetLauncher: DescriptionBottomSheetLauncher,
     ): ViewModel {
         return SwapHistoryDetailsViewModel(
             router = router,
@@ -43,6 +47,8 @@ class SwapHistoryDetailsModule {
             detailsProvider = detailsProvider,
             retryMixinFactory = retryMixinFactory,
             continuationLoader = continuationLoader,
+            resourceManager = resourceManager,
+            descriptionBottomSheetLauncher = descriptionBottomSheetLauncher,
         )
     }
 

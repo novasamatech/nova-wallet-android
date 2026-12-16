@@ -2,10 +2,8 @@ package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
-import io.novafoundation.nova.feature_swap_impl.presentation.history.SwapHistoryFormatter
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
-import io.novafoundation.nova.feature_swap_impl.domain.swap.toHistoryStatus
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.Status
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageStatus
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStagesFormatter
@@ -13,12 +11,11 @@ import io.novafoundation.nova.feature_swap_impl.presentation.history.details.Swa
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
+import java.math.BigDecimal
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
-import java.math.BigDecimal
 
 class ExternalSwapDetailsFormatterTest {
 
@@ -34,13 +31,10 @@ class ExternalSwapDetailsFormatterTest {
 
     private val stagesFormatter = SwapStagesFormatter(resourceManager = resourceManager)
 
-    private val historyFormatter = SwapHistoryFormatter(tokenFormatter = tokenFormatter, resourceManager = resourceManager)
-
     private val formatter = ExternalSwapDetailsFormatter(
         tokenFormatter = tokenFormatter,
         resourceManager = resourceManager,
         stagesFormatter = stagesFormatter,
-        historyFormatter = historyFormatter,
     )
 
     private val execution = ExternalSwapExecution(
@@ -77,65 +71,59 @@ class ExternalSwapDetailsFormatterTest {
         )
 
         val model = formatter.format(simulated, chains)
-        val transactionTitles = setOf(
-            R.string.swap_history_deposit_transaction,
-            R.string.swap_history_provider_deposit_transaction,
-            R.string.swap_history_payout_transaction,
-            R.string.swap_history_refund_transaction,
-        )
-        val transactions = model.rows.filter { it.title in transactionTitles }
-
-        assertEquals(4, transactions.size)
-        assertTrue(transactions.all { it.action is Action.Copy })
+        assertTrue(model.rows.all { it.action is Action.Copy })
         assertEquals(null, model.support)
-        assertEquals(R.string.swap_simulation_status.toString(), model.status)
-        assertTrue(model.rows.single { it.title == R.string.swap_history_deposit_address }.action is Action.Copy)
+        val completed = formatter.format(simulated.copy(status = Status.COMPLETED), chains)
+        assertTrue(completed.rows.single { it.title == R.string.swap_history_payout_transaction }.action is Action.Copy)
     }
 
     @Test
-    fun `a saved request before deposit shows pay and estimate without claiming payment`() {
-        val model = formatter.format(execution, emptyMap())
-
-        assertTrue(model.rows.any { it.title == R.string.swap_field_asset_from_title })
-        assertTrue(model.rows.any { it.title == R.string.swap_history_estimated_receive })
-        assertFalse(model.rows.any { it.title == R.string.swap_history_paid })
-        assertTrue(model.rows.single { it.title == R.string.swap_history_deposit_transaction }.action is Action.Copy)
-        assertEquals(null, model.support?.url)
-    }
-
-    @Test
-    fun `a provider amount before completion is not a confirmed payout`() {
+    fun `pending has one deposit transaction and no repeated amounts or premature payout`() {
         val pending = execution.copy(status = Status.EXCHANGING, actualReceiveAmount = BigDecimal.TEN)
         val model = formatter.format(pending, emptyMap())
 
-        assertFalse(model.rows.any { it.title == R.string.swap_history_received })
-        assertEquals(pending.expectedReceiveAmount.toString(), model.rows.single { it.title == R.string.swap_history_estimated_receive }.value)
+        assertEquals(
+            listOf(R.string.swap_external_exchange_id, R.string.swap_history_deposit_address, R.string.common_transaction_id),
+            model.rows.map { it.title },
+        )
+        assertEquals("depo...ress", model.rows[1].value.toString())
+        assertEquals("deposit-address", (model.rows[1].action as Action.Copy).value)
+        assertEquals("signed-hash", (model.rows[2].action as Action.Copy).value)
+        assertEquals(null, model.support)
     }
 
     @Test
-    fun `terminal missing payout stays unknown while a known zero is an actual payout`() {
-        val missing = formatter.format(execution.copy(status = Status.COMPLETED), emptyMap())
-        val zero = formatter.format(execution.copy(status = Status.COMPLETED, actualReceiveAmount = BigDecimal.ZERO), emptyMap())
+    fun `missing signed hash falls back to provider deposit without inventing a payout transaction`() {
+        val completed = execution.copy(status = Status.COMPLETED, signedHash = null, payoutTxHash = null)
+        val model = formatter.format(completed, emptyMap())
 
-        assertEquals("—", missing.rows.single { it.title == R.string.swap_history_received }.value)
-        assertFalse(missing.rows.any { it.title == R.string.swap_history_estimated_receive })
-        assertEquals("0", zero.rows.single { it.title == R.string.swap_history_received }.value)
+        assertEquals(3, model.rows.size)
+        assertEquals("provider-deposit-hash", (model.rows.last().action as Action.Copy).value)
     }
 
     @Test
-    fun `deposit payout and refund transactions retain their own networks without catalogue data`() {
+    fun `completed payout opens the receive network and refund opens the deposit network`() {
         val hub = mock(Chain::class.java)
         val bittensor = mock(Chain::class.java)
-        val model = formatter.format(
-            execution.copy(status = Status.REFUNDED, refundAmount = BigDecimal.TEN),
-            mapOf("hub" to hub, "bittensor" to bittensor),
-        )
-        val transactions = model.rows.mapNotNull { it.action as? Action.External }
-            .filter { it.type is ExternalActions.Type.Extrinsic }
+        val chains = mapOf("hub" to hub, "bittensor" to bittensor)
+        val completed = formatter.format(execution.copy(status = Status.COMPLETED), chains)
+        val refunded = formatter.format(execution.copy(status = Status.REFUNDED, refundAmount = BigDecimal.TEN), chains)
 
-        assertEquals(listOf(hub, hub, bittensor, hub), transactions.map { it.chain })
-        assertEquals(listOf("signed-hash", "provider-deposit-hash", "payout-hash", "refund-hash"), transactions.map { it.type.primaryValue })
-        assertEquals("10", model.rows.single { it.title == R.string.swap_history_refund }.value)
+        assertEquals(
+            listOf(
+                R.string.swap_external_exchange_id,
+                R.string.swap_history_deposit_address,
+                R.string.common_transaction_id,
+                R.string.swap_history_payout_transaction,
+            ),
+            completed.rows.map { it.title },
+        )
+        val transactions = completed.rows.mapNotNull { it.action as? Action.External }.filter { it.type is ExternalActions.Type.Extrinsic }
+        assertEquals(listOf(hub, bittensor), transactions.map { it.chain })
+        assertEquals(listOf("signed-hash", "payout-hash"), transactions.map { it.type.primaryValue })
+        val refund = refunded.rows.single { it.title == R.string.swap_history_refund_transaction }.action as Action.External
+        assertEquals(hub, refund.chain)
+        assertEquals("refund-hash", refund.type.primaryValue)
     }
 
     @Test
@@ -146,7 +134,6 @@ class ExternalSwapDetailsFormatterTest {
 
             assertEquals("https://support.changenow.io/hc/en-us/requests/new", model.support?.url)
             assertEquals("exchange-id", exchangeId.value)
-            assertEquals(historyFormatter.status(execution.copy(status = status).toHistoryStatus()), model.status)
         }
     }
 
@@ -220,7 +207,7 @@ class ExternalSwapDetailsFormatterTest {
 
         assertEquals(R.string.swap_order_deposit_unknown.toString(), model.warning)
         assertEquals(null, model.stages.first().subtitle)
-        val transaction = model.rows.single { it.title == R.string.swap_history_deposit_transaction }.action as Action.Copy
+        val transaction = model.rows.single { it.title == R.string.common_transaction_id }.action as Action.Copy
         assertEquals("signed-hash", transaction.value)
     }
 

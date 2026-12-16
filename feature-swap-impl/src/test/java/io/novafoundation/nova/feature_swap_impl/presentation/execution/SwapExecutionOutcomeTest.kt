@@ -16,6 +16,9 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgres
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.withTransaction
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.withFailure
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.withRecovered
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
+import java.math.BigInteger
 import io.novafoundation.nova.test_shared.whenever
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertNull
@@ -91,6 +94,39 @@ class SwapExecutionOutcomeTest {
         assertNull(next.transactionChainId)
         assertNull(next.transactionHash)
         assertNull(next.reason)
+    }
+
+    @Test
+    fun `recovered outcomes retain transaction identity and only an applicable saved reason`() {
+        val execution = SwapStepExecution(
+            chainId = "origin",
+            createdAt = 12,
+            signedHash = "recovered-hash",
+            blockHash = "block",
+            state = SwapStepExecution.State.Failed,
+        )
+        val saved = SwapExecutionSavedState(
+            status = Status.FAILED,
+            stepIndex = 1,
+            at = 42,
+            reason = "Decoded dispatch failure",
+            transactionChainId = execution.chainId,
+            transactionHash = execution.signedHash,
+        )
+        val rejected = SwapExecutionProgress.Recovered.Rejected(stepIndex = 1, execution = execution)
+        assertEquals(saved, saved.withRecovered(rejected))
+        assertNull(saved.copy(transactionHash = "different").withRecovered(rejected).reason)
+        assertNull(saved.copy(stepIndex = 0).withRecovered(rejected).reason)
+
+        val delivered = execution.copy(state = SwapStepExecution.State.DeliveryFailed)
+        val recovery = saved.withRecovered(SwapExecutionProgress.Recovered.DeliveryFailed(stepIndex = 1, execution = delivered))
+        assertEquals(Status.DELIVERY_FAILED, recovery.status)
+        assertEquals(42L, recovery.at)
+        assertEquals(execution.signedHash, recovery.transactionHash)
+        assertNull(recovery.reason)
+
+        val completed = execution.copy(state = SwapStepExecution.State.Completed(BigInteger.TEN))
+        assertEquals(Status.COMPLETED, saved.withRecovered(SwapExecutionProgress.Recovered.Completed(stepIndex = 1, execution = completed)).status)
     }
 
     private suspend fun saveFailure(error: Throwable, transaction: SwapSubmittedTransaction? = null): SwapExecutionSavedState {

@@ -12,9 +12,13 @@ import io.novafoundation.nova.feature_swap_impl.data.mapSwapStepsToLocal
 import io.novafoundation.nova.feature_swap_impl.data.mapSwapStepsToCreateParams
 import io.novafoundation.nova.feature_swap_impl.domain.history.CreateSwapHistoryEntryParams
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationFeeDisplayData.SwapFeeType
+import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import java.math.BigDecimal
+import java.math.BigInteger
+import io.novafoundation.nova.core_db.model.SwapFeeLocal
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.core_db.model.SwapExchangerAOrderLinkLocal
@@ -23,13 +27,16 @@ import io.novafoundation.nova.core_db.model.SwapLocal
 import io.novafoundation.nova.core_db.model.SwapStepLocal
 import io.novafoundation.nova.core_db.model.SwapWithDetails
 import io.novafoundation.nova.feature_swap_impl.data.SwapSource
+import io.novafoundation.nova.feature_swap_impl.data.fees.SwapPaidFeeSource
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
+import io.novafoundation.nova.feature_swap_impl.domain.history.repeatParams
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
 import io.novafoundation.nova.test_shared.whenever
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -48,7 +55,10 @@ import kotlinx.coroutines.test.runCurrent
 import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
+import io.novafoundation.nova.core_db.model.SwapStepStatusJoin
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SwapHistoryRepositoryTest {
 
     private val swapSource = mock(SwapSource::class.java)
@@ -59,10 +69,42 @@ class SwapHistoryRepositoryTest {
 
     private val chains = MutableStateFlow<Map<ChainId, Chain>>(emptyMap())
 
-    private val repository = SwapHistoryRepository(swapSource = swapSource, orderRepository = orderRepository, chainRegistry = chainRegistry)
+    private val paidFeeSource = mock(SwapPaidFeeSource::class.java)
+
+    private val repository = SwapHistoryRepository(
+        swapSource = swapSource,
+        orderRepository = orderRepository,
+        chainRegistry = chainRegistry,
+        paidFeeSource = paidFeeSource,
+    )
 
     init {
         whenever(chainRegistry.chainsById).thenReturn(chains)
+    }
+
+    @Test
+    fun `activity reads only the selected wallet status projection and suppresses repeated values`() = runTest {
+        val projection = SwapStepStatusJoin(
+            swapId = "swap", position = 0, type = SwapStepLocal.Type.ON_CHAIN,
+            executionState = SwapStepExecutionLocal.State.SIGNING, orderAttemptId = null,
+            createdOrderId = null, blockReason = null, submissionState = null, providerState = null, depositClosed = null,
+        )
+        val statuses = MutableStateFlow(listOf(projection))
+        whenever(swapSource.observeStepStatuses(7)).thenReturn(statuses)
+        val values = mutableListOf<Boolean>()
+        val collection = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.observeHasActiveSwap(7).collect { values.add(it) }
+        }
+
+        statuses.value = listOf(projection.copy(executionState = SwapStepExecutionLocal.State.AWAITING_EXECUTION))
+        statuses.value = listOf(projection.copy(executionState = SwapStepExecutionLocal.State.COMPLETED))
+        statuses.value = emptyList()
+        runCurrent()
+
+        assertEquals(listOf(true, false), values)
+        verify(swapSource).observeStepStatuses(7)
+        verifyNoInteractions(orderRepository, chainRegistry)
+        collection.cancel()
     }
 
     @Test
@@ -83,6 +125,9 @@ class SwapHistoryRepositoryTest {
 
         assertEquals(SwapHistoryItemId(7, "swap"), snapshot.records.single().id)
         assertEquals(SwapHistoryRecord.Status.NOT_STARTED, snapshot.records.single().status)
+        assertNull(snapshot.records.single().steps.single().estimatedAmountInPlanks)
+        assertNull(snapshot.records.single().steps.single().estimatedAmountOutPlanks)
+        assertTrue(snapshot.records.single().steps.single().networkFees.isEmpty())
         assertEquals(emptySet<OrderAttemptKey>(), snapshot.orderKeys)
     }
 
@@ -136,6 +181,36 @@ class SwapHistoryRepositoryTest {
         assertNull(repository.observeDetails(8, "swap").first())
         verify(swapSource).observeSwap(7, "swap")
         verify(swapSource).observeSwap(8, "swap")
+    }
+
+    @Test
+    fun `history and reopened details retain the last confirmed amount and side for repeating`() = runTest {
+        val original = savedSwap()
+        val assetIn = createHistoryAsset(id = FullChainAssetId(chainId = "pay", assetId = 0), symbol = "IN", precision = 6)
+        val assetOut = createHistoryAsset(id = FullChainAssetId(chainId = "pay", assetId = 1), symbol = "OUT", precision = 12)
+        val chain = mock(Chain::class.java)
+        whenever(chain.assetsById).thenReturn(mapOf(0 to requireNotNull(assetIn.chainAsset), 1 to requireNotNull(assetOut.chainAsset)))
+        chains.value = mapOf("pay" to chain)
+        val completed = original.steps.single().copy(execution = savedExecution("complete"))
+        val records = MutableStateFlow<SwapWithDetails?>(null)
+        whenever(swapSource.observeSwap(7, "swap")).thenReturn(records)
+        for (specifiedIn in listOf(true, false)) {
+            for (confirmedAmount in listOf("10", "8")) {
+                val terms = original.swap.copy(requestedAmount = confirmedAmount, specifiedIn = specifiedIn)
+                val saved = SwapWithDetails(swap = terms, steps = listOf(completed), orderLinks = emptyList())
+                records.value = saved
+                whenever(swapSource.observeHistory(7)).thenReturn(flowOf(listOf(saved)))
+
+                val details = requireNotNull(repository.observeDetails(7, "swap").first())
+                assertEquals(details, repository.observeHistory(7).first().records.single())
+                assertEquals(BigDecimal(confirmedAmount), details.requestedAmount)
+                assertEquals(if (specifiedIn) SwapDirection.SPECIFIED_IN else SwapDirection.SPECIFIED_OUT, details.direction)
+                val repeat = requireNotNull(details.repeatParams())
+                val precision = if (specifiedIn) 6 else 12
+                assertEquals(BigDecimal(confirmedAmount).movePointRight(precision).toBigInteger(), repeat.specifiedAmountPlanks)
+                assertEquals(details.direction, repeat.direction)
+            }
+        }
     }
 
     @Test
@@ -205,6 +280,8 @@ class SwapHistoryRepositoryTest {
                 segmentIndex = if (index == 2) 1 else 0,
                 simulation = if (index == 2) ChangeNowSimulation.ON_HOLD else ChangeNowSimulation.DISABLED,
                 position = index,
+                estimatedAmountInPlanks = BigInteger.valueOf(1000).takeIf { index != 1 },
+                estimatedAmountOutPlanks = BigInteger.valueOf(2000).takeIf { index != 0 },
             )
         }
         val params = CreateSwapHistoryEntryParams(
@@ -222,6 +299,252 @@ class SwapHistoryRepositoryTest {
         assertEquals(ChangeNowSimulation.ON_HOLD, stored.last().route.single().simulationScenario)
         assertEquals(steps, mapSwapStepsToCreateParams(stored.reversed()))
     }
+
+    @Test
+    fun `a batch and an external step retain separate planned net amounts and network fees`() = runTest {
+        val original = savedSwap()
+        val batch = original.steps.single().copy(
+            route = listOf(
+                edge(0).copy(estimatedAmountInPlanks = "1000"),
+                edge(1).copy(estimatedAmountOutPlanks = "2000"),
+            ),
+        )
+        val external = SwapStepLocal(
+            swapId = "swap",
+            id = "2",
+            position = 1,
+            type = SwapStepLocal.Type.EXCHANGER_A,
+            route = listOf(
+                edge(2).copy(
+                    exchangeType = SwapExchangeTypeLocal.EXCHANGER_A,
+                    estimatedAmountInPlanks = "2000",
+                    estimatedAmountOutPlanks = "3000",
+                )
+            ),
+        )
+        val confirmedFees = listOf(
+            routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.SUBMISSION, amount = "2"),
+            routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.PAID_BY_ACCOUNT, amount = "3"),
+            routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.PAID_FROM_AMOUNT, amount = "4"),
+            routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.SERVICE_COMMISSION, amount = "99"),
+            routeFee(segmentIndex = 1, kind = SwapFeeLocal.Kind.SUBMISSION, amount = "5"),
+        )
+        val swap = original.swap.copy(confirmedFees = confirmedFees)
+        val saved = MutableStateFlow(SwapWithDetails(swap = swap, steps = listOf(batch, external), orderLinks = emptyList()))
+        whenever(swapSource.observeSwap(7, "swap")).thenReturn(saved)
+        val pending = requireNotNull(repository.observeDetails(7, "swap").first())
+
+        assertEquals(BigInteger.valueOf(1000), pending.steps.first().estimatedAmountInPlanks)
+        assertEquals(BigInteger.valueOf(2000), pending.steps.first().estimatedAmountOutPlanks)
+        assertEquals(
+            listOf(historyFee(type = SwapFeeType.NETWORK, amount = 2), historyFee(type = SwapFeeType.CROSS_CHAIN, amount = 7)),
+            pending.steps.first().networkFees,
+        )
+        assertEquals(BigInteger.valueOf(2000), pending.steps.last().estimatedAmountInPlanks)
+        assertEquals(BigInteger.valueOf(3000), pending.steps.last().estimatedAmountOutPlanks)
+        assertEquals(listOf(historyFee(type = SwapFeeType.NETWORK, amount = 5)), pending.steps.last().networkFees)
+        assertEquals(BigInteger.valueOf(2), pending.submissionFees[0]?.amount)
+        assertEquals(BigInteger.valueOf(5), pending.submissionFees[1]?.amount)
+    }
+
+    @Test
+    fun `signing and cancellation never replace net route estimates with gross limits`() = runTest {
+        val original = savedSwap()
+        val swap = original.swap
+        val batch = original.steps.single().copy(
+            route = listOf(edge(0).copy(estimatedAmountInPlanks = "1000"), edge(1).copy(estimatedAmountOutPlanks = "2000")),
+        )
+        val next = SwapStepLocal(swapId = "swap", id = "2", position = 1, type = SwapStepLocal.Type.ON_CHAIN, route = listOf(edge(2)))
+        val saved = MutableStateFlow(SwapWithDetails(swap = swap, steps = listOf(batch, next), orderLinks = emptyList()))
+        whenever(swapSource.observeSwap(7, "swap")).thenReturn(saved)
+        val output = createHistoryAsset(id = FullChainAssetId(chainId = "pay", assetId = 2), symbol = "OUT", precision = 2)
+        val chain = mock(Chain::class.java)
+        whenever(chain.assetsById).thenReturn(mapOf(2 to requireNotNull(output.chainAsset)))
+        chains.value = mapOf("pay" to chain)
+        val execution = savedExecution("started").copy(
+            state = SwapStepExecutionLocal.State.SIGNING,
+            amountInPlanks = "1100",
+            estimatedAmountOutPlanks = "2099",
+            confirmedFees = listOf(
+                routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.SUBMISSION, amount = "7"),
+                routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.SERVICE_COMMISSION, amount = "99"),
+            ),
+            signedHash = null,
+            blockHash = null,
+            receivedAmountInPlanks = null,
+        )
+
+        for (state in listOf(SwapStepExecutionLocal.State.SIGNING, SwapStepExecutionLocal.State.NOT_SUBMITTED)) {
+            val started = batch.copy(execution = execution.copy(state = state))
+            saved.value = SwapWithDetails(swap = swap, steps = listOf(started, next), orderLinks = emptyList())
+            val record = requireNotNull(repository.observeDetails(7, "swap").first())
+            assertEquals(BigInteger.valueOf(1000), record.steps.first().estimatedAmountInPlanks)
+            assertEquals(SwapHistoryReceive.Estimated(BigDecimal("20.00")), record.stepReceive(0))
+            assertEquals(listOf(historyFee(type = SwapFeeType.NETWORK, amount = 7)), record.steps.first().networkFees)
+        }
+
+        val older = batch.copy(route = listOf(edge(0), edge(1)), execution = execution)
+        saved.value = SwapWithDetails(swap = swap, steps = listOf(older, next), orderLinks = emptyList())
+        val olderRecord = requireNotNull(repository.observeDetails(7, "swap").first())
+        assertEquals(SwapHistoryReceive.Unknown, olderRecord.stepReceive(0))
+    }
+
+    @Test
+    fun `cross-chain fees retain execution before delivery and distinguish full asset IDs`() = runTest {
+        val original = savedSwap()
+        val executionAsset = AssetAndChainId(chainId = "destination", assetId = 0)
+        val deliveryAsset = AssetAndChainId(chainId = "pay", assetId = 1)
+        val fees = listOf(
+            routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.PAID_BY_ACCOUNT, amount = "3"),
+            routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.PAID_BY_ACCOUNT, amount = "4").copy(asset = deliveryAsset),
+            routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.PAID_FROM_AMOUNT, amount = "5").copy(asset = executionAsset),
+            routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.SUBMISSION, amount = "2"),
+            routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.SUBMISSION, amount = "7"),
+            routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.PAID_FROM_AMOUNT, amount = "6").copy(asset = executionAsset),
+            routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.SERVICE_COMMISSION, amount = "99"),
+        )
+        val saved = SwapWithDetails(swap = original.swap.copy(confirmedFees = fees), steps = original.steps, orderLinks = emptyList())
+        whenever(swapSource.observeSwap(7, "swap")).thenReturn(flowOf(saved))
+
+        val record = requireNotNull(repository.observeDetails(7, "swap").first())
+
+        assertEquals(
+            listOf(
+                historyFee(type = SwapFeeType.NETWORK, amount = 9),
+                historyFee(type = SwapFeeType.CROSS_CHAIN, amount = 11, chainId = "destination"),
+                historyFee(type = SwapFeeType.CROSS_CHAIN, amount = 3),
+                historyFee(type = SwapFeeType.CROSS_CHAIN, amount = 4, assetId = 1),
+            ),
+            record.steps.single().networkFees,
+        )
+    }
+
+    @Test
+    fun `execution fees override only their step and empty execution fees fall back to saved confirmation`() = runTest {
+        val original = savedSwap()
+        val savedFees = listOf(
+            routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.SUBMISSION, amount = "2"),
+            routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.PAID_FROM_AMOUNT, amount = "3"),
+            routeFee(segmentIndex = 1, kind = SwapFeeLocal.Kind.SUBMISSION, amount = "4"),
+        )
+        val first = original.steps.single().copy(
+            execution = savedExecution("first").copy(
+                confirmedFees = listOf(
+                    routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.SUBMISSION, amount = "5"),
+                    routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.PAID_FROM_AMOUNT, amount = "6"),
+                    routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.SERVICE_COMMISSION, amount = "99"),
+                    routeFee(segmentIndex = 1, kind = SwapFeeLocal.Kind.SUBMISSION, amount = "88"),
+                ),
+            ),
+        )
+        val second = first.copy(id = "1", position = 1, route = listOf(edge(1)), execution = savedExecution("second"))
+        val swap = original.swap.copy(confirmedFees = savedFees)
+        val saved = MutableStateFlow(SwapWithDetails(swap = swap, steps = listOf(second, first), orderLinks = emptyList()))
+        whenever(swapSource.observeSwap(7, "swap")).thenReturn(saved)
+
+        val record = requireNotNull(repository.observeDetails(7, "swap").first())
+
+        assertEquals(
+            listOf(historyFee(type = SwapFeeType.NETWORK, amount = 5), historyFee(type = SwapFeeType.CROSS_CHAIN, amount = 6)),
+            record.steps.first().networkFees,
+        )
+        assertEquals(listOf(historyFee(type = SwapFeeType.NETWORK, amount = 4)), record.steps.last().networkFees)
+        assertEquals(BigInteger.valueOf(2), record.submissionFees[0]?.amount)
+        assertEquals(BigInteger.valueOf(4), record.submissionFees[1]?.amount)
+
+        val unrelatedFees = listOf(routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.SUBMISSION, amount = "88"))
+        val commissionOnly = listOf(routeFee(segmentIndex = 1, kind = SwapFeeLocal.Kind.SERVICE_COMMISSION, amount = "99"))
+        for (executionFees in listOf(unrelatedFees, commissionOnly)) {
+            val execution = savedExecution("second").copy(confirmedFees = executionFees)
+            saved.value = SwapWithDetails(swap = swap, steps = listOf(first, second.copy(execution = execution)), orderLinks = emptyList())
+            val updated = requireNotNull(repository.observeDetails(7, "swap").first())
+            assertEquals(listOf(historyFee(type = SwapFeeType.NETWORK, amount = 4)), updated.steps.last().networkFees)
+        }
+    }
+
+    @Test
+    fun `payment replaces only the matching execution fee and preserves continuation terms`() = runTest {
+        val original = savedSwap()
+        val estimate = routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.SUBMISSION, amount = "19")
+        val execution = savedExecution("batch").copy(confirmedFees = listOf(estimate.copy(amountInPlanks = "17")))
+        val step = original.steps.single().copy(execution = execution)
+        val paid = estimate.copy(payment = SwapFeeLocal.Payment(transactionHash = "hash-batch", amountInPlanks = "7"))
+        val swap = original.swap.copy(confirmedFees = listOf(estimate))
+        val saved = MutableStateFlow(SwapWithDetails(swap = swap, steps = listOf(step), orderLinks = emptyList()))
+        whenever(swapSource.observeSwap(7, "swap")).thenReturn(saved)
+        whenever(swapSource.findSwap("swap")).thenReturn(saved.value)
+        whenever(paidFeeSource.paidFees(step, swap.confirmedFees, null)).thenReturn(listOf(paid))
+
+        val before = requireNotNull(repository.observeDetails(7, "swap").first())
+        assertEquals(listOf(historyFee(type = SwapFeeType.NETWORK, amount = 17)), before.steps.single().networkFees)
+        repository.refreshPaidFees(before, listOf(0))
+        verify(swapSource).recordPaidFees(7, "swap", listOf(paid))
+
+        val settled = swap.copy(confirmedFees = listOf(paid))
+        saved.value = SwapWithDetails(swap = settled, steps = listOf(step), orderLinks = emptyList())
+        val after = requireNotNull(repository.observeDetails(7, "swap").first())
+        val actual = historyFee(type = SwapFeeType.NETWORK, amount = 7).copy(isEstimated = false)
+        assertEquals(listOf(actual), after.steps.single().networkFees)
+        assertEquals(BigInteger.valueOf(19), after.submissionFees[0]?.amount)
+
+        val other = step.copy(execution = execution.copy(signedHash = "other"))
+        saved.value = SwapWithDetails(swap = settled, steps = listOf(other), orderLinks = emptyList())
+        assertEquals(before.steps.single().networkFees, repository.observeDetails(7, "swap").first()?.steps?.single()?.networkFees)
+    }
+
+    @Test
+    fun `a missing receipt cannot discard a proven fee from another step`() = runTest {
+        val original = savedSwap()
+        val first = original.steps.single().copy(execution = savedExecution("first"))
+        val second = first.copy(id = "1", position = 1, execution = savedExecution("second"))
+        val estimate = routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.SUBMISSION, amount = "2")
+        val swap = original.swap.copy(confirmedFees = listOf(estimate, estimate.copy(segmentIndex = 1)))
+        val saved = SwapWithDetails(swap = swap, steps = listOf(first, second), orderLinks = emptyList())
+        val paid = estimate.copy(payment = SwapFeeLocal.Payment(transactionHash = "hash-first", amountInPlanks = "1"))
+        whenever(swapSource.findSwap("swap")).thenReturn(saved)
+        whenever(swapSource.observeSwap(7, "swap")).thenReturn(flowOf(saved))
+        whenever(paidFeeSource.paidFees(first, swap.confirmedFees, null)).thenReturn(listOf(paid))
+        whenever(paidFeeSource.paidFees(second, swap.confirmedFees, null)).thenReturn(emptyList())
+        val record = requireNotNull(repository.observeDetails(7, "swap").first())
+
+        repository.refreshPaidFees(record, listOf(0, 1))
+
+        verify(swapSource).recordPaidFees(7, "swap", listOf(paid))
+    }
+
+    @Test
+    fun `mixed cross-chain amounts in the same asset remain estimated until both are known`() = runTest {
+        val original = savedSwap()
+        val step = original.steps.single().copy(execution = savedExecution("batch"))
+        val payment = SwapFeeLocal.Payment(transactionHash = "hash-batch", amountInPlanks = "7")
+        val delivery = routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.PAID_BY_ACCOUNT, amount = "12").copy(payment = payment)
+        val execution = routeFee(segmentIndex = 0, kind = SwapFeeLocal.Kind.PAID_FROM_AMOUNT, amount = "4")
+        val swap = original.swap.copy(confirmedFees = listOf(delivery, execution))
+        val saved = MutableStateFlow(SwapWithDetails(swap = swap, steps = listOf(step), orderLinks = emptyList()))
+        whenever(swapSource.observeSwap(7, "swap")).thenReturn(saved)
+
+        val partial = requireNotNull(repository.observeDetails(7, "swap").first())
+        assertEquals(listOf(historyFee(type = SwapFeeType.CROSS_CHAIN, amount = 11)), partial.steps.single().networkFees)
+
+        val settled = swap.copy(confirmedFees = listOf(delivery, execution.copy(payment = payment.copy(amountInPlanks = "0"))))
+        saved.value = SwapWithDetails(swap = settled, steps = listOf(step), orderLinks = emptyList())
+        val full = requireNotNull(repository.observeDetails(7, "swap").first())
+        assertEquals(listOf(historyFee(type = SwapFeeType.CROSS_CHAIN, amount = 7).copy(isEstimated = false)), full.steps.single().networkFees)
+    }
+
+    private fun historyFee(type: SwapFeeType, amount: Long, chainId: String = "pay", assetId: Int = 0) = SwapHistoryStep.NetworkFee(
+        type = type,
+        amount = FullChainAssetId(chainId = chainId, assetId = assetId).withAmount(BigInteger.valueOf(amount)),
+    )
+
+    private fun routeFee(segmentIndex: Int, kind: SwapFeeLocal.Kind, amount: String) = SwapFeeLocal(
+        segmentIndex = segmentIndex,
+        asset = AssetAndChainId(chainId = "pay", assetId = 0),
+        amountInPlanks = amount,
+        kind = kind,
+        executingAccount = null,
+        signingAccount = null,
+    )
 
     @Test
     fun `history resolves metadata reactively without dropping records for missing assets`() = runTest {

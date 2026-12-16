@@ -10,10 +10,13 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 import io.novafoundation.nova.core_db.model.SwapExchangeTypeLocal
 import io.novafoundation.nova.core_db.model.SwapStepLocal
 import io.novafoundation.nova.core_db.model.SwapWithDetails
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationFeeDisplayData.SwapFeeType
 import io.novafoundation.nova.feature_swap_impl.domain.history.CreateSwapHistoryEntryParams
+import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 
 @Throws(IllegalStateException::class)
@@ -25,6 +28,12 @@ fun mapSwapHistoryRecordFromLocal(
     val steps = saved.steps.sortedBy { it.position }.map { step ->
         val route = step.route.map { mapSwapHistoryRouteEdgeFromLocal(it, chains) }
         val orders = orderAttemptsByStep[step.id].orEmpty()
+        // Execution limits are gross. Only the confirmed net flow represents the estimate shown to the user.
+        val amountIn = step.route.first().estimatedAmountInPlanks?.toBigInteger()
+        val amountOut = step.route.last().estimatedAmountOutPlanks?.toBigInteger()
+        val order = orders.maxByOrNull { it.attemptIndex }?.state as? ExternalSwapHistoryState.Created
+        val signedHash = step.execution?.signedHash ?: order?.execution?.signedHash
+        val networkFees = mapSwapHistoryNetworkFees(step, saved.swap.confirmedFees, signedHash)
         when (step.type) {
             SwapStepLocal.Type.EXCHANGER_A -> {
                 check(route.size == 1 && step.execution == null) { "An external order must have its own execution step" }
@@ -32,11 +41,20 @@ fun mapSwapHistoryRecordFromLocal(
                     route = route,
                     attempts = orders.sortedBy { it.attemptIndex },
                     simulation = step.route.single().simulationScenario ?: ChangeNowSimulation.DISABLED,
+                    estimatedAmountInPlanks = amountIn,
+                    estimatedAmountOutPlanks = amountOut,
+                    networkFees = networkFees,
                 )
             }
             SwapStepLocal.Type.ON_CHAIN -> {
                 check(orders.isEmpty()) { "An on-chain step cannot contain external orders" }
-                SwapHistoryStep.OnChain(route = route, execution = step.execution?.let(::mapSwapStepExecutionFromLocal))
+                SwapHistoryStep.OnChain(
+                    route = route,
+                    execution = step.execution?.let(::mapSwapStepExecutionFromLocal),
+                    estimatedAmountInPlanks = amountIn,
+                    estimatedAmountOutPlanks = amountOut,
+                    networkFees = networkFees,
+                )
             }
         }
     }
@@ -44,6 +62,8 @@ fun mapSwapHistoryRecordFromLocal(
         id = SwapHistoryItemId(metaAccountId = saved.swap.metaId, swapId = saved.swap.id),
         amountIn = saved.swap.amountIn.toBigDecimal(),
         estimatedAmountOut = saved.swap.estimatedAmountOut.toBigDecimal(),
+        requestedAmount = saved.swap.requestedAmount.toBigDecimal(),
+        direction = if (saved.swap.specifiedIn) SwapDirection.SPECIFIED_IN else SwapDirection.SPECIFIED_OUT,
         createdAt = saved.swap.createdAt,
         slippage = saved.swap.slippage,
         submissionFees = saved.swap.confirmedFees.filter { it.kind == SwapFeeLocal.Kind.SUBMISSION }
@@ -62,6 +82,8 @@ fun mapSwapStepsToLocal(params: CreateSwapHistoryEntryParams): List<SwapStepLoca
                 assetOut = mapSwapRouteAssetToLocal(edge.assetOut),
                 poolId = edge.poolId,
                 simulationScenario = edge.simulation.takeUnless { it == ChangeNowSimulation.DISABLED },
+                estimatedAmountInPlanks = edge.estimatedAmountInPlanks?.toString(),
+                estimatedAmountOutPlanks = edge.estimatedAmountOutPlanks?.toString(),
             )
         }
         val type = if (route.any { it.exchangeType == SwapExchangeTypeLocal.EXCHANGER_A }) {
@@ -89,9 +111,42 @@ fun mapSwapStepsToCreateParams(steps: List<SwapStepLocal>): List<CreateSwapHisto
                 segmentIndex = step.position,
                 position = edgePosition,
                 simulation = edge.simulationScenario ?: ChangeNowSimulation.DISABLED,
+                estimatedAmountInPlanks = edge.estimatedAmountInPlanks?.toBigInteger(),
+                estimatedAmountOutPlanks = edge.estimatedAmountOutPlanks?.toBigInteger(),
             )
         }
     }
+}
+
+private fun List<SwapFeeLocal>.filterNetworkFees(segmentIndex: Int): List<SwapFeeLocal> =
+    filter { it.segmentIndex == segmentIndex && it.kind != SwapFeeLocal.Kind.SERVICE_COMMISSION }
+
+private fun mapSwapHistoryNetworkFees(
+    step: SwapStepLocal,
+    confirmedFees: List<SwapFeeLocal>,
+    signedHash: String?,
+): List<SwapHistoryStep.NetworkFee> {
+    val saved = confirmedFees.filterNetworkFees(step.position)
+    val executionFees = step.execution?.confirmedFees.orEmpty().filterNetworkFees(step.position)
+    val fees = executionFees.ifEmpty { saved }.map { fee ->
+        val payment = saved.singleOrNull { it.kind == fee.kind && it.asset == fee.asset }?.payment
+        fee.copy(payment = payment?.takeIf { it.transactionHash == signedHash })
+    }
+
+    // Match confirmation: submission first, then execution before delivery within the cross-chain component.
+    val orderedKinds = listOf(SwapFeeLocal.Kind.SUBMISSION, SwapFeeLocal.Kind.PAID_FROM_AMOUNT, SwapFeeLocal.Kind.PAID_BY_ACCOUNT)
+    return orderedKinds.flatMap { kind -> fees.filter { it.kind == kind } }
+        .groupBy { if (it.kind == SwapFeeLocal.Kind.SUBMISSION) SwapFeeType.NETWORK else SwapFeeType.CROSS_CHAIN }
+        .flatMap { (type, componentFees) ->
+            componentFees.groupBy { it.asset }.map { (asset, assetFees) ->
+                val amount = assetFees.sumOf { (it.payment?.amountInPlanks ?: it.amountInPlanks).toBigInteger() }
+                SwapHistoryStep.NetworkFee(
+                    type = type,
+                    amount = mapSwapRouteAssetToCreateParams(asset).withAmount(amount),
+                    isEstimated = assetFees.any { it.payment == null },
+                )
+            }
+        }
 }
 
 private fun mapSwapRouteAssetToLocal(asset: FullChainAssetId) = AssetAndChainId(chainId = asset.chainId, assetId = asset.assetId)

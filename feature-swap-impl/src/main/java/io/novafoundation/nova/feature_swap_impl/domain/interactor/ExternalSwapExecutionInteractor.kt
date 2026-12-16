@@ -21,6 +21,9 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.DelayedSwapDepositEx
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrderInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrderState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
@@ -28,10 +31,10 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgres
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress.Deposit
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapSession
+import io.novafoundation.nova.feature_swap_impl.domain.swap.estimatedDepositTime
 import io.novafoundation.nova.feature_swap_impl.domain.swap.WatchOnlySwapOrderException
 import io.novafoundation.nova.feature_swap_impl.domain.swap.reviewedSwapLimit
 import io.novafoundation.nova.runtime.repository.ChainStateRepository
-import io.novafoundation.nova.runtime.repository.expectedBlockTime
 import io.novasama.substrate_sdk_android.wsrpc.exception.RpcException
 import java.io.IOException
 import javax.inject.Inject
@@ -56,7 +59,11 @@ internal class ExternalSwapExecutionInteractor @Inject constructor(
 
     fun restoreProgress(metaAccountId: Long, visible: Flow<Boolean>): Flow<SwapExecutionProgress> = flow {
         val order = orderState(metaAccountId).first()
-        emitOrderProgress(metaAccountId, order, visible, recovering = true)
+        if (order == ExternalSwapOrderState.NotStarted) {
+            emitAll(observeUnstartedOrderWhileVisible(metaAccountId, visible))
+        } else {
+            emitOrderProgress(metaAccountId, order, visible, recovering = true)
+        }
     }
 
     fun executeDeposit(
@@ -182,16 +189,95 @@ internal class ExternalSwapExecutionInteractor @Inject constructor(
         return SwapExecutionProgress.ReviewOrder(id = id, reason = reason)
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeUnstartedOrderWhileVisible(metaAccountId: Long, visible: Flow<Boolean>): Flow<SwapExecutionProgress> {
+        val key = OrderAttemptKey(metaAccountId = metaAccountId, attemptId = session.orderAttemptId)
+        return observeHistoryWhileVisible(
+            metaAccountId = metaAccountId,
+            visible = visible
+        ) { record ->
+            if (!record.matchesRestoredAttempt(key)) {
+                emit(SwapExecutionProgress.OrderMissing)
+                return@observeHistoryWhileVisible
+            }
+            when (val route = continuationInteractor.remainingRoute(record)) {
+                is SwapRemainingRoute.Available -> {
+                    val pending = record.latestOrderAttempt?.state == ExternalSwapHistoryState.CreationPending
+                    val reason = if (pending) Remaining.Reason.CREATION_UNKNOWN else Remaining.Reason.REVIEW
+                    emit(Remaining(route = route, reason = reason))
+                }
+                SwapRemainingRoute.Unavailable -> {
+                    if (record.externalExecution != null) {
+                        emitOrderUpdate(record)
+                    } else {
+                        emit(record.restoredOnChainProgress())
+                    }
+                }
+            }
+        }
+    }
+
+    private fun SwapHistoryRecord.matchesRestoredAttempt(key: OrderAttemptKey): Boolean {
+        val attempt = latestOrderAttempt ?: return true
+        if (attempt.key == key) return true
+        val start = session.start as? SwapSession.Start.Continue ?: return false
+        val interrupted = start.order as? SwapSession.Order.Interrupted ?: return false
+        return attempt.key == key.copy(attemptId = interrupted.previousAttemptId) && attempt.state == ExternalSwapHistoryState.CreationPending
+    }
+
+    private fun SwapHistoryRecord.restoredOnChainProgress(): SwapExecutionProgress {
+        val firstStep = when (val start = session.start) {
+            SwapSession.Start.New -> 0
+            is SwapSession.Start.Continue -> start.firstStep
+        }
+        if (firstStep !in steps.indices) return SwapExecutionProgress.RestoreCheckpoint
+        if (steps.take(firstStep).any { it.status != SwapHistoryRecord.Status.COMPLETED }) return SwapExecutionProgress.RestoreCheckpoint
+
+        for (index in firstStep..steps.lastIndex) {
+            val step = steps[index] as? SwapHistoryStep.OnChain ?: return SwapExecutionProgress.RestoreCheckpoint
+            val execution = step.execution ?: return SwapExecutionProgress.RestoreCheckpoint
+            if (execution.signedHash == null || execution.chainId != step.assetIn.id.chainId) return SwapExecutionProgress.RestoreCheckpoint
+            val localIndex = index - firstStep
+            when (execution.state) {
+                SwapStepExecution.State.Failed -> return SwapExecutionProgress.Recovered.Rejected(stepIndex = localIndex, execution = execution)
+                SwapStepExecution.State.DeliveryFailed -> return SwapExecutionProgress.Recovered.DeliveryFailed(stepIndex = localIndex, execution = execution)
+                is SwapStepExecution.State.Completed -> {
+                    if (index == steps.lastIndex) return SwapExecutionProgress.Recovered.Completed(stepIndex = localIndex, execution = execution)
+                }
+                SwapStepExecution.State.Signing, SwapStepExecution.State.NotSubmitted, SwapStepExecution.State.SubmissionUnknown,
+                SwapStepExecution.State.AwaitingExecution, SwapStepExecution.State.OriginExecuted -> return SwapExecutionProgress.RestoreCheckpoint
+            }
+        }
+        return SwapExecutionProgress.RestoreCheckpoint
+    }
+
     private fun observeOrderWhileVisible(key: OrderAttemptKey, visible: Flow<Boolean>): Flow<SwapExecutionProgress> {
+        return observeHistoryWhileVisible(
+            metaAccountId = key.metaAccountId,
+            visible = visible
+        ) { record ->
+            if (record.latestOrderAttempt?.key == key && record.externalExecution != null) {
+                emitOrderUpdate(record)
+            } else {
+                emit(SwapExecutionProgress.OrderMissing)
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeHistoryWhileVisible(
+        metaAccountId: Long,
+        visible: Flow<Boolean>,
+        onRecord: suspend FlowCollector<SwapExecutionProgress>.(SwapHistoryRecord) -> Unit,
+    ): Flow<SwapExecutionProgress> {
+        val id = SwapHistoryItemId(metaAccountId = metaAccountId, swapId = session.swapId)
         return visible.distinctUntilChanged().flatMapLatest { active ->
             if (!active) return@flatMapLatest emptyFlow()
 
-            historyInteractor.observeDetails(key.metaAccountId, session.swapId).transformLatest { record ->
-                if (record?.latestOrderAttempt?.key == key && record.externalExecution != null) {
-                    emitOrderUpdate(record)
-                } else {
+            historyInteractor.observeDetails(metaAccountId, session.swapId).transformLatest { record ->
+                if (record == null || record.id != id) {
                     emit(SwapExecutionProgress.OrderMissing)
+                } else {
+                    onRecord(record)
                 }
             }
         }
@@ -203,13 +289,8 @@ internal class ExternalSwapExecutionInteractor @Inject constructor(
         emit(progress)
         if (order.isSimulated || record.needsTrackingRecovery || order.progressStatus != ExternalSwapExecution.Status.AWAITING_DEPOSIT) return
 
-        val estimate = runCatchingCancellable {
-            chainStateRepository.expectedBlockTime(order.payAsset.chainId).inWholeMilliseconds
-        }.getOrElse { error ->
-            Log.w("Swaps", "Deposit time estimate unavailable", error)
-            return
-        }
-        emit(SwapExecutionProgress.Order(record = record, estimatedDepositMillis = estimate))
+        val estimate = chainStateRepository.estimatedDepositTime(order.payAsset.chainId) ?: return
+        emit(SwapExecutionProgress.Order(record = record, estimatedDepositMillis = estimate.inWholeMilliseconds))
     }
 }
 

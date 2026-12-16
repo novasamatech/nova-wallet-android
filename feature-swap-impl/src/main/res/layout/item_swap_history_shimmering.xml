@@ -11,19 +11,17 @@
 
         <View
             android:layout_width="match_parent"
-            android:layout_height="64dp"
+            android:layout_height="68dp"
             android:background="@drawable/bg_shimmering" />
 
         <View
             android:layout_width="match_parent"
-            android:layout_height="64dp"
-            android:layout_marginTop="16dp"
+            android:layout_height="68dp"
             android:background="@drawable/bg_shimmering" />
 
         <View
             android:layout_width="match_parent"
-            android:layout_height="64dp"
-            android:layout_marginTop="16dp"
+            android:layout_height="68dp"
             android:background="@drawable/bg_shimmering" />
 
     </LinearLayout>

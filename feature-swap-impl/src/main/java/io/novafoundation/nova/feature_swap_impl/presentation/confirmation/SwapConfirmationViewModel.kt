@@ -51,6 +51,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toSwapState
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SlippageAlertMixinFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.createForSwap
@@ -202,15 +203,15 @@ class SwapConfirmationViewModel(
 
     private val regionUnavailable = MutableStateFlow(false)
 
-    val simulationMessage = confirmationStateFlow.map { state ->
-        if (state.swapQuote.simulation == ChangeNowSimulation.DISABLED) {
+    val warningMessage = confirmationStateFlow.map { state ->
+        val notice = if (state.swapQuote.simulation == ChangeNowSimulation.DISABLED) {
             null
         } else {
             val message = if (state.fee.segments.size > 1) R.string.swap_simulation_mixed_warning else R.string.swap_simulation_direct_warning
-            val notice = resourceManager.getString(message, state.swapQuote.simulation.name)
-            val warning = state.swapQuote.quotedPath.path.last().providerWarning
-            listOfNotNull(notice, warning).joinToString("\n\n")
+            resourceManager.getString(message, state.swapQuote.simulation.name)
         }
+        val warning = state.swapQuote.quotedPath.path.lastOrNull()?.providerWarning?.takeIf { it.isNotBlank() }
+        listOfNotNull(notice, warning).takeIf { it.isNotEmpty() }?.joinToString("\n\n")
     }.distinctUntilChanged()
 
     private val recipient = confirmationStateFlow.flatMapLatest { state ->
@@ -325,11 +326,11 @@ class SwapConfirmationViewModel(
     }
 
     fun networkFeeClicked() = launchUnit {
-        swapRouter.openSwapFee(currentOperationPayload())
+        swapRouter.openSwapFee(SwapBreakdownPayload.Operation(currentOperationPayload()))
     }
 
     fun routeClicked() = launchUnit {
-        swapRouter.openSwapRoute(currentOperationPayload())
+        swapRouter.openSwapRoute(SwapBreakdownPayload.Operation(currentOperationPayload()))
     }
 
     fun accountClicked() {

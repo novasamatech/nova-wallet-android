@@ -4,6 +4,7 @@ import io.novafoundation.nova.common.data.network.runtime.model.SignedBlock.Bloc
 import io.novafoundation.nova.common.data.network.subquery.SubQueryNodes
 import io.novafoundation.nova.common.data.network.subquery.SubQueryResponse
 import io.novafoundation.nova.common.utils.Precision
+import io.novafoundation.nova.feature_swap_impl.data.SwapTransactionBlockSource
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSource
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
@@ -32,7 +33,11 @@ class DepositTransferStatusSourceTest {
     private val rpcCalls = mock(RpcCalls::class.java)
     private val sources = mock(AssetSourceRegistry::class.java)
     private val history = mock(AssetHistory::class.java)
-    private val subject = DepositTransferStatusSource(blockApi, chainRegistry, rpcCalls, sources)
+
+    private val blockSource = SwapTransactionBlockSource(blockApi = blockApi, rpcCalls = rpcCalls)
+
+    private val subject = DepositTransferStatusSource(blockSource = blockSource, chainRegistry = chainRegistry, assetSourceRegistry = sources)
+
     private val chain = mock(Chain::class.java)
     private val asset = mock(Chain.Asset::class.java)
     private val order = mock(ExternalSwapExecution::class.java)

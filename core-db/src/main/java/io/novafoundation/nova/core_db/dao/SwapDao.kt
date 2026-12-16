@@ -6,8 +6,10 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import io.novafoundation.nova.core_db.model.SwapExchangerAOrderLinkLocal
+import io.novafoundation.nova.core_db.model.SwapFeeLocal
 import io.novafoundation.nova.core_db.model.SwapLocal
 import io.novafoundation.nova.core_db.model.SwapStepLocal
+import io.novafoundation.nova.core_db.model.SwapStepStatusJoin
 import io.novafoundation.nova.core_db.model.SwapWithDetails
 import kotlinx.coroutines.flow.Flow
 
@@ -20,6 +22,23 @@ abstract class SwapDao {
     @Transaction
     @Query("SELECT * FROM swaps WHERE metaId = :metaId ORDER BY createdAt DESC, id DESC")
     abstract fun observeHistory(metaId: Long): Flow<List<SwapWithDetails>>
+
+    @Query(
+        """SELECT step.swapId, step.position, step.type, step.execution_state AS executionState,
+            attempt.orderAttemptId, attempt.created_orderId AS createdOrderId,
+            attempt.created_blockReason AS blockReason, attempt.submission_state AS submissionState,
+            status.state AS providerState, status.depositClosed
+            FROM swaps AS swap
+            JOIN swap_steps AS step ON step.swapId = swap.id
+            LEFT JOIN swap_exchanger_a_order_links AS link ON link.swapId = step.swapId AND link.stepId = step.id
+                AND link.attemptIndex = (SELECT MAX(latest.attemptIndex) FROM swap_exchanger_a_order_links AS latest
+                    WHERE latest.swapId = step.swapId AND latest.stepId = step.id)
+            LEFT JOIN exchanger_a_orders AS attempt ON attempt.metaId = swap.metaId
+                AND attempt.metaId = link.metaId AND attempt.orderAttemptId = link.orderAttemptId
+            LEFT JOIN exchanger_a_order_statuses AS status ON status.orderId = attempt.created_orderId
+            WHERE swap.metaId = :metaId ORDER BY step.swapId, step.position"""
+    )
+    abstract fun observeStepStatuses(metaId: Long): Flow<List<SwapStepStatusJoin>>
 
     @Transaction
     @Query("SELECT * FROM swaps WHERE metaId = :metaId AND id = :swapId")
@@ -90,6 +109,37 @@ abstract class SwapDao {
         check(findStep(expected.swapId, expected.id) == expected) { "Swap execution changed before it was saved" }
         check(updateStep(updated) == 1) { "Swap step no longer exists" }
     }
+
+    @Transaction
+    open suspend fun recordPaidFees(metaId: Long, swapId: String, fees: List<SwapFeeLocal>) {
+        val saved = findSwap(swapId) ?: return
+        if (saved.swap.metaId != metaId) return
+
+        val updated = saved.swap.confirmedFees.map { fee ->
+            val matched = fees.singleOrNull { it.copy(payment = fee.payment) == fee }
+            val payment = matched?.payment ?: return@map fee
+            if (payment == fee.payment) return@map fee
+
+            val step = saved.steps.single { it.position == fee.segmentIndex }
+            val hash = when (step.type) {
+                SwapStepLocal.Type.ON_CHAIN -> step.execution?.signedHash
+                SwapStepLocal.Type.EXCHANGER_A -> latestDepositHash(metaId, swapId, step.id)
+            }
+            if (payment.transactionHash == hash) matched else fee
+        }
+        if (updated != saved.swap.confirmedFees) updateSwap(saved.swap.copy(confirmedFees = updated))
+    }
+
+    @Query(
+        """SELECT attempt.submission_transactionHash FROM swap_exchanger_a_order_links AS link
+            JOIN exchanger_a_orders AS attempt ON attempt.metaId = link.metaId AND attempt.orderAttemptId = link.orderAttemptId
+            WHERE link.metaId = :metaId AND link.swapId = :swapId AND link.stepId = :stepId
+            ORDER BY link.attemptIndex DESC LIMIT 1"""
+    )
+    protected abstract suspend fun latestDepositHash(metaId: Long, swapId: String, stepId: String): String?
+
+    @Update
+    protected abstract suspend fun updateSwap(swap: SwapLocal)
 
     @Update
     protected abstract suspend fun updateStep(step: SwapStepLocal): Int

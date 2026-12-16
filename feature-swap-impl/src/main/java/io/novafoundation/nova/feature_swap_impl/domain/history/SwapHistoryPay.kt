@@ -4,9 +4,13 @@ import java.math.BigDecimal
 
 sealed interface SwapHistoryPay {
 
-    val amount: BigDecimal
+    sealed interface Known : SwapHistoryPay {
+        val amount: BigDecimal
+    }
 
-    data class Estimated(override val amount: BigDecimal) : SwapHistoryPay
+    data object Unknown : SwapHistoryPay
 
-    data class Paid(override val amount: BigDecimal) : SwapHistoryPay
+    data class Estimated(override val amount: BigDecimal) : Known
+
+    data class Paid(override val amount: BigDecimal) : Known
 }

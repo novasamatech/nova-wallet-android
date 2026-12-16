@@ -2,6 +2,7 @@ package io.novafoundation.nova.feature_swap_impl.presentation.confirmation
 
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
 import io.novafoundation.nova.common.data.network.AppLinksProvider
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
 import android.util.Log
 import androidx.arch.core.executor.ArchTaskExecutor
@@ -231,6 +232,51 @@ class SwapConfirmationPreparationTest {
     @After
     fun teardown() {
         ArchTaskExecutor.getInstance().setDelegate(null)
+    }
+
+    @Test
+    fun `real provider warning is visible without a simulation notice`() = runTest {
+        val warning = "The destination network is slow. Expect longer processing."
+        prepareExternalReview(providerWarning = warning)
+
+        withViewModel { viewModel ->
+            assertEquals(warning, viewModel.warningMessage.first())
+            verifyNoInteractions(executionInteractor, swapRouter)
+        }
+    }
+
+    @Test
+    fun `real review without a provider warning has no warning block`() = runTest {
+        prepareExternalReview()
+
+        withViewModel { viewModel ->
+            assertNull(viewModel.warningMessage.first())
+        }
+    }
+
+    @Test
+    fun `direct simulation keeps its deposit notice alongside a provider warning`() = runTest {
+        val warning = "Network delay"
+        val notice = "No deposit will be sent."
+        prepareExternalReview(providerWarning = warning, simulation = ChangeNowSimulation.WARNING)
+        whenever(fee.segments).thenReturn(listOf(mock(SwapFee.SwapSegment::class.java)))
+        whenever(resourceManager.getString(R.string.swap_simulation_direct_warning, "WARNING")).thenReturn(notice)
+
+        withViewModel { viewModel ->
+            assertEquals("$notice\n\n$warning", viewModel.warningMessage.first())
+        }
+    }
+
+    @Test
+    fun `mixed simulation keeps its notice when provider warning is absent`() = runTest {
+        val notice = "The on-chain route is real. The ChangeNOW deposit is simulated."
+        prepareExternalReview(simulation = ChangeNowSimulation.COMPLETED)
+        whenever(fee.segments).thenReturn(List(2) { mock(SwapFee.SwapSegment::class.java) })
+        whenever(resourceManager.getString(R.string.swap_simulation_mixed_warning, "COMPLETED")).thenReturn(notice)
+
+        withViewModel { viewModel ->
+            assertEquals(notice, viewModel.warningMessage.first())
+        }
     }
 
     @Test
@@ -563,7 +609,11 @@ class SwapConfirmationPreparationTest {
         return validation
     }
 
-    private suspend fun prepareExternalReview(hasReceiveAddress: Boolean = true): MutableStateFlow<MetaAccount> {
+    private suspend fun prepareExternalReview(
+        hasReceiveAddress: Boolean = true,
+        providerWarning: String? = null,
+        simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
+    ): MutableStateFlow<MetaAccount> {
         val wallet = mock(MetaAccount::class.java)
         val walletModel = WalletModel(metaId = 7, name = "Review wallet", icon = null)
         val edge = mock(SwapGraphEdge::class.java)
@@ -574,7 +624,15 @@ class SwapConfirmationPreparationTest {
         val direction = SwapDirection.SPECIFIED_IN
         val path = QuotedPath(
             direction = direction,
-            path = listOf(QuotedEdge(quotedAmount = amountIn, quote = amountOut, edge = edge)),
+            path = listOf(
+                QuotedEdge(
+                    quotedAmount = amountIn,
+                    quote = amountOut,
+                    edge = edge,
+                    providerWarning = providerWarning,
+                    simulation = simulation,
+                )
+            ),
             roughFeeEstimation = PathRoughFeeEstimation.zero(),
             netAmountOut = amountOut,
         )

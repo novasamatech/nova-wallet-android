@@ -28,7 +28,7 @@
             android:orientation="vertical">
 
             <io.novafoundation.nova.common.view.AlertView
-                android:id="@+id/swapConfirmationSimulation"
+                android:id="@+id/swapConfirmationWarning"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginHorizontal="16dp"

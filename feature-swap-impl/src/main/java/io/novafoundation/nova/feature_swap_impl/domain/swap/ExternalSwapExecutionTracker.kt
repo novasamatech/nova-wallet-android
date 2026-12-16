@@ -48,6 +48,10 @@ class ExternalSwapExecutionTracker @Inject constructor(
         }
     }
 
+    internal suspend fun refreshMissingResult(key: OrderAttemptKey) {
+        refreshSafely("final result") { orderRepository.refreshMissingResult(key) }
+    }
+
     override suspend fun trackWhileForeground() {
         try {
             coroutineScope {

@@ -42,6 +42,7 @@ import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.des
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.swap.swapRateDescriptionMode
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
@@ -54,6 +55,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.withFailure
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.withTransaction
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.withRecovered
 
 class SwapExecutionViewModel internal constructor(
     operationLoader: SwapOperationLoader,
@@ -161,6 +163,10 @@ class SwapExecutionViewModel internal constructor(
             is SwapExecutionProgress.Order -> orderProgress(update)
             SwapExecutionProgress.OrderMissing -> progressFormatter.missing()
             SwapExecutionProgress.RestoreCheckpoint -> restoreProgress()
+            is SwapExecutionProgress.Recovered -> {
+                checkpoint = checkpoint.withRecovered(update)
+                restoreProgress()
+            }
         }
     }
 
@@ -190,6 +196,8 @@ class SwapExecutionViewModel internal constructor(
         val state = terms.state()
         if (checkpoint.status == Status.FAILED) {
             failedOperation = state.fee.segments[checkpoint.stepIndex].operation
+        } else {
+            failedOperation = null
         }
         return progressFormatter.outcome(state, checkpoint)
     }
@@ -215,11 +223,11 @@ class SwapExecutionViewModel internal constructor(
     }
 
     fun networkFeeClicked() {
-        router.openSwapFee(operationPayload)
+        router.openSwapFee(SwapBreakdownPayload.Operation(operationPayload))
     }
 
     fun routeClicked() {
-        router.openSwapRoute(operationPayload)
+        router.openSwapRoute(SwapBreakdownPayload.Operation(operationPayload))
     }
 
     fun externalTransactionClicked(hash: String) = launchUnit {

@@ -81,13 +81,14 @@ class SwapHistoryRecordTest {
     }
 
     @Test
-    fun `unexecuted suffix keeps the original destination and pending state`() {
+    fun `unexecuted suffix keeps the original destination and distinguishes partial completion`() {
         val first = onChain(SwapStepExecution.State.Completed(BigInteger.TEN))
         val last = SwapHistoryStep.OnChain(route = listOf(edge(1)), execution = null)
         val record = record(first, last)
 
         assertEquals(last.assetOut.id, record.assetOut)
-        assertEquals(SwapHistoryRecord.Status.PENDING, record.status)
+        assertEquals(SwapHistoryRecord.Status.PARTIALLY_COMPLETED, record.status)
+        assertTrue(record.isActive)
     }
 
     @Test

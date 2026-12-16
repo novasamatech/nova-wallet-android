@@ -1,26 +1,29 @@
 package io.novafoundation.nova.feature_swap_impl.domain.history
 
 import android.util.Log
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.feature_swap_impl.data.repository.SwapHistoryRepository
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecutionTracker
 import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.seconds
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SwapHistoryInteractor @Inject constructor(
     private val historyRepository: SwapHistoryRepository,
     private val executionTracker: ExternalSwapExecutionTracker,
     private val recoveryInteractor: SwapOnChainRecoveryInteractor,
 ) {
 
-    fun hasActiveSwapFlow(metaAccountId: Long): Flow<Boolean> = historyRepository.observeHistory(metaAccountId)
-        .map { snapshot -> snapshot.records.any { it.isActive } }
-        .distinctUntilChanged()
+    fun hasActiveSwapFlow(metaAccountId: Long): Flow<Boolean> = historyRepository.observeHasActiveSwap(metaAccountId)
 
     fun observeHistory(metaAccountId: Long): Flow<List<SwapHistoryRecord>> =
         executionTracker.trackWhileVisible(historyRepository.observeHistory(metaAccountId)) { snapshot ->
@@ -28,6 +31,19 @@ class SwapHistoryInteractor @Inject constructor(
         }
             .map { it.records }
             .trackOnChain { records -> records.filter { it.needsRecovery() }.map { it.id } }
+
+    fun observeHistoryDetails(metaAccountId: Long, swapId: String): Flow<SwapHistoryRecord?> = channelFlow {
+        // One lookup per detail visit, independent of Room invalidations and foreground polling.
+        var requestedResult = false
+        observeDetails(metaAccountId, swapId).collect { record ->
+            send(record)
+            if (requestedResult || record?.externalExecution?.hasIncompleteResult != true) return@collect
+
+            val key = record.latestOrderAttempt?.key ?: return@collect
+            requestedResult = true
+            launch { executionTracker.refreshMissingResult(key) }
+        }
+    }
 
     fun observeDetails(metaAccountId: Long, swapId: String): Flow<SwapHistoryRecord?> =
         executionTracker.trackWhileVisible(historyRepository.observeDetails(metaAccountId, swapId)) { record ->
@@ -43,6 +59,32 @@ class SwapHistoryInteractor @Inject constructor(
                 }
             }
             .distinctUntilChanged()
+            .transformLatest { record ->
+                emit(record)
+                if (record != null) refreshPaidFees(record)
+            }
+
+    private suspend fun refreshPaidFees(record: SwapHistoryRecord) {
+        val positions = record.steps.indices.filter { index ->
+            val step = record.steps[index]
+            step.networkFees.any { it.isEstimated } && step.canResolveFees(record)
+        }
+        if (positions.isEmpty()) return
+
+        runCatchingCancellable { historyRepository.refreshPaidFees(record, positions) }
+            .onFailure { Log.w("SwapHistory", "Could not refresh paid fees", it) }
+    }
+
+    private fun SwapHistoryStep.canResolveFees(record: SwapHistoryRecord): Boolean = when (this) {
+        is SwapHistoryStep.OnChain -> {
+            val finished = status == SwapHistoryRecord.Status.COMPLETED || status == SwapHistoryRecord.Status.FAILED
+            finished && execution?.signedHash != null
+        }
+        is SwapHistoryStep.ExchangerA -> {
+            val order = record.externalExecution
+            order?.signedHash != null && !order.isSimulated && (order.hasProviderDeposit || order.isFinished)
+        }
+    }
 
     private fun SwapHistoryRecord.needsRecovery(): Boolean {
         return steps.any { it is SwapHistoryStep.OnChain && it.execution?.needsRecovery == true }

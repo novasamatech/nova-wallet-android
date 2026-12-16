@@ -1,10 +1,15 @@
 package io.novafoundation.nova.feature_swap_impl.data.repository
 
+import android.util.Log
+import io.novafoundation.nova.common.utils.forEachAsync
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.core_db.model.SwapLocal
+import io.novafoundation.nova.feature_swap_impl.data.fees.SwapPaidFeeSource
 import io.novafoundation.nova.core_db.model.SwapWithDetails
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.data.SwapSource
 import io.novafoundation.nova.feature_swap_impl.data.mapSwapHistoryRecordFromLocal
+import io.novafoundation.nova.feature_swap_impl.data.hasActiveSwap
 import io.novafoundation.nova.feature_swap_impl.data.mapSwapStepsToCreateParams
 import io.novafoundation.nova.feature_swap_impl.data.mapSwapStepsToLocal
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
@@ -17,16 +22,22 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.feature_swap_impl.data.mapSwapFeeToLocal
 import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SwapHistoryRepository @Inject constructor(
     private val swapSource: SwapSource,
     private val orderRepository: ExchangerAOrderRepository,
     private val chainRegistry: ChainRegistry,
+    private val paidFeeSource: SwapPaidFeeSource,
 ) {
 
     @Throws(IllegalStateException::class)
@@ -53,6 +64,10 @@ class SwapHistoryRepository @Inject constructor(
         return mapSwapStepsToCreateParams(saved.steps)
     }
 
+    fun observeHasActiveSwap(metaAccountId: Long): Flow<Boolean> = swapSource.observeStepStatuses(metaAccountId)
+        .map { it.hasActiveSwap() }
+        .distinctUntilChanged()
+
     fun observeHistory(metaAccountId: Long): Flow<SwapHistorySnapshot> =
         swapSource.observeHistory(metaAccountId).flatMapLatest { swaps ->
             if (swaps.isEmpty()) {
@@ -69,6 +84,28 @@ class SwapHistoryRepository @Inject constructor(
         swapSource.observeSwap(metaAccountId, swapId).flatMapLatest { saved ->
             if (saved == null) flowOf(null) else observeRecord(saved)
         }
+
+    suspend fun refreshPaidFees(record: SwapHistoryRecord, positions: List<Int>) {
+        val id = record.id
+        val saved = swapSource.findSwap(id.swapId) ?: return
+        if (saved.swap.metaId != id.metaAccountId) return
+
+        val steps = saved.steps.filter { it.position in positions }
+        steps.forEachAsync { step ->
+            runCatchingCancellable {
+                val payments = withTimeoutOrNull(36.seconds) {
+                    paidFeeSource.paidFees(step, saved.swap.confirmedFees, record.externalExecution)
+                }
+                if (payments == null) {
+                    Log.w("SwapHistory", "Timed out waiting for fees on step ${step.position}")
+                } else if (payments.isNotEmpty()) {
+                    swapSource.recordPaidFees(id.metaAccountId, id.swapId, payments)
+                }
+            }.onFailure {
+                Log.w("SwapHistory", "Could not refresh fees for step ${step.position} (${step.type})", it)
+            }
+        }
+    }
 
     private fun observeRecord(saved: SwapWithDetails): Flow<SwapHistoryRecord> {
         val orders = saved.orderLinks.map { link ->

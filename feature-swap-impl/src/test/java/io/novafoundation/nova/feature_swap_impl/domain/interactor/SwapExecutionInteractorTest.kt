@@ -157,6 +157,7 @@ class SwapExecutionInteractorTest {
 
     @Before
     fun setupExternalWallet() = runTest {
+        whenever(continuationInteractor.remainingRoute(any<SwapHistoryRecord>())).thenCallRealMethod()
         whenever(accountRepository.getSelectedMetaAccount()).thenReturn(wallet)
         whenever(wallet.id).thenReturn(7)
         whenever(chainRegistry.getChain("chain")).thenReturn(receiveChain)
@@ -609,17 +610,249 @@ class SwapExecutionInteractorTest {
     }
 
     @Test
-    fun `recovery without a provider order leaves on-chain checkpoint restoration to the caller`() = runTest {
-        val id = SwapHistoryItemId(metaAccountId = 7, swapId = "swap")
-        whenever(continuationInteractor.remainingRoute(id)).thenReturn(SwapRemainingRoute.Unavailable)
+    fun `recovery without a provider order observes the saved unresolved prefix`() = runTest {
         whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.NotStarted))
+        whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(flowOf(unresolvedRecord(SwapStepExecution.State.SubmissionUnknown)))
 
         assertEquals(
             listOf(SwapExecutionProgress.RestoreCheckpoint),
             interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList()
         )
 
-        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, historyInteractor, showReceivedAssetUseCase)
+        verify(historyInteractor).observeDetails(7, session.swapId)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, showReceivedAssetUseCase)
+    }
+
+    @Test
+    fun `restored prefix confirmation enables review on the same visible screen`() = runTest {
+        val records = MutableStateFlow<SwapHistoryRecord?>(unresolvedRecord(SwapStepExecution.State.OriginExecuted))
+        whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.NotStarted))
+        whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(records)
+        val updates = mutableListOf<SwapExecutionProgress>()
+        val collection = launch { interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList(updates) }
+        runCurrent()
+        assertEquals(listOf(SwapExecutionProgress.RestoreCheckpoint), updates)
+
+        val confirmed = pendingRecord()
+        records.value = confirmed
+        runCurrent()
+
+        val remaining = updates.last() as SwapExecutionProgress.Remaining
+        assertSame(confirmed, remaining.route.record)
+        assertEquals(asset(1).fullId.withAmount(BigInteger.valueOf(20)), remaining.route.credit)
+        assertEquals(SwapExecutionProgress.Remaining.Reason.REVIEW, remaining.reason)
+        assertEquals(2, updates.size)
+        collection.cancelAndJoin()
+        verify(continuationInteractor, never()).review(any(), any())
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, showReceivedAssetUseCase)
+        verify(orderInteractor).observeState(7, session.orderAttemptId)
+        verifyNoMoreInteractions(orderInteractor)
+    }
+
+    @Test
+    fun `restored prefixes without a proven receipt never permit continuation`() = runTest {
+        val states = listOf(
+            SwapStepExecution.State.SubmissionUnknown,
+            SwapStepExecution.State.AwaitingExecution,
+            SwapStepExecution.State.OriginExecuted,
+            SwapStepExecution.State.NotSubmitted,
+        )
+        whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.NotStarted))
+        whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(flowOf(*states.map(::unresolvedRecord).toTypedArray()))
+
+        val updates = interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList()
+
+        assertEquals(states.map { SwapExecutionProgress.RestoreCheckpoint }, updates)
+        verify(continuationInteractor, never()).review(any(), any())
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, showReceivedAssetUseCase)
+    }
+
+    @Test
+    fun `restoration emits proven rejection and delivery failure for mixed and pure routes`() = runTest {
+        whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.NotStarted))
+        for (mixed in listOf(true, false)) {
+            for (failure in listOf(SwapStepExecution.State.Failed, SwapStepExecution.State.DeliveryFailed)) {
+                val record = unresolvedRecord(failure)
+                val saved = if (mixed) record else record.copy(steps = record.steps.dropLast(1))
+                whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(flowOf(saved))
+
+                val result = interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList().single()
+                val recovered = result as SwapExecutionProgress.Recovered
+                assertEquals(failure == SwapStepExecution.State.Failed, recovered is SwapExecutionProgress.Recovered.Rejected)
+                assertEquals(failure == SwapStepExecution.State.DeliveryFailed, recovered is SwapExecutionProgress.Recovered.DeliveryFailed)
+                assertEquals(0, recovered.stepIndex)
+                assertSame((saved.steps.first() as SwapHistoryStep.OnChain).execution, recovered.execution)
+            }
+        }
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, showReceivedAssetUseCase)
+        verify(orderInteractor, times(4)).observeState(7, session.orderAttemptId)
+        verifyNoMoreInteractions(orderInteractor)
+    }
+
+    @Test
+    fun `restoration completes only a fully proven pure on-chain route`() = runTest {
+        val saved = pendingRecord().let { it.copy(steps = it.steps.dropLast(1)) }
+        whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.NotStarted))
+        whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(flowOf(saved))
+
+        val recovered = interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList().single()
+            as SwapExecutionProgress.Recovered.Completed
+
+        assertEquals(0, recovered.stepIndex)
+        assertSame((saved.steps.last() as SwapHistoryStep.OnChain).execution, recovered.execution)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, showReceivedAssetUseCase)
+    }
+
+    @Test
+    fun `a visible unresolved prefix advances to its proven rejection`() = runTest {
+        val records = MutableStateFlow<SwapHistoryRecord?>(unresolvedRecord(SwapStepExecution.State.OriginExecuted))
+        whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.NotStarted))
+        whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(records)
+        val updates = mutableListOf<SwapExecutionProgress>()
+        val collection = launch { interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList(updates) }
+        runCurrent()
+        assertEquals(listOf(SwapExecutionProgress.RestoreCheckpoint), updates)
+
+        records.value = unresolvedRecord(SwapStepExecution.State.Failed)
+        runCurrent()
+
+        assertTrue(updates.last() is SwapExecutionProgress.Recovered.Rejected)
+        assertEquals(2, updates.size)
+        collection.cancelAndJoin()
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, showReceivedAssetUseCase)
+    }
+
+    @Test
+    fun `an unresolved earlier operation or missing transaction identity cannot prove a recovered outcome`() = runTest {
+        val unknown = unresolvedRecord(SwapStepExecution.State.SubmissionUnknown)
+        val failed = (unresolvedRecord(SwapStepExecution.State.Failed).steps.first() as SwapHistoryStep.OnChain)
+        val gap = unknown.copy(steps = listOf(unknown.steps.first(), failed, unknown.steps.last()))
+        val withoutHash = unknown.copy(steps = listOf(failed.copy(execution = checkNotNull(failed.execution).copy(signedHash = null))))
+        whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.NotStarted))
+        whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(flowOf(gap, withoutHash))
+
+        val updates = interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList()
+
+        assertEquals(List(2) { SwapExecutionProgress.RestoreCheckpoint }, updates)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, showReceivedAssetUseCase)
+    }
+
+    @Test
+    fun `recovered continuation indices are relative to the reviewed suffix`() = runTest {
+        val restoringSession = SwapSession(
+            swapId = session.swapId,
+            orderAttemptId = session.orderAttemptId,
+            start = SwapSession.Start.Continue(firstStep = 1, order = SwapSession.Order.New),
+        )
+        val restoringInteractor = ExternalSwapExecutionInteractor(
+            session = restoringSession,
+            orderInteractor = orderInteractor,
+            historyInteractor = historyInteractor,
+            continuationInteractor = continuationInteractor,
+            chainStateRepository = chainStateRepository,
+        )
+        val record = pendingRecord()
+        val first = completedPrefix()
+        val failure = completedPrefix().copy(execution = checkNotNull(first.execution).copy(state = SwapStepExecution.State.DeliveryFailed))
+        val saved = record.copy(steps = listOf(first, failure, record.steps.last()))
+        whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.NotStarted))
+        whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(flowOf(saved))
+
+        val recovered = restoringInteractor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList().single()
+            as SwapExecutionProgress.Recovered.DeliveryFailed
+
+        assertEquals(0, recovered.stepIndex)
+        assertSame(failure.execution, recovered.execution)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, showReceivedAssetUseCase)
+    }
+
+    @Test
+    fun `restored prefix recovery is collected only while visible and is cancelled with the screen`() = runTest {
+        val visible = MutableStateFlow(false)
+        val records = MutableStateFlow<SwapHistoryRecord?>(unresolvedRecord(SwapStepExecution.State.OriginExecuted))
+        whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.NotStarted))
+        whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(records)
+        val updates = mutableListOf<SwapExecutionProgress>()
+        val collection = launch { interactor.restoreProgress(metaAccountId = 7, visible = visible).toList(updates) }
+        runCurrent()
+        assertEquals(0, records.subscriptionCount.value)
+        verifyNoInteractions(historyInteractor)
+
+        visible.value = true
+        runCurrent()
+        assertEquals(1, records.subscriptionCount.value)
+        visible.value = false
+        runCurrent()
+        assertEquals(0, records.subscriptionCount.value)
+        records.value = pendingRecord()
+        runCurrent()
+        assertEquals(listOf(SwapExecutionProgress.RestoreCheckpoint), updates)
+
+        visible.value = true
+        runCurrent()
+        assertTrue(updates.last() is SwapExecutionProgress.Remaining)
+        collection.cancelAndJoin()
+        assertEquals(0, records.subscriptionCount.value)
+        verify(historyInteractor, times(2)).observeDetails(7, session.swapId)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, showReceivedAssetUseCase)
+    }
+
+    @Test
+    fun `missing or replaced restored history never offers continuation`() = runTest {
+        val saved = pendingRecord()
+        val otherWallet = saved.copy(id = saved.id.copy(metaAccountId = 8))
+        val otherSwap = saved.copy(id = saved.id.copy(swapId = "other"))
+        val replaced = historyRecord(
+            execution = externalExecution(),
+            key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("replacement")),
+        )
+        whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.NotStarted))
+        whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(flowOf(null, otherWallet, otherSwap, replaced))
+
+        val updates = interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList()
+
+        assertEquals(List(4) { SwapExecutionProgress.OrderMissing }, updates)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, showReceivedAssetUseCase)
+    }
+
+    @Test
+    fun `restoring an interrupted order creation accepts only the reviewed previous pending attempt`() = runTest {
+        val previous = OrderAttemptId.fromString("previous")
+        val restoringSession = SwapSession(
+            swapId = session.swapId,
+            orderAttemptId = session.orderAttemptId,
+            start = SwapSession.Start.Continue(firstStep = 1, order = SwapSession.Order.Interrupted(previous)),
+        )
+        val restoringInteractor = ExternalSwapExecutionInteractor(
+            session = restoringSession,
+            orderInteractor = orderInteractor,
+            historyInteractor = historyInteractor,
+            continuationInteractor = continuationInteractor,
+            chainStateRepository = chainStateRepository,
+        )
+        val key = OrderAttemptKey(metaAccountId = 7, attemptId = previous)
+        val saved = pendingRecord()
+        val external = saved.steps.last() as SwapHistoryStep.ExchangerA
+        val pending = external.copy(
+            attempts = listOf(
+                SwapHistoryStep.ExchangerA.OrderAttempt(attemptIndex = 0, key = key, state = ExternalSwapHistoryState.CreationPending)
+            )
+        )
+        val record = saved.copy(steps = listOf(saved.steps.first(), pending))
+        val signed = historyRecord(execution = externalExecution(), key = key, prefix = listOf(completedPrefix()))
+        whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.NotStarted))
+        whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(flowOf(record, signed))
+
+        val updates = restoringInteractor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList()
+
+        val review = updates.first() as SwapExecutionProgress.Remaining
+        assertSame(record, review.route.record)
+        assertEquals(SwapExecutionProgress.Remaining.Reason.CREATION_UNKNOWN, review.reason)
+        assertSame(SwapExecutionProgress.OrderMissing, updates.last())
+        verify(continuationInteractor, never()).review(any(), any())
+        verify(orderInteractor).observeState(7, session.orderAttemptId)
+        verifyNoMoreInteractions(orderInteractor)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, showReceivedAssetUseCase)
     }
 
     @Test
@@ -907,16 +1140,15 @@ class SwapExecutionInteractorTest {
 
     @Test
     fun `restoring after the prefix offers review without executing any step`() = runTest {
-        val id = SwapHistoryItemId(metaAccountId = 7, swapId = "swap")
-        val credit = asset(1).fullId.withAmount(BigInteger.TEN)
+        val record = pendingRecord()
+        val credit = asset(1).fullId.withAmount(BigInteger.valueOf(20))
         whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.NotStarted))
-        val remaining = SwapRemainingRoute.Available(record = pendingRecord(), credit = credit)
-        whenever(continuationInteractor.remainingRoute(id)).thenReturn(remaining)
+        whenever(historyInteractor.observeDetails(7, session.swapId)).thenReturn(flowOf(record))
 
-        val result = interactor.restoreProgress(7, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Remaining
+        val result = interactor.restoreProgress(metaAccountId = 7, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Remaining
 
         assertEquals(credit, result.route.credit)
-        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, historyInteractor)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory)
         verify(orderInteractor).observeState(7, session.orderAttemptId)
         verifyNoMoreInteractions(orderInteractor)
     }
@@ -958,6 +1190,13 @@ class SwapExecutionInteractorTest {
         val record = historyRecord(execution = execution, key = key)
         val unpaid = (record.steps.last() as SwapHistoryStep.ExchangerA).copy(attempts = emptyList())
         return record.copy(steps = listOf(completedPrefix(), unpaid))
+    }
+
+    private fun unresolvedRecord(state: SwapStepExecution.State): SwapHistoryRecord {
+        val record = pendingRecord()
+        val prefix = completedPrefix()
+        val unresolved = prefix.copy(execution = checkNotNull(prefix.execution).copy(state = state))
+        return record.copy(steps = listOf(unresolved, record.steps.last()))
     }
 
     private fun historyRecord(

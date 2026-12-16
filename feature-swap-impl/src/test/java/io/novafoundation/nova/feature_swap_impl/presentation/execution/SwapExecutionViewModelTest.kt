@@ -39,11 +39,13 @@ import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapExecutionI
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapDustCheckFee
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.model.SwapConfirmationDetailsModel
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeLoaderMixin
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
@@ -59,7 +61,6 @@ import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.Fe
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeStatus
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Summary
 import kotlinx.coroutines.flow.MutableStateFlow
-import org.junit.Assert.assertNull
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.FeeLoaderMixinV2
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
@@ -173,7 +174,9 @@ class SwapExecutionViewModelTest {
         returnToTab = true,
     )
 
-    private val preparing = SwapExecutionProgressModel(title = "Preparing", summary = Summary.Hidden)
+    private val preparing = SwapExecutionProgressModel(title = "Preparing")
+
+    private val restoring = SwapExecutionProgressModel(title = "Restoring", summary = Summary.Hidden)
 
     private val missing = SwapExecutionProgressModel(
         title = "Missing",
@@ -200,7 +203,7 @@ class SwapExecutionViewModelTest {
         whenever(operationLoader.state(any())).thenReturn(flowOf(state))
         whenever(feeLoaderMixinFactory.create<SwapFee, FeeDisplay>(any(), any(), any(), any(), any())).thenReturn(feeMixin)
         whenever(progressFormatter.preparing(restoring = false)).thenReturn(preparing)
-        whenever(progressFormatter.preparing(restoring = true)).thenReturn(preparing)
+        whenever(progressFormatter.preparing(restoring = true)).thenReturn(restoring)
         whenever(progressFormatter.missing()).thenReturn(missing)
         whenever(progressFormatter.deposit(SwapExecutionProgress.Deposit.AWAITING_CONFIRMATION)).thenReturn(awaitingConfirmation)
         whenever(executionInteractor.startSwap(any(), any())).thenReturn(flowOf(SwapExecutionProgress.OrderMissing))
@@ -289,6 +292,56 @@ class SwapExecutionViewModelTest {
     }
 
     @Test
+    fun `proven recovered results replace a running checkpoint without replaying analytics or execution`() = runTest {
+        val first = mock(SwapFee.SwapSegment::class.java)
+        val second = mock(SwapFee.SwapSegment::class.java)
+        val failed = mock(AtomicSwapOperation::class.java)
+        whenever(fee.segments).thenReturn(listOf(first, second))
+        whenever(second.operation).thenReturn(failed)
+        val outcome = SwapExecutionProgressModel(
+            title = "Recovered result",
+            primaryButton = SwapExecutionButton(label = "Close", action = Action.Close),
+            canClose = true,
+        )
+        whenever(progressFormatter.outcome(eq(state), any())).thenReturn(outcome)
+        val execution = SwapStepExecution(
+            chainId = "recovered-chain",
+            createdAt = 1,
+            signedHash = "recovered-hash",
+            blockHash = "recovered-block",
+            state = SwapStepExecution.State.Failed,
+        )
+        val results = listOf(
+            SwapExecutionProgress.Recovered.Rejected(stepIndex = 1, execution = execution) to Status.FAILED,
+            SwapExecutionProgress.Recovered.DeliveryFailed(
+                stepIndex = 1,
+                execution = execution.copy(state = SwapStepExecution.State.DeliveryFailed)
+            ) to Status.DELIVERY_FAILED,
+            SwapExecutionProgress.Recovered.Completed(
+                stepIndex = 1,
+                execution = execution.copy(state = SwapStepExecution.State.Completed(BigInteger.ONE))
+            ) to Status.COMPLETED,
+        )
+        for ((update, expected) in results) {
+            whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any()))
+                .thenReturn(flowOf(update))
+            withViewModel(status = Status.RUNNING) { viewModel ->
+                viewModel.progress.first { it === outcome }
+                val checkpoint = viewModel.saveExecutionState()
+                assertEquals(expected, checkpoint.status)
+                assertEquals(1, checkpoint.stepIndex)
+                assertEquals(execution.chainId, checkpoint.transactionChainId)
+                assertEquals(execution.signedHash, checkpoint.transactionHash)
+                verify(progressFormatter).outcome(state, checkpoint)
+                viewModel.actionClicked(Action.Retry)
+                verify(router, never()).openRetrySwap(any())
+            }
+        }
+        verify(executionInteractor, never()).startSwap(any(), any())
+        verifyNoInteractions(executionAnalytics)
+    }
+
+    @Test
     fun `retry after restoring a rejected second step opens only the failed operation`() = runTest {
         val first = mock(SwapFee.SwapSegment::class.java)
         val second = mock(SwapFee.SwapSegment::class.java)
@@ -330,13 +383,16 @@ class SwapExecutionViewModelTest {
     @Test
     fun `the reviewed plan is shown while the first operation is loading`() = runTest {
         val stages = listOf(SwapStageModel(title = "ChangeNOW", status = SwapStageStatus.UPCOMING))
-        val planned = SwapExecutionProgressModel(title = "Preparing", summary = Summary.Hidden, stages = stages)
+        val planned = SwapExecutionProgressModel(title = "Preparing", stages = stages)
         whenever(progressFormatter.preparing(restoring = false)).thenReturn(planned)
+        val reviewed = mock(SwapConfirmationDetailsModel::class.java)
+        whenever(confirmationDetailsFormatter.formatReviewed(operation)).thenReturn(reviewed)
         val loaded = CompletableDeferred<SwapState>()
         whenever(operationLoader.state(any())).thenReturn(flow { emit(loaded.await()) })
 
         withViewModel(status = Status.NEW) { viewModel ->
             assertEquals(stages, viewModel.progress.value.stages)
+            assertSame(reviewed, viewModel.confirmationDetailsFlow.first())
             verify(executionInteractor, never()).startSwap(any(), any())
 
             loaded.complete(state)
@@ -380,7 +436,7 @@ class SwapExecutionViewModelTest {
         withViewModel(status = Status.NEW) { viewModel ->
             signing.await()
             statuses.value = loaded
-            assertNull(viewModel.reviewedFeeStatus)
+            assertSame(loaded, viewModel.reviewedFeeStatus)
 
             cancelled.complete(Unit)
             viewModel.progress.first { it === awaitingConfirmation }

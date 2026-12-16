@@ -1,8 +1,10 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
+import android.util.Log
 import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import io.novafoundation.nova.common.utils.flowOf
@@ -31,6 +33,7 @@ internal class SwapExecutionTerms private constructor(
     private val operationLoader: SwapOperationLoader,
     private val scope: CoroutineScope,
     private val progress: StateFlow<SwapExecutionProgressModel>,
+    private val operationPayload: SwapOperationPayload,
     private val confirmationDetailsFormatter: SwapConfirmationDetailsFormatter,
 ) {
 
@@ -47,12 +50,15 @@ internal class SwapExecutionTerms private constructor(
         .distinctUntilChanged()
         .filter { it }
         .map {
-            val state = state()
-            confirmationDetailsFormatter.format(state.quote, state.slippage)
+            runCatchingCancellable { confirmationDetailsFormatter.formatReviewed(operationPayload) }
+                .getOrElse { error ->
+                    Log.w("Swaps", "Could not display the confirmed quote before route loading", error)
+                    val state = state()
+                    confirmationDetailsFormatter.format(state.quote, state.slippage)
+                }
         }
         .filter { progress.value.showReviewedTerms }
 
-    // The fee can finish loading while the operation summary is still hidden.
     val reviewedFeeStatus
         get() = feeMixin.fee.value.takeIf { progress.value.showReviewedTerms }
 
@@ -83,6 +89,7 @@ internal class SwapExecutionTerms private constructor(
                 operationLoader = operationLoader,
                 scope = viewModel.viewModelScope,
                 progress = progress,
+                operationPayload = operationPayload,
                 confirmationDetailsFormatter = confirmationDetailsFormatter
             )
         }

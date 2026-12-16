@@ -1,7 +1,10 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history
 
 import io.novafoundation.nova.common.base.BaseViewModel
-import io.novafoundation.nova.common.domain.mapLoading
+import androidx.annotation.StringRes
+import io.novafoundation.nova.feature_swap_impl.R
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 import io.novafoundation.nova.common.list.toListWithHeaders
 import io.novafoundation.nova.common.mixin.retry.RetryMixin
 import io.novafoundation.nova.common.mixin.api.Retriable
@@ -12,20 +15,33 @@ import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryIntera
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import androidx.lifecycle.viewModelScope
+import io.novafoundation.nova.common.utils.launchUnit
+import io.novafoundation.nova.feature_swap_impl.data.SwapHistoryPriceSource
+import io.novafoundation.nova.feature_swap_impl.presentation.history.filters.SwapHistoryFiltersCommunicator
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SwapHistoryViewModel internal constructor(
-    selectedAccountUseCase: SelectedAccountUseCase,
+    private val selectedAccountUseCase: SelectedAccountUseCase,
     private val router: SwapRouter,
     retryMixinFactory: RetryMixin.Factory,
     historyInteractor: SwapHistoryInteractor,
     chainRegistry: ChainRegistry,
     private val historyFormatter: SwapHistoryFormatter,
+    private val priceSource: SwapHistoryPriceSource,
+    private val filtersCommunicator: SwapHistoryFiltersCommunicator,
 ) : BaseViewModel(), Retriable {
 
     private val retryMixin = retryMixinFactory.create(
@@ -33,13 +49,9 @@ class SwapHistoryViewModel internal constructor(
         onCancel = ::backClicked,
     )
 
-    private val statusFilter = MutableStateFlow(SwapHistoryStatusFilter.ALL)
+    private val filters = MutableStateFlow(SwapHistoryFilters())
 
-    private val routeFilter = MutableStateFlow(SwapHistoryRouteFilter.ALL)
-
-    val selectedStatusFilter = statusFilter.asStateFlow()
-
-    val selectedRouteFilter = routeFilter.asStateFlow()
+    val isFiltered = filters.map { it.isFiltered }.distinctUntilChanged()
 
     override val retryEvent = retryMixin.retryEvent
 
@@ -51,32 +63,75 @@ class SwapHistoryViewModel internal constructor(
                     combine(
                         historyInteractor.observeHistory(account.id),
                         chainRegistry.chainsById,
-                        statusFilter,
-                        routeFilter,
-                    ) { records, chains, status, route ->
-                        records.filter { status.matches(it) && route.matches(it) }
-                            .map { historyFormatter.format(it, chains) }
-                    }.inBackground()
+                        filters,
+                        transform = ::content,
+                    ).flatMapLatest { it }.inBackground()
                 },
                 transform = { it.withSafeLoading() },
             )
-        }.shareWhileSubscribed()
+        }
 
-    internal val groupedHistory = history.mapLoading { historyFormatter.group(it).toListWithHeaders() }
-
-    fun statusFilterChanged(filter: SwapHistoryStatusFilter) {
-        statusFilter.value = filter
+    init {
+        filtersCommunicator.responseFlow.onEach { filters.value = it.filters }.launchIn(viewModelScope)
     }
 
-    fun routeFilterChanged(filter: SwapHistoryRouteFilter) {
-        routeFilter.value = filter
+    private fun content(
+        records: List<SwapHistoryRecord>,
+        chains: Map<ChainId, Chain>,
+        filters: SwapHistoryFilters,
+    ): Flow<Content> {
+        val rows = records.filter(filters::matches).map { record ->
+            Row(
+                record = record,
+                item = historyFormatter.format(record, chains),
+                request = historyFormatter.priceRequest(record, chains),
+            )
+        }
+        if (rows.isEmpty()) {
+            val message = if (records.isEmpty()) R.string.swap_history_empty else R.string.swap_history_filtered_empty
+            return flowOf(Content(items = emptyList(), emptyMessage = message))
+        }
+
+        return withPrices(rows).map { Content(items = historyFormatter.group(it).toListWithHeaders()) }
     }
 
-    internal fun operationClicked(item: SwapHistoryItemModel) {
-        router.openSwapHistoryDetails(item.id)
+    private fun withPrices(rows: List<Row>): Flow<List<SwapHistoryItemModel>> {
+        val requests = rows.mapNotNull { it.request }
+        if (requests.isEmpty()) return flowOf(rows.map { it.item })
+
+        return priceSource.observe(requests)
+            .onStart { emit(emptyMap()) }
+            .distinctUntilChanged()
+            .map { prices ->
+                rows.map { row ->
+                    val token = row.request?.let(prices::get)
+                    if (token == null) row.item else historyFormatter.withFiat(row.item, row.record, token)
+                }
+            }
+    }
+
+    fun filtersClicked() {
+        filtersCommunicator.openRequest(SwapHistoryFiltersCommunicator.Request(filters = filters.value))
+    }
+
+    internal fun operationClicked(item: SwapHistoryItemModel) = launchUnit {
+        if (selectedAccountUseCase.getSelectedMetaAccount().id == item.id.metaAccountId) {
+            router.openSwapHistoryDetails(item.id)
+        }
     }
 
     fun backClicked() {
         router.back()
     }
+
+    internal class Content(
+        val items: List<Any>,
+        @StringRes val emptyMessage: Int? = null,
+    )
+
+    private class Row(
+        val record: SwapHistoryRecord,
+        val item: SwapHistoryItemModel,
+        val request: SwapHistoryPriceSource.Request?,
+    )
 }

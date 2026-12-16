@@ -6,7 +6,6 @@ import io.novafoundation.nova.common.utils.formatting.format
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationDisplayData
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapOperationSubmissionException
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgressStep
-import io.novafoundation.nova.feature_swap_api.domain.model.remainingTimeWhenExecuting
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapState
@@ -53,7 +52,11 @@ internal class OnChainSwapExecutionFormatter @Inject constructor(
                 steps = stepModels(state, checkpoint, unknown = true)
             )
             Status.FAILED, Status.DELIVERY_FAILED -> SwapProgressModel.Failed(
-                reason = checkpoint.reason ?: genericFailureMessage(checkpoint.stepIndex, state),
+                reason = checkpoint.reason ?: if (checkpoint.status == Status.DELIVERY_FAILED) {
+                    resourceManager.getString(R.string.swap_history_delivery_failed)
+                } else {
+                    genericFailureMessage(checkpoint.stepIndex, state)
+                },
                 at = at,
                 steps = stepModels(state, checkpoint, unknown = false),
                 canRetry = checkpoint.status == Status.FAILED

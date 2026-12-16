@@ -1,21 +1,25 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
 import io.novafoundation.nova.common.base.BaseViewModel
+import io.novafoundation.nova.common.domain.dataOrNull
 import io.novafoundation.nova.common.mixin.api.Retriable
 import io.novafoundation.nova.common.mixin.retry.RetryMixin
-import io.novafoundation.nova.common.domain.dataOrNull
+import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.CopyValueMixin
-import io.novafoundation.nova.common.utils.runCatchingCancellable
-import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
 import io.novafoundation.nova.common.utils.launchUnit
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.common.utils.withSafeLoading
+import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
+import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.launchSwapRateDescription
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 
@@ -24,12 +28,17 @@ class SwapHistoryDetailsViewModel internal constructor(
     private val router: SwapRouter,
     private val externalActions: ExternalActions.Presentation,
     private val copyValueMixin: CopyValueMixin,
-    payload: SwapHistoryDetailsPayload,
+    private val payload: SwapHistoryDetailsPayload,
     private val selectedAccountUseCase: SelectedAccountUseCase,
     detailsProvider: SwapHistoryDetailsProvider,
     retryMixinFactory: RetryMixin.Factory,
     private val continuationLoader: SwapContinuationLoader,
-) : BaseViewModel(), ExternalActions by externalActions, Retriable {
+    private val resourceManager: ResourceManager,
+    private val descriptionBottomSheetLauncher: DescriptionBottomSheetLauncher,
+) : BaseViewModel(),
+    ExternalActions by externalActions,
+    DescriptionBottomSheetLauncher by descriptionBottomSheetLauncher,
+    Retriable {
 
     private val retryMixin = retryMixinFactory.create(
         readContext = "swap history details",
@@ -94,6 +103,20 @@ class SwapHistoryDetailsViewModel internal constructor(
                 router.repeatFromHistory(action.payload)
             }
         }
+    }
+
+    fun rateClicked(rate: SwapHistoryDetailsModel.Rate) {
+        launchSwapRateDescription(resourceManager, rate.description)
+    }
+
+    fun routeClicked() {
+        if (leaving || loadingAction.value || details.replayCache.lastOrNull()?.dataOrNull == null) return
+        router.openSwapRoute(SwapBreakdownPayload.History(swapId = payload.swapId))
+    }
+
+    fun networkFeeClicked() {
+        if (leaving || loadingAction.value || details.replayCache.lastOrNull()?.dataOrNull?.fee == null) return
+        router.openSwapFee(SwapBreakdownPayload.History(swapId = payload.swapId))
     }
 
     fun supportClicked(support: SwapHistoryDetailsModel.Support) {

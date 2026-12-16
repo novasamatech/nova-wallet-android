@@ -18,6 +18,7 @@ import io.novafoundation.nova.app.root.navigation.navigators.NavigationHoldersRe
 import io.novafoundation.nova.app.root.navigation.navigators.Navigator
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
 
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 
@@ -48,13 +49,13 @@ class SwapNavigator(
         openSwapHistoryDetails(id)
     }
 
-    override fun openSwapRoute(payload: SwapOperationPayload) {
+    override fun openSwapRoute(payload: SwapBreakdownPayload) {
         navigationBuilder().action(R.id.action_open_swapRouteFragment)
             .setArgs(SwapRouteFragment.createPayload(payload))
             .navigateInFirstAttachedContext()
     }
 
-    override fun openSwapFee(payload: SwapOperationPayload) {
+    override fun openSwapFee(payload: SwapBreakdownPayload) {
         navigationBuilder().action(R.id.action_open_swapFeeFragment)
             .setArgs(SwapFeeFragment.createPayload(payload))
             .navigateInFirstAttachedContext()

@@ -29,6 +29,7 @@ class SwapPreparationInteractor @Inject constructor(
         val steps = buildList {
             fee.segments.forEachIndexed { segmentIndex, segment ->
                 require(route[nextStep].from == segment.operation.assetIn)
+                val firstPosition = nextStep
                 do {
                     val position = nextStep++
                     val edge = route[position]
@@ -42,6 +43,8 @@ class SwapPreparationInteractor @Inject constructor(
                             segmentIndex = segmentIndex,
                             position = position,
                             simulation = quote.quotedPath.path[position].simulation,
+                            estimatedAmountInPlanks = segment.netFlow.amountIn.takeIf { position == firstPosition },
+                            estimatedAmountOutPlanks = segment.netFlow.amountOut.takeIf { edge.to == segment.operation.assetOut },
                         )
                     )
                 } while (edge.to != segment.operation.assetOut && nextStep < route.size)
@@ -50,7 +53,9 @@ class SwapPreparationInteractor @Inject constructor(
         }
         require(nextStep == route.size)
         if (savedSteps.isNotEmpty()) {
-            require(savedSteps == steps) { "The confirmed swap must preserve the saved route" }
+            val savedRoute = savedSteps.map { it.withoutEstimates() }
+            val reviewedRoute = steps.map { it.withoutEstimates() }
+            require(savedRoute == reviewedRoute) { "The confirmed swap must preserve the saved route" }
         }
         val requestedAsset = when (quote.direction) {
             SwapDirection.SPECIFIED_IN -> quote.assetIn
@@ -66,9 +71,11 @@ class SwapPreparationInteractor @Inject constructor(
             direction = quote.direction,
             slippage = slippage.inFraction,
             confirmedAt = System.currentTimeMillis(),
-            steps = steps,
+            steps = savedSteps.ifEmpty { steps },
             fees = fees,
         )
         historyRepository.save(params)
     }
+
+    private fun CreateSwapHistoryEntryParams.Step.withoutEstimates() = copy(estimatedAmountInPlanks = null, estimatedAmountOutPlanks = null)
 }

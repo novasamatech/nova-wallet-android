@@ -68,6 +68,17 @@ data class ExternalSwapExecution(
     val isSimulated: Boolean
         get() = isSimulatedOrderId(orderId)
 
+    val hasIncompleteResult: Boolean
+        get() = when (status) {
+            Status.COMPLETED -> actualReceiveAmount == null || payoutTxHash == null || hasIncompleteDeposit
+            Status.REFUNDED -> refundAmount == null || refundTxHash == null || hasIncompleteDeposit
+            Status.AWAITING_DEPOSIT, Status.CONFIRMING, Status.EXCHANGING, Status.FAILED, Status.ON_HOLD,
+            Status.EXPIRED, Status.UNKNOWN, Status.DEPOSIT_FAILED, Status.DEPOSIT_BLOCKED -> false
+        }
+
+    private val hasIncompleteDeposit: Boolean
+        get() = actualPayAmount == null || (signedHash == null && depositTxHash == null)
+
     val isFinished: Boolean
         get() = when (status) {
             Status.COMPLETED, Status.REFUNDED, Status.FAILED, Status.EXPIRED, Status.DEPOSIT_FAILED -> true
@@ -75,7 +86,9 @@ data class ExternalSwapExecution(
         }
 }
 
-fun ExternalSwapExecution.toHistoryStatus(): SwapHistoryRecord.Status = when (status) {
+fun ExternalSwapExecution.toHistoryStatus(): SwapHistoryRecord.Status = status.toHistoryStatus()
+
+internal fun ExternalSwapExecution.Status.toHistoryStatus(): SwapHistoryRecord.Status = when (this) {
     ExternalSwapExecution.Status.AWAITING_DEPOSIT, ExternalSwapExecution.Status.CONFIRMING, ExternalSwapExecution.Status.EXCHANGING -> {
         SwapHistoryRecord.Status.PENDING
     }

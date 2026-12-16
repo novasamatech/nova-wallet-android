@@ -30,6 +30,8 @@ data class CreateSwapHistoryEntryParams(
         val segmentIndex: Int,
         val position: Int,
         val simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
+        val estimatedAmountInPlanks: Balance? = null,
+        val estimatedAmountOutPlanks: Balance? = null,
     )
 
     data class Fee(

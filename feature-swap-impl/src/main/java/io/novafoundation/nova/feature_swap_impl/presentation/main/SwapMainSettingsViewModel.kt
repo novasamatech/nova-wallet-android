@@ -105,6 +105,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toSwapState
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.createForSwap
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.DepositLimitFieldValidator
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.LiquidityFieldValidatorFactory
@@ -581,14 +582,14 @@ class SwapMainSettingsViewModel(
 
     fun routeClicked() = launchUnit {
         when (val state = currentFeeSnapshot()) {
-            is SwapFeeSnapshotState.Ready -> swapRouter.openSwapRoute(state.toOperationPayload())
+            is SwapFeeSnapshotState.Ready -> swapRouter.openSwapRoute(SwapBreakdownPayload.Operation(state.toOperationPayload()))
             SwapFeeSnapshotState.NotReady, SwapFeeSnapshotState.Stale -> Unit
         }
     }
 
     fun networkFeeClicked() = launchUnit {
         when (val state = currentFeeSnapshot()) {
-            is SwapFeeSnapshotState.Ready -> swapRouter.openSwapFee(state.toOperationPayload())
+            is SwapFeeSnapshotState.Ready -> swapRouter.openSwapFee(SwapBreakdownPayload.Operation(state.toOperationPayload()))
             SwapFeeSnapshotState.NotReady, SwapFeeSnapshotState.Stale -> Unit
         }
     }

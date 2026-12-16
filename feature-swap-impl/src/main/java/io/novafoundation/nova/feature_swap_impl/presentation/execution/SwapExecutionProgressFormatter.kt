@@ -211,8 +211,9 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
     fun preparing(restoring: Boolean = false): SwapExecutionProgressModel = SwapExecutionProgressModel(
         title = resourceManager.getString(R.string.common_do_not_close_app),
         progress = resourceManager.getString(R.string.swap_execution_preparing),
+        timer = ExecutionTimerView.State.Indeterminate,
         stages = if (restoring) emptyList() else planFormatter.preparing(),
-        summary = Summary.Hidden,
+        summary = if (restoring) Summary.Hidden else Summary.Review,
         shimmer = true,
         keepScreenOn = true,
     )

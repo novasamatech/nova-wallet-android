@@ -1,20 +1,32 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
+import android.graphics.drawable.Drawable
+import androidx.annotation.ColorRes
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
+import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.SwapRateDescriptionMode
+import io.novafoundation.nova.feature_swap_impl.R
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsModel
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
-import androidx.annotation.StringRes
-import io.novafoundation.nova.feature_swap_impl.R
-import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
+import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteModel
+import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountModel
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
-import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
 import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetsView
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 
 class SwapHistoryDetailsModel(
+    val date: String?,
     val status: String,
+    val appearance: Appearance,
     val message: String?,
-    val rows: List<Row>,
+    val rate: Rate?,
+    val route: SwapRouteModel,
+    val fee: FeeDisplay?,
+    val accounts: List<Row>,
+    val transactions: List<Row>,
     val support: Support?,
     val amount: AmountModel,
     val assets: SwapAssetsView.Model?,
@@ -23,6 +35,17 @@ class SwapHistoryDetailsModel(
     val stages: List<SwapStageModel> = emptyList(),
     val warning: String? = null,
 ) {
+
+    enum class Appearance(@ColorRes val color: Int, @DrawableRes val icon: Int?, @ColorRes val tint: Int? = color) {
+        PENDING(color = R.color.button_text_accent, icon = null),
+        COMPLETED(color = R.color.text_positive, icon = R.drawable.ic_checkmark_circle_16),
+        FAILED(color = R.color.text_negative, icon = R.drawable.ic_red_cross),
+        WARNING(color = R.color.text_warning, icon = R.drawable.ic_warning_filled),
+        REFUNDED(color = R.color.text_secondary, icon = R.drawable.ic_swap_stage_refund, tint = null),
+        IDLE(color = R.color.text_secondary, icon = R.drawable.ic_time_16),
+    }
+
+    class Rate(val value: String, val description: SwapRateDescriptionMode)
 
     sealed interface Button {
 
@@ -38,7 +61,7 @@ class SwapHistoryDetailsModel(
 
         class Repeat(override val id: SwapHistoryItemId, val payload: SwapSettingsPayload.RepeatOperation) : Button {
 
-            override val label = R.string.swap_history_repeat
+            override val label = R.string.swap_repeat_operation
         }
     }
 
@@ -49,6 +72,7 @@ class SwapHistoryDetailsModel(
         val value: CharSequence,
         val secondary: String? = null,
         val action: Action? = null,
+        val icon: Drawable? = null,
     )
 
     sealed interface Action {

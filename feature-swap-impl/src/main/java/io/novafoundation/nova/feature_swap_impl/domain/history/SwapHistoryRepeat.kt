@@ -1,8 +1,10 @@
 package io.novafoundation.nova.feature_swap_impl.domain.history
 
 import io.novafoundation.nova.common.utils.isNonPositive
+import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
+import io.novafoundation.nova.feature_wallet_api.domain.model.planksFromAmount
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.ext.fullId
@@ -11,20 +13,37 @@ import java.math.BigInteger
 data class SwapHistoryRepeat(
     val assetIn: FullChainAssetId,
     val assetOut: FullChainAssetId,
-    val amountInPlanks: BigInteger,
+    val specifiedAmountPlanks: BigInteger,
+    val direction: SwapDirection = SwapDirection.SPECIFIED_IN,
 )
 
 fun SwapHistoryRecord.repeatParams(): SwapHistoryRepeat? {
     val input = when (status) {
-        SwapHistoryRecord.Status.COMPLETED -> initialInput()
+        SwapHistoryRecord.Status.COMPLETED -> confirmedInput()
         SwapHistoryRecord.Status.REFUNDED -> refundInput()
         SwapHistoryRecord.Status.FAILED, SwapHistoryRecord.Status.EXPIRED -> unspentInput()
-        SwapHistoryRecord.Status.NOT_STARTED, SwapHistoryRecord.Status.PENDING,
+        SwapHistoryRecord.Status.NOT_STARTED, SwapHistoryRecord.Status.PENDING, SwapHistoryRecord.Status.PARTIALLY_COMPLETED,
         SwapHistoryRecord.Status.ON_HOLD, SwapHistoryRecord.Status.UNKNOWN -> null
     } ?: return null
-    if (input.amountInPlanks.isNonPositive || input.assetIn == assetOut || input.assetOut != assetOut) return null
+    if (input.specifiedAmountPlanks.isNonPositive || input.assetIn == assetOut || input.assetOut != assetOut) return null
 
     return input
+}
+
+private fun SwapHistoryRecord.confirmedInput(): SwapHistoryRepeat? {
+    val asset = when (direction) {
+        SwapDirection.SPECIFIED_IN -> steps.first().assetIn
+        SwapDirection.SPECIFIED_OUT -> steps.last().assetOut
+    }
+    val chainAsset = asset.chainAsset ?: return null
+    if (requestedAmount.stripTrailingZeros().scale() > chainAsset.precision.value) return null
+
+    return SwapHistoryRepeat(
+        assetIn = assetIn,
+        assetOut = assetOut,
+        specifiedAmountPlanks = chainAsset.planksFromAmount(requestedAmount),
+        direction = direction,
+    )
 }
 
 private fun SwapHistoryRecord.initialInput(): SwapHistoryRepeat? {
@@ -32,7 +51,7 @@ private fun SwapHistoryRecord.initialInput(): SwapHistoryRepeat? {
     return SwapHistoryRepeat(
         assetIn = assetIn,
         assetOut = assetOut,
-        amountInPlanks = amountIn.movePointRight(precision).toBigInteger(),
+        specifiedAmountPlanks = amountIn.movePointRight(precision).toBigInteger(),
     )
 }
 
@@ -63,7 +82,7 @@ private fun SwapHistoryRecord.unspentInput(): SwapHistoryRepeat? {
     return SwapHistoryRepeat(
         assetIn = last.assetOut.id,
         assetOut = assetOut,
-        amountInPlanks = receipt.receivedAmountInPlanks,
+        specifiedAmountPlanks = receipt.receivedAmountInPlanks,
     )
 }
 
@@ -81,8 +100,8 @@ fun ExternalSwapExecution.repeatParams(payAsset: Chain.Asset): SwapHistoryRepeat
         ExternalSwapExecution.Status.EXCHANGING, ExternalSwapExecution.Status.COMPLETED,
         ExternalSwapExecution.Status.FAILED, ExternalSwapExecution.Status.ON_HOLD, ExternalSwapExecution.Status.UNKNOWN -> null
     } ?: return null
-    val amountInPlanks = amount.movePointRight(payAsset.precision.value).toBigInteger()
-    if (amountInPlanks.isNonPositive) return null
+    val specifiedAmountPlanks = amount.movePointRight(payAsset.precision.value).toBigInteger()
+    if (specifiedAmountPlanks.isNonPositive) return null
 
-    return SwapHistoryRepeat(assetIn = this.payAsset, assetOut = receiveAsset, amountInPlanks = amountInPlanks)
+    return SwapHistoryRepeat(assetIn = this.payAsset, assetOut = receiveAsset, specifiedAmountPlanks = specifiedAmountPlanks)
 }

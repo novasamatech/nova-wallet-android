@@ -5,6 +5,7 @@ import java.math.BigDecimal
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapRemainingRoute
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgressStep
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmittedTransaction
 
@@ -45,6 +46,19 @@ sealed interface SwapExecutionProgress {
     data object OrderMissing : SwapExecutionProgress
 
     data object RestoreCheckpoint : SwapExecutionProgress
+
+    sealed interface Recovered : SwapExecutionProgress {
+
+        val stepIndex: Int
+
+        val execution: SwapStepExecution
+
+        data class Completed(override val stepIndex: Int, override val execution: SwapStepExecution) : Recovered
+
+        data class Rejected(override val stepIndex: Int, override val execution: SwapStepExecution) : Recovered
+
+        data class DeliveryFailed(override val stepIndex: Int, override val execution: SwapStepExecution) : Recovered
+    }
 
     enum class Deposit : SwapExecutionProgress {
         PREPARING, AWAITING_CONFIRMATION, SIGNING, BLOCKED

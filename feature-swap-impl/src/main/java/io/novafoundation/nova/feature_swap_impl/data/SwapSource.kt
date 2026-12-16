@@ -7,6 +7,7 @@ import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
 import io.novafoundation.nova.core_db.model.operation.OperationLocal
 import io.novafoundation.nova.core_db.model.SwapExchangerAOrderLinkLocal
+import io.novafoundation.nova.core_db.model.SwapFeeLocal
 import io.novafoundation.nova.core_db.model.SwapLocal
 import io.novafoundation.nova.core_db.model.SwapStepLocal
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepReference
@@ -49,9 +50,15 @@ class SwapSource @Inject constructor(
 
     fun observeHistory(metaAccountId: Long) = swapDao.observeHistory(metaAccountId)
 
+    fun observeStepStatuses(metaAccountId: Long) = swapDao.observeStepStatuses(metaAccountId)
+
     fun observeSwap(metaAccountId: Long, swapId: String) = swapDao.observeSwap(metaAccountId, swapId)
 
     suspend fun findSwap(swapId: String) = swapDao.findSwap(swapId)
+
+    suspend fun recordPaidFees(metaAccountId: Long, swapId: String, fees: List<SwapFeeLocal>) {
+        swapDao.recordPaidFees(metaId = metaAccountId, swapId = swapId, fees = fees)
+    }
 
     suspend fun findStepBySession(swapId: String, sessionId: String) = swapDao.findStepBySession(swapId, sessionId)
 

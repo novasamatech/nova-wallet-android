@@ -2,6 +2,7 @@ package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
 import io.novafoundation.nova.common.data.network.NetworkApiCreator
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
+import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal.State
 import io.novafoundation.nova.infrastructure.InfrastructureUrlMissingException
 import io.novafoundation.nova.infrastructure.InfrastructureUrls
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
@@ -475,8 +476,68 @@ class ExchangerASourceTest {
     }
 
     @Test
+    fun `simulated status paths distinguish final results from orders still requiring tracking`() = runBlocking {
+        val states = mapOf(
+            ChangeNowSimulation.COMPLETED to State.COMPLETED,
+            ChangeNowSimulation.REFUNDED to State.REFUNDED,
+            ChangeNowSimulation.FAILED to State.FAILED,
+            ChangeNowSimulation.EXPIRED to State.EXPIRED,
+            ChangeNowSimulation.ON_HOLD to State.ON_HOLD,
+            ChangeNowSimulation.UNKNOWN to State.UNKNOWN,
+        )
+        for ((scenario, expected) in states) {
+            val name = scenario.name.lowercase(Locale.ROOT)
+            val delay = when (scenario) {
+                ChangeNowSimulation.ON_HOLD -> 300
+                ChangeNowSimulation.UNKNOWN -> 60
+                else -> null
+            }
+            val body = """{"orderId":"$SIMULATED_ID","state":"$name","pollAfterSeconds":$delay,"payAmount":{},"receiveAmount":{},"refund":{}}"""
+            val fixture = Fixture(body = body, urls = developmentUrls())
+
+            val status = fixture.source.orderStatus(orderId = SIMULATED_ID, simulation = scenario)
+
+            assertEquals(expected, mapRemoteOrderStateToLocal(status.state))
+            assertEquals(expected in finalProviderStates, status.pollAfterSeconds == null)
+            assertEquals(name, fixture.backend.requests.single().header("X-Nova-Simulation"))
+        }
+    }
+
+    @Test
+    fun `simulation failures at quote creation or polling never retry in real mode`() = runBlocking {
+        val failures = mapOf(
+            ChangeNowSimulation.PAIR_UNAVAILABLE to 409,
+            ChangeNowSimulation.INVALID_ADDRESS to 400,
+            ChangeNowSimulation.ORDER_NOT_FOUND to 404,
+            ChangeNowSimulation.RATE_LIMITED to 503,
+            ChangeNowSimulation.PROVIDER_UNAVAILABLE to 503,
+            ChangeNowSimulation.UPSTREAM_UNAVAILABLE to 502,
+            ChangeNowSimulation.UPSTREAM_INVALID_RESPONSE to 502,
+        )
+        for ((scenario, code) in failures) {
+            val name = scenario.name.lowercase(Locale.ROOT)
+            val body = """{"error":{"code":"$name","message":"Unavailable"}}"""
+            val fixture = Fixture(body = body, status = code, urls = developmentUrls())
+            val error = runCatching {
+                when (scenario) {
+                    ChangeNowSimulation.INVALID_ADDRESS -> fixture.source.createOrder(request = orderRequest(), simulation = scenario)
+                    ChangeNowSimulation.ORDER_NOT_FOUND -> fixture.source.orderStatus(orderId = SIMULATED_ID, simulation = scenario)
+                    else -> {
+                        val request = ExchangerAQuoteRequest.pay(payAsset, receiveAsset, "12.34")
+                        fixture.source.quote(request = request, simulation = scenario)
+                    }
+                }
+            }.exceptionOrNull() as HttpException
+
+            assertEquals(code, error.code())
+            assertEquals(body, error.response()?.errorBody()?.string())
+            assertEquals(name, fixture.backend.requests.single().header("X-Nova-Simulation"))
+        }
+    }
+
+    @Test
     fun `saved simulated orders can be read with a chosen scenario or with simulation disabled`() = runBlocking {
-        for (simulation in listOf(ChangeNowSimulation.ORDER_NOT_FOUND, ChangeNowSimulation.DISABLED)) {
+        for (simulation in ChangeNowSimulation.selectable) {
             val fixture = Fixture(body = orderStatusBody(SIMULATED_ID), urls = developmentUrls())
 
             val status = fixture.source.orderStatus(orderId = SIMULATED_ID, simulation = simulation)

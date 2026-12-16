@@ -20,7 +20,7 @@ sealed class SwapRouteItemModel {
         val title: String,
         val amountFrom: TokenAmountModel,
         val amountTo: TokenAmountModel,
-        val detail: String,
+        val detail: String?,
         val chain: String
     ) : SwapRouteItemModel()
 }

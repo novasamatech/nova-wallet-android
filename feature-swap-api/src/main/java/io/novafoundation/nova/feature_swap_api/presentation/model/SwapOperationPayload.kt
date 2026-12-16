@@ -42,6 +42,7 @@ data class SwapQuotePayload(
     val roughFeeOut: BigInteger,
     val executionMillis: List<Long>?,
     val executionBufferMillis: Long,
+    val depositMillis: Long? = null,
 ) : Parcelable {
 
     val simulation: ChangeNowSimulation

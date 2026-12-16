@@ -1,6 +1,11 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history
 
 import androidx.lifecycle.viewModelScope
+import io.novafoundation.nova.feature_swap_impl.R
+import io.novafoundation.nova.feature_swap_impl.data.SwapHistoryPriceSource
+import io.novafoundation.nova.feature_swap_impl.presentation.history.filters.SwapHistoryFiltersCommunicator
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import io.novafoundation.nova.common.domain.ExtendedLoadingState
 import io.novafoundation.nova.common.mixin.retry.RealRetryMixinFactory
 import io.novafoundation.nova.common.resources.ResourceManager
@@ -48,6 +53,8 @@ class SwapHistoryViewModelTest {
 
     private val historyFormatter = mock(SwapHistoryFormatter::class.java)
 
+    private val priceSource = mock(SwapHistoryPriceSource::class.java)
+
     @Test
     fun `switching the selected account clears old history and cancels its observation`() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
@@ -63,6 +70,9 @@ class SwapHistoryViewModelTest {
         val secondRecord = mock(SwapHistoryRecord::class.java)
         val firstItem = SwapHistoryItemModel(
             id = SwapHistoryItemId(metaAccountId = 1L, swapId = "first"),
+            title = "Swap",
+            amountColor = R.color.text_primary,
+            indicator = SwapHistoryItemModel.Indicator.PENDING,
             pair = "pair",
             amount = "1",
             status = "Pending",
@@ -70,17 +80,28 @@ class SwapHistoryViewModelTest {
         )
         val secondItem = SwapHistoryItemModel(
             id = SwapHistoryItemId(metaAccountId = 2L, swapId = "second"),
+            title = "Swap",
+            amountColor = R.color.text_positive,
+            indicator = null,
             pair = "pair",
-            amount = "2",
-            status = "Pending",
+            amount = "+2",
+            status = "Completed",
             date = null,
         )
+        val communicator = mock(SwapHistoryFiltersCommunicator::class.java)
+        val responses = MutableSharedFlow<SwapHistoryFiltersCommunicator.Response>()
+        whenever(communicator.responseFlow).thenReturn(responses)
+        whenever(firstRecord.status).thenReturn(SwapHistoryRecord.Status.PENDING)
+        whenever(secondRecord.status).thenReturn(SwapHistoryRecord.Status.COMPLETED)
         whenever(selectedAccountUseCase.selectedMetaAccountFlow()).thenReturn(selectedAccount)
         whenever(historyInteractor.observeHistory(1L)).thenReturn(firstHistory)
         whenever(historyInteractor.observeHistory(2L)).thenReturn(secondHistory)
         whenever(chainRegistry.chainsById).thenReturn(chains)
         whenever(historyFormatter.format(firstRecord, emptyMap())).thenReturn(firstItem)
         whenever(historyFormatter.format(secondRecord, emptyMap())).thenReturn(secondItem)
+        val day = SwapHistoryDay(startOfDay = null, label = "Unknown date")
+        whenever(historyFormatter.group(listOf(firstItem))).thenReturn(mapOf(day to listOf(firstItem)))
+        whenever(historyFormatter.group(listOf(secondItem))).thenReturn(mapOf(day to listOf(secondItem)))
         val viewModel = SwapHistoryViewModel(
             selectedAccountUseCase = selectedAccountUseCase,
             router = router,
@@ -88,24 +109,41 @@ class SwapHistoryViewModelTest {
             historyInteractor = historyInteractor,
             chainRegistry = chainRegistry,
             historyFormatter = historyFormatter,
+            priceSource = priceSource,
+            filtersCommunicator = communicator,
         )
         try {
-            val states = Channel<ExtendedLoadingState<List<SwapHistoryItemModel>>>(Channel.UNLIMITED)
+            val states = Channel<ExtendedLoadingState<SwapHistoryViewModel.Content>>(Channel.UNLIMITED)
             val screen = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 viewModel.history.collect { states.send(it) }
             }
             assertEquals(ExtendedLoadingState.Loading, states.receive())
             firstHistory.subscriptionCount.first { it == 1 }
             firstHistory.emit(listOf(firstRecord))
-            assertEquals(listOf(firstItem), (states.receive() as ExtendedLoadingState.Loaded).data)
+            assertEquals(listOf(day, firstItem), (states.receive() as ExtendedLoadingState.Loaded).data.items)
+
+            viewModel.filtersClicked()
+            verify(communicator).openRequest(SwapHistoryFiltersCommunicator.Request(filters = SwapHistoryFilters()))
+            val completed = SwapHistoryFilters(statuses = setOf(SwapHistoryFilters.Status.COMPLETED))
+            responses.emit(SwapHistoryFiltersCommunicator.Response(filters = completed))
+            assertEquals(R.string.swap_history_filtered_empty, (states.receive() as ExtendedLoadingState.Loaded).data.emptyMessage)
+            assertEquals(true, viewModel.isFiltered.first())
 
             selectedAccount.value = secondAccount
             assertEquals(ExtendedLoadingState.Loading, states.receive())
             secondHistory.subscriptionCount.first { it == 1 }
             assertEquals(0, firstHistory.subscriptionCount.value)
             firstHistory.emit(listOf(firstRecord))
+            secondHistory.emit(emptyList())
+            assertEquals(R.string.swap_history_empty, (states.receive() as ExtendedLoadingState.Loaded).data.emptyMessage)
             secondHistory.emit(listOf(secondRecord))
-            assertEquals(listOf(secondItem), (states.receive() as ExtendedLoadingState.Loaded).data)
+            assertEquals(listOf(day, secondItem), (states.receive() as ExtendedLoadingState.Loaded).data.items)
+
+            whenever(selectedAccountUseCase.getSelectedMetaAccount()).thenReturn(secondAccount)
+            viewModel.operationClicked(firstItem)
+            verifyNoInteractions(router)
+            viewModel.operationClicked(secondItem)
+            verify(router).openSwapHistoryDetails(secondItem.id)
 
             screen.cancelAndJoin()
             secondHistory.subscriptionCount.first { it == 0 }

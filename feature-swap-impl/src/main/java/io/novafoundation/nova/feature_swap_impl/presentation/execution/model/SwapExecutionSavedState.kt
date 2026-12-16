@@ -47,3 +47,20 @@ internal fun SwapExecutionSavedState.withFailure(update: SwapExecutionProgress.T
         transactionHash = update.transaction?.hash
     )
 }
+
+internal fun SwapExecutionSavedState.withRecovered(update: SwapExecutionProgress.Recovered): SwapExecutionSavedState {
+    val recoveredStatus = when (update) {
+        is SwapExecutionProgress.Recovered.Completed -> Status.COMPLETED
+        is SwapExecutionProgress.Recovered.Rejected -> Status.FAILED
+        is SwapExecutionProgress.Recovered.DeliveryFailed -> Status.DELIVERY_FAILED
+    }
+    val sameTransaction = stepIndex == update.stepIndex && transactionChainId == update.execution.chainId &&
+        transactionHash == update.execution.signedHash
+    return copy(
+        status = recoveredStatus,
+        stepIndex = update.stepIndex,
+        reason = reason.takeIf { sameTransaction && status == recoveredStatus },
+        transactionChainId = update.execution.chainId,
+        transactionHash = update.execution.signedHash,
+    )
+}

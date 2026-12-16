@@ -42,6 +42,16 @@
         android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal" />
 
+    <TextView
+        android:id="@+id/swapFeeMissing"
+        style="@style/TextAppearance.NovaFoundation.Regular.Body"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:paddingVertical="16dp"
+        android:text="@string/swap_history_order_missing"
+        android:visibility="gone" />
+
     <androidx.core.widget.NestedScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

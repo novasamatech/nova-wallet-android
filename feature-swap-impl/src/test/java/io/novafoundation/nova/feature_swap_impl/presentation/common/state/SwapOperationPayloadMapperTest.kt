@@ -114,15 +114,21 @@ class SwapOperationPayloadMapperTest {
     }
 
     @Test
-    fun `review restores terminal time and counts operation times and buffer only once`() = runBlocking {
+    fun `review keeps the full provider range separate from the remaining transaction countdown`() = runBlocking {
         prepare()
+        `when`(edge.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
         `when`(service.resolveRoute(listOf(edge.routeId()), this)).thenReturn(listOf(edge))
         `when`(service.constructOperations(any() ?: unusedArgs)).thenReturn(listOf(operation))
         val terminalTime = 1.minutes..15.minutes
 
         suspend fun restore(operationTimes: List<Duration>, buffer: Duration): SwapQuote {
             val state = state(
-                executionEstimate = SwapExecutionEstimate(operationTimes, buffer, terminalTime),
+                executionEstimate = SwapExecutionEstimate.External(
+                    atomicOperationsEstimates = operationTimes,
+                    additionalBuffer = buffer,
+                    depositTime = if (operationTimes.isEmpty()) null else 6.seconds,
+                    providerTime = terminalTime
+                ),
                 terminalTime = terminalTime
             )
             return mapper.fromPayload(mapper.toPayload(state, 42, true), this).quote
@@ -130,11 +136,14 @@ class SwapOperationPayloadMapperTest {
 
         val direct = restore(emptyList(), Duration.ZERO)
         assertEquals(terminalTime, direct.quotedPath.path.last().executionTime)
-        assertEquals(terminalTime, direct.executionEstimate?.totalTimeRange())
+        assertEquals(terminalTime, (direct.executionEstimate as SwapExecutionEstimate.External).totalTimeRange())
 
-        val withPrefix = restore(listOf(12.seconds), 3.seconds)
+        val withPrefix = restore(listOf(5.seconds, 7.seconds), 3.seconds)
         assertEquals(terminalTime, withPrefix.quotedPath.path.last().executionTime)
-        assertEquals(75.seconds..915.seconds, withPrefix.executionEstimate?.totalTimeRange())
+        val estimate = withPrefix.executionEstimate as SwapExecutionEstimate.External
+        assertEquals(75.seconds..915.seconds, estimate.totalTimeRange())
+        assertEquals(21.seconds, estimate.remainingTimeWhenExecuting(stepIndex = 0))
+        assertEquals(16.seconds, estimate.remainingTimeWhenExecuting(stepIndex = 1))
     }
 
     @Test
@@ -212,7 +221,7 @@ class SwapOperationPayloadMapperTest {
 
     private fun state(
         dustCheckFee: SwapDustCheckFee = SwapDustCheckFee.QuoteFee,
-        executionEstimate: SwapExecutionEstimate = SwapExecutionEstimate(listOf(12.seconds), 3.seconds),
+        executionEstimate: SwapExecutionEstimate = SwapExecutionEstimate.OnChain(atomicOperationsEstimates = listOf(12.seconds), additionalBuffer = 3.seconds),
         terminalTime: ClosedRange<Duration>? = null,
     ): SwapState {
         val submission = SubmissionFeeWithLabel(SubstrateFee(BigInteger.valueOf(3), SubmissionOrigin(byteArrayOf(1), byteArrayOf(2)), input))

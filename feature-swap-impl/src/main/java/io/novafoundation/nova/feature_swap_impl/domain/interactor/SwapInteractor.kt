@@ -41,8 +41,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.validation.validations.in
 import io.novafoundation.nova.feature_swap_impl.domain.validation.validations.sufficientBalanceConsideringNonSufficientAssetsValidation
 import io.novafoundation.nova.feature_swap_impl.domain.validation.validations.sufficientNativeBalanceToPayFeeConsideringED
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
-import io.novafoundation.nova.feature_wallet_api.domain.model.FiatAmount
-import io.novafoundation.nova.feature_wallet_api.domain.model.planksToFiatOrNull
+import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
 import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
@@ -81,15 +80,7 @@ class SwapInteractor internal constructor(
         }
 
         val segments = feesBySegment.map { fees ->
-            val asset = fees.firstOrNull()?.asset ?: return@map null
-            val currency = tokens[asset.fullId]?.currency ?: return@map null
-            val total = fees.sumOf { fee ->
-                val token = tokens[fee.asset.fullId] ?: return@map null
-                if (token.currency != currency) return@map null
-
-                token.planksToFiatOrNull(fee.amount) ?: return@map null
-            }
-            FiatAmount(currency = currency, price = total)
+            fees.map { it.asset.fullId.withAmount(it.amount) }.totalFeeInFiat(tokens)
         }
         return SwapFeePrices(tokens = tokens, segments = segments)
     }

@@ -112,6 +112,8 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
             binder.swapExecutionAssets.setModel(it.assets)
             binder.swapExecutionRate.showValue(it.rate)
             binder.swapExecutionRoute.setSwapRouteModel(it.swapRouteModel)
+            binder.swapExecutionTime.letOrHide(it.estimatedExecutionTime) { time -> binder.swapExecutionTime.showValue(time) }
+            binder.swapExecutionDetailsRows.invalidateChildrenVisibility()
         }
         viewModel.progress.observeAndResume(::render)
     }
@@ -168,7 +170,7 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
         binder.swapExecutionAssets.setVisible(model.showReviewedTerms || model.assets != null)
         model.assets?.let(binder.swapExecutionAssets::setModel)
         binder.swapExecutionDetails.setVisible(model.showOperationDetails)
-        binder.swapExecutionTime.setVisible(model.details?.executionTime != null)
+        if (!model.showReviewedTerms) binder.swapExecutionTime.setVisible(model.details?.executionTime != null)
         binder.swapExecutionRecipient.letOrHide(model.details?.recipient, ::showRecipient)
         showCopyableValue(binder.swapExecutionExchangeId, model.details?.exchangeId)
         binder.swapExecutionRate.setVisible(model.showReviewedTerms || model.details?.rate != null)

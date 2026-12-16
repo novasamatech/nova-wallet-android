@@ -82,7 +82,7 @@ class SwapRouteSwapViewHolder(private val binder: ItemRouteSwapBinding) : SwapRo
         itemRouteSwapTitle.text = model.title
         itemRouteSwapAmountFrom.setModel(model.amountFrom)
         itemRouteSwapAmountTo.setModel(model.amountTo)
-        itemRouteSwapFee.text = model.detail
+        itemRouteSwapFee.setTextOrHide(model.detail)
         itemRouteSwapChain.text = model.chain
     }
 

@@ -91,9 +91,10 @@ class SwapExecutionRecoverySourceTest {
 
     private val metadata = mock(RuntimeMetadata::class.java)
 
+    private val blockSource = SwapTransactionBlockSource(blockApi = blockApi, rpcCalls = rpcCalls)
+
     private val recoverySource = SwapExecutionRecoverySource(
-        blockApi = blockApi,
-        rpcCalls = rpcCalls,
+        blockSource = blockSource,
         eventsRepository = eventsRepository,
         assetSourceRegistry = assetSourceRegistry,
         chainRegistry = chainRegistry,

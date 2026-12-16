@@ -73,11 +73,16 @@ class ExchangerAOrderRepository @Inject constructor(
     suspend fun unfinishedOrderKeys(): List<OrderAttemptKey> =
         orderDao.unfinishedAttempts(finalProviderStates).map { OrderAttemptKey(it.metaId, OrderAttemptId.fromString(it.orderAttemptId)) }
 
-    @Throws(IOException::class)
-    suspend fun refreshExecution(key: OrderAttemptKey) {
-        val saved = orderDao.findWithStatus(key.metaAccountId, key.attemptId.value) ?: return
-        val execution = saved.toExecution() ?: return
-        if (execution.isFinished) return
+    @Throws(IOException::class, IllegalArgumentException::class)
+    suspend fun refreshExecution(key: OrderAttemptKey) = refreshStatus(key) { !it.isFinished }
+
+    @Throws(IOException::class, IllegalArgumentException::class)
+    suspend fun refreshMissingResult(key: OrderAttemptKey) = refreshStatus(key, ExternalSwapExecution::hasIncompleteResult)
+
+    @Throws(IOException::class, IllegalArgumentException::class)
+    private suspend fun refreshStatus(key: OrderAttemptKey, canRefresh: (ExternalSwapExecution) -> Boolean) {
+        val execution = getExecution(key) ?: return
+        if (!canRefresh(execution)) return
 
         val simulation = if (execution.isSimulated) {
             swapSource.findOrderStep(key)?.route?.singleOrNull()?.simulationScenario ?: ChangeNowSimulation.DISABLED
@@ -88,12 +93,12 @@ class ExchangerAOrderRepository @Inject constructor(
         orderDao.runInTransaction {
             val current = orderDao.findWithStatus(key.metaAccountId, key.attemptId.value) ?: return@runInTransaction
             val currentExecution = current.toExecution() ?: return@runInTransaction
-            if (currentExecution.isFinished || currentExecution.orderId != execution.orderId) return@runInTransaction
+            if (currentExecution.orderId != execution.orderId || !canRefresh(currentExecution)) return@runInTransaction
             val status = response.mapToStatus(current)
             if (status == current.status) return@runInTransaction
 
             orderDao.saveStatus(status)
-            if (status.state == State.COMPLETED && !currentExecution.isSimulated) {
+            if (!currentExecution.isFinished && status.state == State.COMPLETED && !currentExecution.isSimulated) {
                 showReceivedAssetUseCase.onOwnFundsReceivedByWallet(key.metaAccountId, currentExecution.receiveAsset)
             }
         }

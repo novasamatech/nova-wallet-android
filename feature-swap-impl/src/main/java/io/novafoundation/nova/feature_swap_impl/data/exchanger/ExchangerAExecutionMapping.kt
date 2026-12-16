@@ -3,6 +3,7 @@ package io.novafoundation.nova.feature_swap_impl.data.exchanger
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.isSimulatedOrderId
 import io.novafoundation.nova.common.utils.isNegative
 import io.novafoundation.nova.common.utils.isPositive
+import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Submission
 import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal
 import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal.State
@@ -35,14 +36,12 @@ internal fun ExchangerAOrderWithStatus.toReviewOrder(): ExternalSwapOrder {
 internal fun ExchangerAOrderWithStatus.toExecution(): ExternalSwapExecution? {
     val created = order.created ?: return null
     val providerState = status?.state
-    val depositBlocked = created.blockReason != null && order.submission == null && status?.depositClosed != true &&
-        (providerState == null || providerState == State.AWAITING_DEPOSIT || providerState == State.UNKNOWN)
-    val executionStatus = when {
-        order.submission?.state == Submission.State.REJECTED -> Status.DEPOSIT_FAILED
-        depositBlocked -> Status.DEPOSIT_BLOCKED
-        providerState != null -> providerState.toExecutionStatus()
-        else -> Status.AWAITING_DEPOSIT
-    }
+    val executionStatus = mapExternalSwapExecutionStatus(
+        submission = order.submission?.state,
+        blockReason = created.blockReason,
+        providerState = providerState,
+        depositClosed = status?.depositClosed,
+    )
 
     val expectedReceive = status?.expectedReceiveAmount?.toBigDecimal()
         ?: created.amounts?.receiveAmount?.toBigDecimalOrNull()
@@ -70,6 +69,22 @@ internal fun ExchangerAOrderWithStatus.toExecution(): ExternalSwapExecution? {
         signingAddress = order.reviewedDeposit?.signingAddress,
         depositState = depositState(),
     )
+}
+
+internal fun mapExternalSwapExecutionStatus(
+    submission: Submission.State?,
+    blockReason: ExchangerAOrderLocal.BlockReason?,
+    providerState: State?,
+    depositClosed: Boolean?,
+): Status {
+    val depositBlocked = blockReason != null && submission == null && depositClosed != true &&
+        (providerState == null || providerState == State.AWAITING_DEPOSIT || providerState == State.UNKNOWN)
+    return when {
+        submission == Submission.State.REJECTED -> Status.DEPOSIT_FAILED
+        depositBlocked -> Status.DEPOSIT_BLOCKED
+        providerState != null -> providerState.toExecutionStatus()
+        else -> Status.AWAITING_DEPOSIT
+    }
 }
 
 private fun ExchangerAOrderWithStatus.depositState(): DepositState {
@@ -141,7 +156,10 @@ internal fun ExchangerAOrderStatusRemote.mapToStatus(saved: ExchangerAOrderWithS
     val updatedMillis = updatedAt?.time
     val previousUpdate = last?.updatedAt
     if (last != null) {
-        if (last.state in finalProviderStates || updatedMillis != null && previousUpdate != null && updatedMillis < previousUpdate) return last
+        if (updatedMillis != null && previousUpdate != null && updatedMillis < previousUpdate) return last
+        if (last.state in finalProviderStates) {
+            return if (newState == last.state) fillMissingResult(last) else last
+        }
         if (last.depositClosed && last.state != State.AWAITING_DEPOSIT && newState == State.AWAITING_DEPOSIT) return last
         if (last.state == State.EXCHANGING && newState == State.CONFIRMING) return last
     }
@@ -171,6 +189,46 @@ internal fun ExchangerAOrderStatusRemote.mapToStatus(saved: ExchangerAOrderWithS
         updatedAt = updatedMillis ?: last?.updatedAt,
     )
 }
+
+// A terminal order can get its transfer details later. Its result and timestamps are already final.
+@Throws(IOException::class)
+private fun ExchangerAOrderStatusRemote.fillMissingResult(saved: ExchangerAOrderStatusLocal): ExchangerAOrderStatusLocal {
+    val depositHash = depositTxHash?.takeUnless(String::isBlank)
+    if (saved.depositTxHash.conflictsWith(depositHash) || saved.actualPayAmount.conflictsWithAmount(payAmount.actual)) return saved
+
+    val paid = saved.actualPayAmount ?: payAmount.actual?.validAmount()
+    val deposit = saved.depositTxHash ?: depositHash
+    return when (saved.state) {
+        State.COMPLETED -> {
+            val hash = payoutTxHash?.takeUnless(String::isBlank)
+            if (saved.payoutTxHash.conflictsWith(hash) || saved.actualReceiveAmount.conflictsWithAmount(receiveAmount.actual)) return saved
+
+            saved.copy(
+                actualPayAmount = paid,
+                depositTxHash = deposit,
+                actualReceiveAmount = saved.actualReceiveAmount ?: receiveAmount.actual?.validAmount(),
+                payoutTxHash = saved.payoutTxHash ?: hash,
+            )
+        }
+        State.REFUNDED -> {
+            val hash = refund.txHash?.takeUnless(String::isBlank)
+            if (saved.refundTxHash.conflictsWith(hash) || saved.refundAmount.conflictsWithAmount(refund.amount)) return saved
+
+            saved.copy(
+                actualPayAmount = paid,
+                depositTxHash = deposit,
+                refundAmount = saved.refundAmount ?: refund.amount?.validAmount(),
+                refundTxHash = saved.refundTxHash ?: hash,
+            )
+        }
+        else -> saved
+    }
+}
+
+private fun String?.conflictsWith(incoming: String?): Boolean = this != null && incoming != null && this != incoming
+
+private fun String?.conflictsWithAmount(incoming: String?): Boolean =
+    this != null && incoming != null && incoming.toBigDecimalOrNull()?.compareTo(toBigDecimal()) != 0
 
 @Throws(IOException::class)
 private fun String.validAmount(): String {

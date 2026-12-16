@@ -19,6 +19,7 @@ import io.novafoundation.nova.common.databinding.ViewExecutionTimerBinding
 import io.novafoundation.nova.common.utils.WithContextExtensions
 import io.novafoundation.nova.common.utils.inflater
 import io.novafoundation.nova.common.utils.makeGone
+import io.novafoundation.nova.common.utils.makeInvisible
 import io.novafoundation.nova.common.utils.makeVisible
 import io.novafoundation.nova.common.utils.setTextColorRes
 import kotlin.math.cos
@@ -82,12 +83,12 @@ class ExecutionTimerView @JvmOverloads constructor(
 
             State.Indeterminate -> {
                 showProgressWithAnimation()
-                binder.executionTimeSwitcher.makeGone()
-                binder.executionTimeSeconds.makeGone()
+                hideCountdown()
             }
 
             is State.CountdownTimer -> {
                 showProgressWithAnimation()
+                binder.executionBackground.makeVisible()
                 binder.executionTimeSwitcher.fadeInWithScale()
                 binder.executionTimeSeconds.fadeInWithScale()
 
@@ -109,13 +110,19 @@ class ExecutionTimerView @JvmOverloads constructor(
             if (repeatInterval != null) {
                 currentTimer = countdownTimer(repeatInterval, repeatInterval).also { it.start() }
             } else if (indeterminateOnFinish) {
-                binder.executionTimeSwitcher.makeGone()
-                binder.executionTimeSeconds.makeGone()
+                hideCountdown()
             }
         }
     }
 
+    private fun hideCountdown() {
+        binder.executionBackground.makeInvisible()
+        binder.executionTimeSwitcher.makeGone()
+        binder.executionTimeSeconds.makeGone()
+    }
+
     private fun hideTimerWithAnimation() {
+        binder.executionBackground.makeVisible()
         binder.executionProgress.fadeOut()
         binder.executionTimeSwitcher.fadeOutWithScale()
         binder.executionTimeSeconds.fadeOutWithScale()

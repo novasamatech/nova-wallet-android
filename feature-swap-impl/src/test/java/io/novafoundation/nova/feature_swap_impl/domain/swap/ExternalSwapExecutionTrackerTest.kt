@@ -8,6 +8,7 @@ import io.novafoundation.nova.feature_swap_impl.data.repository.SwapHistoryRepos
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistorySnapshot
 import io.novafoundation.nova.test_shared.whenever
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import android.util.Log
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
@@ -17,6 +18,8 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationFeeDisplayData.SwapFeeType
+import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
 import java.math.BigInteger
 import java.math.BigDecimal
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -68,6 +71,8 @@ class ExternalSwapExecutionTrackerTest {
             SwapHistorySnapshot(records = records, orderKeys = keys)
         }
         whenever(historyRepository.observeHistory(first.metaAccountId)).thenReturn(snapshots)
+        whenever(historyRepository.observeHasActiveSwap(first.metaAccountId))
+            .thenReturn(rows.map { records -> records.any { it.isActive } }.distinctUntilChanged())
         whenever(orderRepository.unfinishedOrderKeys()).thenReturn(emptyList())
         val history = SwapHistoryInteractor(
             historyRepository = historyRepository,
@@ -79,6 +84,7 @@ class ExternalSwapExecutionTrackerTest {
         backgroundScope.launch { tracker.trackWhileForeground() }
         runCurrent()
         verify(orderRepository, never()).refreshExecution(first)
+        verify(historyRepository, never()).observeHistory(first.metaAccountId)
 
         val list = backgroundScope.launch { history.observeHistory(first.metaAccountId).collect() }
         backgroundScope.launch { tracker.trackWhileVisible(orderRepository.observeExecution(first)) { setOf(first) }.collect() }
@@ -150,6 +156,39 @@ class ExternalSwapExecutionTrackerTest {
         runCurrent()
         verify(recoveryInteractor, times(2)).reconcile(id.metaAccountId, id.swapId)
         assertEquals(listOf(pending, failed), observed)
+    }
+
+    @Test
+    fun `only an executed step with an unsettled fee triggers a receipt lookup when viewing details`() = runTest {
+        val history = SwapHistoryInteractor(
+            historyRepository = historyRepository,
+            executionTracker = tracker,
+            recoveryInteractor = recoveryInteractor,
+        )
+        val original = historyRecord(first, state = SwapStepExecution.State.Completed(BigInteger.TEN), signedHash = "signed")
+        val step = original.steps.single() as SwapHistoryStep.OnChain
+        val estimate = SwapHistoryStep.NetworkFee(type = SwapFeeType.NETWORK, amount = step.assetIn.id.withAmount(BigInteger.TEN))
+        val pending = step.copy(execution = null, networkFees = listOf(estimate))
+        val confirmed = step.copy(networkFees = listOf(estimate))
+        val paid = step.copy(networkFees = listOf(estimate.copy(isEstimated = false)))
+        val records = MutableStateFlow(original.copy(steps = listOf(pending)))
+        val id = original.id
+        whenever(historyRepository.observeDetails(id.metaAccountId, id.swapId)).thenReturn(records)
+        val observed = mutableListOf<SwapHistoryRecord?>()
+        backgroundScope.launch { history.observeDetails(id.metaAccountId, id.swapId).collect(observed::add) }
+        runCurrent()
+        verify(historyRepository, never()).refreshPaidFees(any(), any())
+
+        val completed = original.copy(steps = listOf(confirmed))
+        records.value = completed
+        runCurrent()
+        verify(historyRepository).refreshPaidFees(completed, listOf(0))
+
+        val settled = original.copy(steps = listOf(paid))
+        records.value = settled
+        runCurrent()
+        assertEquals(settled, observed.last())
+        verify(historyRepository, times(1)).refreshPaidFees(any(), any())
     }
 
     private fun historyRecord(
@@ -279,9 +318,47 @@ class ExternalSwapExecutionTrackerTest {
     }
 
     @Test
-    fun `details keep the same financial status and clear the warning after a successful poll`() = runTest {
-        val order = requireNotNull(stubActive(first, 10).value)
-        whenever(order.status).thenReturn(ExternalSwapExecution.Status.CONFIRMING)
+    fun `only history detail visits retry a missing result and failed reads keep the saved result visible`() = runTest {
+        val order = mock(ExternalSwapExecution::class.java)
+        whenever(order.status).thenReturn(ExternalSwapExecution.Status.REFUNDED)
+        whenever(order.isFinished).thenReturn(true)
+        whenever(order.hasIncompleteResult).thenReturn(true)
+        val saved = externalRecord(order)
+        val records = MutableStateFlow(saved)
+        val id = saved.id
+        whenever(historyRepository.observeDetails(id.metaAccountId, id.swapId)).thenReturn(records)
+        doAnswer { throw IOException("offline") }.`when`(orderRepository).refreshMissingResult(first)
+        val history = SwapHistoryInteractor(
+            historyRepository = historyRepository,
+            executionTracker = tracker,
+            recoveryInteractor = recoveryInteractor,
+        )
+        val observed = mutableListOf<SwapHistoryRecord?>()
+        mockStatic(Log::class.java).use {
+            backgroundScope.launch { history.observeDetails(id.metaAccountId, id.swapId).collect() }
+            runCurrent()
+            verify(orderRepository, never()).refreshMissingResult(first)
+
+            val visit = backgroundScope.launch { history.observeHistoryDetails(id.metaAccountId, id.swapId).collect(observed::add) }
+            runCurrent()
+            val updated = saved.copy(createdAt = 100L)
+            records.value = updated
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(listOf(saved, updated), observed)
+            verify(orderRepository).refreshMissingResult(first)
+            visit.cancelAndJoin()
+
+            backgroundScope.launch { history.observeHistoryDetails(id.metaAccountId, id.swapId).collect() }
+            runCurrent()
+            verify(orderRepository, times(2)).refreshMissingResult(first)
+            verify(orderRepository, never()).refreshExecution(first)
+            verify(depositReconciler, never()).reconcile(first)
+            assertTrue(tracker.unavailableOrders.value.isEmpty())
+        }
+    }
+
+    private fun externalRecord(order: ExternalSwapExecution): SwapHistoryRecord {
         val attempt = SwapHistoryStep.ExchangerA.OrderAttempt(
             attemptIndex = 0,
             key = first,
@@ -290,7 +367,14 @@ class ExternalSwapExecutionTrackerTest {
         val saved = historyRecord(first)
         val edge = saved.steps.single().route.single().copy(exchangeType = SwapExchangeType.EXCHANGER_A)
         val external = SwapHistoryStep.ExchangerA(route = listOf(edge), attempts = listOf(attempt))
-        val record = saved.copy(steps = listOf(external))
+        return saved.copy(steps = listOf(external))
+    }
+
+    @Test
+    fun `details keep the same financial status and clear the warning after a successful poll`() = runTest {
+        val order = requireNotNull(stubActive(first, 10).value)
+        whenever(order.status).thenReturn(ExternalSwapExecution.Status.CONFIRMING)
+        val record = externalRecord(order)
         val history = SwapHistoryInteractor(
             historyRepository = historyRepository,
             executionTracker = tracker,

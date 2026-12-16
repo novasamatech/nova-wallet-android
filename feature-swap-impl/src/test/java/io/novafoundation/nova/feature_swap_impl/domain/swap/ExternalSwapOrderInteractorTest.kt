@@ -382,6 +382,89 @@ class ExternalSwapOrderInteractorTest {
     }
 
     @Test
+    fun `late payout fills a completed order only once without another success notification`() = runTest {
+        setup()
+        saveLegacyOrder()
+        val key = OrderAttemptKey(metaAccountId = WALLET, attemptId = REVIEW)
+        status = statusResponse(state = "completed", actualPayAmount = "2.34", createdAt = Date(90), updatedAt = Date(100))
+        orderRepository.refreshExecution(key)
+        val completed = requireNotNull(orderRepository.getExecution(key))
+        assertTrue(completed.hasIncompleteResult)
+
+        status = statusResponse(
+            state = "completed",
+            actualPayAmount = "2.340",
+            actualReceiveAmount = "0.115",
+            depositHash = TX_HASH,
+            payoutHash = "payout",
+            refundHash = "unrelated",
+            receiveAmount = "0.1",
+            createdAt = Date(110),
+            updatedAt = Date(120),
+        )
+        orderRepository.refreshExecution(key)
+        assertEquals(1, statusRequests)
+        orderRepository.refreshMissingResult(key)
+        orderRepository.refreshMissingResult(key)
+
+        val expected = completed.copy(actualReceiveAmount = BigDecimal("0.115"), depositTxHash = TX_HASH, payoutTxHash = "payout")
+        assertEquals(expected, orderRepository.getExecution(key))
+        assertEquals(90L, orderDao.findWithStatus(WALLET, REVIEW.value)?.status?.createdAt)
+        assertEquals(2, statusRequests)
+        verify(showReceivedAssetUseCase).onOwnFundsReceivedByWallet(WALLET, receive.fullId)
+        assertTrue(orderRepository.unfinishedOrderKeys().isEmpty())
+        assertTrue(requests.isEmpty())
+        assertEquals(0, signingRequests)
+    }
+
+    @Test
+    fun `late refund ignores conflicts stale data and a different final status`() = runTest {
+        setup()
+        saveLegacyOrder()
+        val key = OrderAttemptKey(metaAccountId = WALLET, attemptId = REVIEW)
+        status = statusResponse(state = "refunded", refundAmount = "2.1", depositHash = TX_HASH, updatedAt = Date(100))
+        orderRepository.refreshExecution(key)
+        val refunded = requireNotNull(orderRepository.getExecution(key))
+        val rejected = listOf(
+            statusResponse(state = "completed", actualReceiveAmount = "0.115", payoutHash = "payout"),
+            statusResponse(state = "refunded", refundHash = "stale", updatedAt = Date(99)),
+            statusResponse(state = "refunded", refundHash = "conflict", refundAmount = "2.2"),
+            statusResponse(state = "refunded", refundHash = "invalid", depositHash = "another-deposit"),
+            statusResponse(state = "refunded", refundHash = " "),
+        )
+        for (reply in rejected) {
+            status = reply
+            orderRepository.refreshMissingResult(key)
+            assertEquals(refunded, orderRepository.getExecution(key))
+        }
+
+        status = statusResponse(state = "refunded", refundHash = "refund", orderId = "different")
+        assertTrue(runCatching { orderRepository.refreshMissingResult(key) }.exceptionOrNull() is IOException)
+        assertEquals(refunded, orderRepository.getExecution(key))
+
+        status = statusResponse(state = "refunded", refundHash = "refund", actualPayAmount = "2.34", payoutHash = "unrelated")
+        orderRepository.refreshMissingResult(key)
+        assertEquals(refunded.copy(actualPayAmount = BigDecimal("2.34"), refundTxHash = "refund"), orderRepository.getExecution(key))
+        verifyNoInteractions(showReceivedAssetUseCase)
+    }
+
+    @Test
+    fun `result lookup skips active failed and expired orders`() = runTest {
+        setup()
+        saveLegacyOrder()
+        val key = OrderAttemptKey(metaAccountId = WALLET, attemptId = REVIEW)
+        orderRepository.refreshMissingResult(key)
+        assertEquals(0, statusRequests)
+        status = statusResponse(state = "failed")
+        orderRepository.refreshExecution(key)
+        val failed = requireNotNull(orderRepository.getExecution(key))
+        assertTrue(!failed.copy(status = ExternalSwapExecution.Status.EXPIRED).hasIncompleteResult)
+        orderRepository.refreshMissingResult(key)
+        assertEquals(1, statusRequests)
+        verifyNoInteractions(showReceivedAssetUseCase)
+    }
+
+    @Test
     fun `deleting the wallet while refreshing drops the provider reply`() = runTest {
         setup()
         saveLegacyOrder()
@@ -1135,6 +1218,7 @@ class ExternalSwapOrderInteractorTest {
         pollingDelay: Int? = 30,
         payout: String = receiveChain.addressOf(payoutId),
         createdAt: Date? = null,
+        updatedAt: Date? = null,
         orderId: String = ORDER_ID,
         depositAddress: String = payChain.addressOf(depositId),
     ) = ExchangerAOrderStatusRemote(
@@ -1150,7 +1234,7 @@ class ExternalSwapOrderInteractorTest {
         payoutTxHash = payoutHash,
         refund = ExchangerAOrderStatusRemote.Refund(refundAmount, refundHash),
         createdAt = createdAt,
-        updatedAt = null,
+        updatedAt = updatedAt,
     )
 
     private fun reopened(): ExternalSwapOrderInteractor {

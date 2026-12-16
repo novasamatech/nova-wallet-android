@@ -143,7 +143,7 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
 
         viewModel.slippageAlertMixin.slippageAlertMessage.observe { binder.swapConfirmationAlert.setMessageOrHide(it) }
 
-        viewModel.simulationMessage.observe { binder.swapConfirmationSimulation.setMessageOrHide(it) }
+        viewModel.warningMessage.observe { binder.swapConfirmationWarning.setMessageOrHide(it) }
 
         viewModel.confirmButtonState.observe(binder.swapConfirmationButton::setState)
         viewModel.confirmationMessage.observe { binder.swapConfirmationOrderMessage.setTextOrHide(it) }

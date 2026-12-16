@@ -71,6 +71,10 @@ class SwapContinuationInteractor @Inject constructor(
 
     suspend fun remainingRoute(id: SwapHistoryItemId): SwapRemainingRoute {
         val record = historyRepository.observeDetails(id.metaAccountId, id.swapId).first() ?: return SwapRemainingRoute.Unavailable
+        return remainingRoute(record)
+    }
+
+    internal fun remainingRoute(record: SwapHistoryRecord): SwapRemainingRoute {
         val continuation = record.continuation as? SwapContinuation.Available ?: return SwapRemainingRoute.Unavailable
         return when (val funding = continuation.funding) {
             Funding.Direct -> SwapRemainingRoute.Unavailable

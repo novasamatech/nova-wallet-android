@@ -74,8 +74,7 @@ class SwapPreparationInteractorTest {
 
     private val fee = mock(SwapFee::class.java)
 
-    @Test
-    fun `confirmation persists every edge of a batch with immutable identity and original exact-out terms`() = runTest {
+    private suspend fun captureBatch(): List<CreateSwapHistoryEntryParams> {
         val route = edges.map { it.routeId() }
         val assetIn = assets.first().fullId
         val assetOut = assets.last().fullId
@@ -83,14 +82,27 @@ class SwapPreparationInteractorTest {
         whenever(operation.assetIn).thenReturn(assetIn)
         whenever(operation.assetOut).thenReturn(assetOut)
         val origin = SubmissionOrigin.singleOrigin(byteArrayOf(7))
-        val segmentFee = SubmissionOnlyAtomicSwapOperationFee(SubstrateFee(BigInteger.ONE, origin, assets.first()))
-        val netFlow = SwapFee.SwapSegment.SegmentNetFlow(BigInteger.valueOf(1000), BigInteger.valueOf(1990), BigInteger.valueOf(1950))
+        val submissionFee = SubstrateFee(amount = BigInteger.ONE, submissionOrigin = origin, asset = assets.first())
+        val segmentFee = SubmissionOnlyAtomicSwapOperationFee(submissionFee)
+        val netFlow = SwapFee.SwapSegment.SegmentNetFlow(
+            amountIn = BigInteger.valueOf(1000),
+            amountOut = BigInteger.valueOf(1990),
+            amountOutMin = BigInteger.valueOf(1950),
+        )
         whenever(fee.route).thenReturn(route)
-        whenever(fee.segments).thenReturn(listOf(SwapFee.SwapSegment(segmentFee, operation, netFlow)))
+        whenever(fee.segments).thenReturn(listOf(SwapFee.SwapSegment(fee = segmentFee, operation = operation, netFlow = netFlow)))
         whenever(historyRepository.steps(7, "swap")).thenReturn(emptyList())
         val snapshots = mutableListOf<CreateSwapHistoryEntryParams>()
-        doAnswer { snapshots += it.getArgument<CreateSwapHistoryEntryParams>(0); null }.`when`(historyRepository).save(any())
+        doAnswer {
+            snapshots += it.getArgument<CreateSwapHistoryEntryParams>(0)
+            null
+        }.`when`(historyRepository).save(any())
+        return snapshots
+    }
 
+    @Test
+    fun `confirmation persists every edge of a batch with immutable identity and original exact-out terms`() = runTest {
+        val snapshots = captureBatch()
         interactor.prepare("swap", 7, quote, fee, Fraction.ZERO)
         val first = snapshots.single()
         whenever(historyRepository.steps(7, "swap")).thenReturn(first.steps)
@@ -102,8 +114,44 @@ class SwapPreparationInteractorTest {
         assertEquals(BigDecimal("20.00"), first.requestedAmount)
         assertEquals(BigDecimal("19.90"), first.estimatedAmountOut)
         assertEquals(SwapDirection.SPECIFIED_OUT, first.direction)
+        assertEquals(listOf(BigInteger.valueOf(1000), null), first.steps.map { it.estimatedAmountInPlanks })
+        assertEquals(listOf(null, BigInteger.valueOf(1990)), first.steps.map { it.estimatedAmountOutPlanks })
         assertEquals(first.steps, snapshots.last().steps)
         assertEquals(first.id, snapshots.last().id)
+
+        val segment = fee.segments.single()
+        val changedNetFlow = SwapFee.SwapSegment.SegmentNetFlow(
+            amountIn = BigInteger.valueOf(1100),
+            amountOut = BigInteger.valueOf(2100),
+            amountOutMin = segment.netFlow.amountOutMin,
+        )
+        whenever(fee.segments).thenReturn(listOf(segment.copy(netFlow = changedNetFlow)))
+        interactor.prepare("swap", 7, quote, fee, Fraction.ZERO)
+        assertEquals(first.steps, snapshots.last().steps)
+
+        val withoutEstimates = first.steps.map { it.copy(estimatedAmountInPlanks = null, estimatedAmountOutPlanks = null) }
+        whenever(historyRepository.steps(7, "swap")).thenReturn(withoutEstimates)
+        interactor.prepare("swap", 7, quote, fee, Fraction.ZERO)
+        assertEquals(withoutEstimates, snapshots.last().steps)
+
+        val changedRoute = withoutEstimates.map { it.copy(poolId = "another-pool") }
+        whenever(historyRepository.steps(7, "swap")).thenReturn(changedRoute)
+        val rejected = runCatching { interactor.prepare("swap", 7, quote, fee, Fraction.ZERO) }
+        assertTrue(rejected.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(4, snapshots.size)
+    }
+
+    @Test
+    fun `history saves the edited confirmed requested amount for either input side`() = runTest {
+        val snapshots = captureBatch()
+        for (direction in SwapDirection.entries) {
+            val reviewed = quote.copy(direction = direction, requestedAmount = 1000.toBigInteger())
+            val edited = reviewed.copy(requestedAmount = 800.toBigInteger())
+            interactor.prepare(swapId = "swap", metaAccountId = 7, quote = edited, fee = fee, slippage = Fraction.ZERO)
+
+            assertEquals(BigDecimal("8.00"), snapshots.last().requestedAmount)
+            assertEquals(direction, snapshots.last().direction)
+        }
     }
 
     @Test

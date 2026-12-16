@@ -27,7 +27,7 @@ class SwapHistoryRepeatExternalTest {
     @Test
     fun `a mixed refund repeats from the actual returned intermediate asset`() {
         val execution = execution(status = Status.REFUNDED).copy(refundAmount = BigDecimal("8.75"))
-        val expected = SwapHistoryRepeat(assetIn = intermediate.id, assetOut = target.id, amountInPlanks = BigInteger("875"))
+        val expected = SwapHistoryRepeat(assetIn = intermediate.id, assetOut = target.id, specifiedAmountPlanks = BigInteger("875"))
 
         assertEquals(expected, execution.repeatParams(payAsset))
         assertEquals(expected, record(execution).repeatParams())
@@ -36,7 +36,7 @@ class SwapHistoryRepeatExternalTest {
     @Test
     fun `a proven rejected deposit repeats the order amount after prefix fees`() {
         val execution = execution(status = Status.DEPOSIT_FAILED).copy(depositState = DepositState.Rejected)
-        val expected = SwapHistoryRepeat(assetIn = intermediate.id, assetOut = target.id, amountInPlanks = BigInteger("950"))
+        val expected = SwapHistoryRepeat(assetIn = intermediate.id, assetOut = target.id, specifiedAmountPlanks = BigInteger("950"))
 
         assertEquals(expected, execution.repeatParams(payAsset))
         assertEquals(expected, record(execution).repeatParams())
@@ -45,7 +45,7 @@ class SwapHistoryRepeatExternalTest {
     @Test
     fun `an unsigned blocked order can repeat but a saved hash prevents treating it as unspent`() {
         val blocked = execution(status = Status.DEPOSIT_BLOCKED).copy(signedHash = null)
-        assertEquals(BigInteger("950"), blocked.repeatParams(payAsset)?.amountInPlanks)
+        assertEquals(BigInteger("950"), blocked.repeatParams(payAsset)?.specifiedAmountPlanks)
         assertNull(blocked.copy(signedHash = "signed").repeatParams(payAsset))
         assertNull(blocked.copy(depositState = DepositState.Signing).repeatParams(payAsset))
     }
@@ -55,7 +55,7 @@ class SwapHistoryRepeatExternalTest {
         val expired = execution(status = Status.EXPIRED)
         assertNull(expired.repeatParams(payAsset))
         assertNull(record(expired).repeatParams())
-        assertEquals(BigInteger("950"), expired.copy(signedHash = null).repeatParams(payAsset)?.amountInPlanks)
+        assertEquals(BigInteger("950"), expired.copy(signedHash = null).repeatParams(payAsset)?.specifiedAmountPlanks)
     }
 
     @Test

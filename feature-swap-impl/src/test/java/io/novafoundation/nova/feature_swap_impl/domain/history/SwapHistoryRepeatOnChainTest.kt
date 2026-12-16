@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.domain.history
 
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -26,7 +27,7 @@ class SwapHistoryRepeatOnChainTest {
 
         assertEquals(intermediate.id, repeat.assetIn)
         assertEquals(target.id, repeat.assetOut)
-        assertEquals(BigInteger.valueOf(123), repeat.amountInPlanks)
+        assertEquals(BigInteger.valueOf(123), repeat.specifiedAmountPlanks)
     }
 
     @Test
@@ -58,9 +59,59 @@ class SwapHistoryRepeatOnChainTest {
         val missing = firstAsset.copy(chainAsset = null)
         val unknownAsset = record(step(missing, target, SwapStepExecution.State.Completed(BigInteger.TEN)))
 
-        assertEquals(BigInteger.valueOf(1_500_000), completed.repeatParams()?.amountInPlanks)
+        assertEquals(BigInteger.valueOf(1_500_000), completed.repeatParams()?.specifiedAmountPlanks)
         assertEquals(firstAsset.id, completed.repeatParams()?.assetIn)
         assertNull(unknownAsset.repeatParams())
+    }
+
+    @Test
+    fun `completed exact-out repeats requested output with its own precision rather than the received amount`() {
+        val completed = record(step(firstAsset, target, SwapStepExecution.State.Completed(BigInteger.TEN))).copy(
+            requestedAmount = BigDecimal("5"),
+            direction = SwapDirection.SPECIFIED_OUT,
+        )
+        val expected = SwapHistoryRepeat(
+            assetIn = firstAsset.id,
+            assetOut = target.id,
+            specifiedAmountPlanks = BigInteger("5000000000000"),
+            direction = SwapDirection.SPECIFIED_OUT,
+        )
+
+        assertEquals(expected, completed.repeatParams())
+        val missingInput = completed.copy(steps = listOf(step(firstAsset.copy(chainAsset = null), target, SwapStepExecution.State.Completed(BigInteger.TEN))))
+        assertEquals(expected, missingInput.repeatParams())
+        val missingOutput = completed.copy(steps = listOf(step(firstAsset, target.copy(chainAsset = null), SwapStepExecution.State.Completed(BigInteger.TEN))))
+        assertNull(missingOutput.repeatParams())
+    }
+
+    @Test
+    fun `completed exact-in repeats last confirmed input instead of actual spent amount`() {
+        val completed = record(step(firstAsset, target, SwapStepExecution.State.Completed(BigInteger.TEN))).copy(
+            requestedAmount = BigDecimal("8"),
+            amountIn = BigDecimal("7.9"),
+        )
+
+        assertEquals(BigInteger("8000000"), completed.repeatParams()?.specifiedAmountPlanks)
+        assertEquals(SwapDirection.SPECIFIED_IN, completed.repeatParams()?.direction)
+    }
+
+    @Test
+    fun `an invalid or nonrepresentable requested amount cannot be silently truncated for repeat`() {
+        val completed = record(step(firstAsset, target, SwapStepExecution.State.Completed(BigInteger.TEN)))
+        for (amount in listOf(BigDecimal.ZERO, BigDecimal("-1"), BigDecimal("0.0000001"))) {
+            assertNull(completed.copy(requestedAmount = amount).repeatParams())
+        }
+    }
+
+    @Test
+    fun `failed exact-out operation repeats available input funding instead of output request`() {
+        val failed = record(step(firstAsset, target, SwapStepExecution.State.Failed)).copy(
+            requestedAmount = BigDecimal("5"),
+            direction = SwapDirection.SPECIFIED_OUT,
+        )
+
+        assertEquals(BigInteger("1500000"), failed.repeatParams()?.specifiedAmountPlanks)
+        assertEquals(SwapDirection.SPECIFIED_IN, failed.repeatParams()?.direction)
     }
 
     private fun record(vararg steps: SwapHistoryStep) = SwapHistoryRecord(

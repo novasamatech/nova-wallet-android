@@ -146,12 +146,15 @@ class SwapExecutionProgressFormatterTest {
 
         val rejected = formatter.outcome(state, checkpoint)
         val deliveryFailed = formatter.outcome(state, checkpoint.copy(status = Status.DELIVERY_FAILED, reason = "Delivery failed"))
+        val recoveredDeliveryFailed = formatter.outcome(state, checkpoint.copy(status = Status.DELIVERY_FAILED, reason = null))
         val unknown = formatter.outcome(state, checkpoint.copy(status = Status.RUNNING))
 
         assertEquals(Action.Retry, rejected.primaryButton?.action)
         assertEquals("Rejected", rejected.progress)
         assertEquals(Action.Close, deliveryFailed.primaryButton?.action)
         assertEquals("Delivery failed", deliveryFailed.progress)
+        assertEquals(Action.Close, recoveredDeliveryFailed.primaryButton?.action)
+        assertEquals(R.string.swap_history_delivery_failed.toString(), recoveredDeliveryFailed.progress)
         assertEquals(Action.Close, unknown.primaryButton?.action)
         assertEquals(R.string.swap_execution_interrupted.toString(), unknown.progress)
         assertEquals(listOf(StepStatus.COMPLETED, StepStatus.UNKNOWN, StepStatus.PENDING), unknown.steps.map { it.status })
@@ -194,13 +197,19 @@ class SwapExecutionProgressFormatterTest {
         val model = formatter.preparing()
 
         assertEquals(planned, model.stages)
-        assertTrue(formatter.preparing(restoring = true).stages.isEmpty())
+        assertSame(ExecutionTimerView.State.Indeterminate, model.timer)
         assertTrue(model.shimmer)
         assertTrue(model.keepScreenOn)
         assertFalse(model.canClose)
         assertNull(model.primaryButton)
         assertEquals(R.string.swap_execution_preparing.toString(), model.progress)
-        assertFalse(model.showOperationDetails)
+        assertTrue(model.showOperationDetails)
+        assertTrue(model.showReviewedTerms)
+
+        val restored = formatter.preparing(restoring = true)
+        assertTrue(restored.stages.isEmpty())
+        assertFalse(restored.showOperationDetails)
+        assertFalse(restored.showReviewedTerms)
     }
 
     @Test
@@ -503,7 +512,7 @@ class SwapExecutionProgressFormatterTest {
         val repeat = SwapHistoryRepeat(
             assetIn = FullChainAssetId(chainId = "intermediate", assetId = 0),
             assetOut = FullChainAssetId(chainId = "receive", assetId = 1),
-            amountInPlanks = BigInteger.TEN,
+            specifiedAmountPlanks = BigInteger.TEN,
         )
         val model = formatter.external(externalModel(content = result, repeat = repeat))
 

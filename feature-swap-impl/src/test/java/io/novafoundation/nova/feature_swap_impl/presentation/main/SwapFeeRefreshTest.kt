@@ -529,7 +529,7 @@ class SwapFeeRefreshTest {
             amountOut = ChainAssetWithAmount(assetOut, amountOut),
             priceImpact = priceImpact,
             quotedPath = path,
-            executionEstimate = SwapExecutionEstimate(emptyList(), Duration.ZERO),
+            executionEstimate = SwapExecutionEstimate.OnChain(atomicOperationsEstimates = emptyList(), additionalBuffer = Duration.ZERO),
             direction = direction,
             requestedAmount = amountIn,
         )

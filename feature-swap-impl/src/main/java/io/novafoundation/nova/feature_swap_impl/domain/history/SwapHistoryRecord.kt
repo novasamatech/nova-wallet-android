@@ -1,11 +1,13 @@
 package io.novafoundation.nova.feature_swap_impl.domain.history
 
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
+import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetIdWithAmount
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
+import io.novafoundation.nova.feature_wallet_api.domain.model.amountFromPlanks
 import java.math.BigDecimal
 
 data class SwapHistoryRecord(
@@ -17,6 +19,8 @@ data class SwapHistoryRecord(
     val slippage: Double = 0.0,
     val submissionFees: Map<Int, ChainAssetIdWithAmount> = emptyMap(),
     val isTrackingUnavailable: Boolean = false,
+    val requestedAmount: BigDecimal = amountIn,
+    val direction: SwapDirection = SwapDirection.SPECIFIED_IN,
 ) {
 
     val latestOrderAttempt: SwapHistoryStep.ExchangerA.OrderAttempt?
@@ -55,25 +59,14 @@ data class SwapHistoryRecord(
         get() = steps.last().assetOut.id
 
     val status: Status
-        get() {
-            val lastStep = steps.last()
-            if (previousStepsComplete && lastStep is SwapHistoryStep.ExchangerA && lastStep.attempts.isNotEmpty()) return lastStep.status
-
-            val onChainStatuses = steps.filterIsInstance<SwapHistoryStep.OnChain>().map { it.status }
-            return when {
-                steps.all { it.status == Status.COMPLETED } -> Status.COMPLETED
-                onChainStatuses.any { it == Status.FAILED } -> Status.FAILED
-                onChainStatuses.any { it == Status.UNKNOWN } -> Status.UNKNOWN
-                onChainStatuses.all { it == Status.NOT_STARTED } -> Status.NOT_STARTED
-                else -> Status.PENDING
-            }
-        }
+        get() = resolveSwapHistoryStatus(
+            stepStatuses = steps.map { it.status },
+            onChainStatuses = steps.filterIsInstance<SwapHistoryStep.OnChain>().map { it.status },
+            lastStepHasOrderAttempt = (steps.last() as? SwapHistoryStep.ExchangerA)?.attempts?.isNotEmpty() == true,
+        )
 
     val isActive: Boolean
-        get() = when (status) {
-            Status.PENDING, Status.ON_HOLD, Status.UNKNOWN -> true
-            Status.NOT_STARTED, Status.COMPLETED, Status.REFUNDED, Status.FAILED, Status.EXPIRED -> false
-        }
+        get() = status.isActive
 
     val receive: SwapHistoryReceive
         get() {
@@ -81,32 +74,34 @@ data class SwapHistoryRecord(
 
             return when (status) {
                 Status.FAILED, Status.EXPIRED -> SwapHistoryReceive.Unknown
-                Status.NOT_STARTED, Status.PENDING, Status.COMPLETED, Status.REFUNDED, Status.ON_HOLD, Status.UNKNOWN ->
+                Status.NOT_STARTED, Status.PENDING, Status.PARTIALLY_COMPLETED, Status.COMPLETED, Status.REFUNDED, Status.ON_HOLD, Status.UNKNOWN ->
                     SwapHistoryReceive.Estimated(estimatedAmountOut)
             }
         }
 
-    val pay: SwapHistoryPay
-        get() {
-            return when (val firstStep = steps.first()) {
-                is SwapHistoryStep.ExchangerA -> firstStep.pay(amountIn)
-                is SwapHistoryStep.OnChain -> {
-                    val spent = firstStep.execution?.actualSpentAmountInPlanks
-                    val precision = firstStep.assetIn.chainAsset?.precision
-                    if (spent != null && precision != null) {
-                        SwapHistoryPay.Paid(spent.toBigDecimal().movePointLeft(precision.value))
-                    } else {
-                        SwapHistoryPay.Estimated(amountIn)
-                    }
-                }
-            }
-        }
+    val pay: SwapHistoryPay.Known
+        get() = steps.first().recordedPay ?: SwapHistoryPay.Estimated(amountIn)
+
+    fun stepPay(index: Int): SwapHistoryPay {
+        val step = steps[index]
+        step.recordedPay?.let { return it }
+        val estimated = step.estimatedAmountInPlanks?.let { step.assetIn.chainAsset?.amountFromPlanks(it) }
+            ?: amountIn.takeIf { index == 0 }
+        return estimated?.let(SwapHistoryPay::Estimated) ?: SwapHistoryPay.Unknown
+    }
+
+    fun stepReceive(index: Int): SwapHistoryReceive {
+        val step = steps[index]
+        val estimated = step.estimatedAmountOutPlanks?.let { step.assetOut.chainAsset?.amountFromPlanks(it) }
+            ?: estimatedAmountOut.takeIf { index == steps.lastIndex }
+        return step.receive(estimated)
+    }
 
     fun createdOrderKeys(): Set<OrderAttemptKey> = steps.filterIsInstance<SwapHistoryStep.ExchangerA>()
         .flatMap { it.createdOrderKeys() }
         .toSet()
 
     enum class Status {
-        NOT_STARTED, PENDING, COMPLETED, REFUNDED, FAILED, ON_HOLD, EXPIRED, UNKNOWN
+        NOT_STARTED, PENDING, PARTIALLY_COMPLETED, COMPLETED, REFUNDED, FAILED, ON_HOLD, EXPIRED, UNKNOWN
     }
 }

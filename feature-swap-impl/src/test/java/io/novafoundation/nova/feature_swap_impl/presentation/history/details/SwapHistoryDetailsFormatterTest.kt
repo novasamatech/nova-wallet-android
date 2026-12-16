@@ -1,8 +1,8 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
-import io.novafoundation.nova.feature_swap_impl.domain.history.createHistoryAsset
-import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
+import io.novafoundation.nova.common.presentation.AssetIconProvider
+import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.TokenSymbol
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_impl.R
@@ -10,28 +10,30 @@ import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
+import io.novafoundation.nova.feature_swap_impl.domain.history.createHistoryAsset
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
-import io.novafoundation.nova.common.presentation.AssetIconProvider
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.AmountFormatter
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.RealSwapRateFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageStatus
-import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.history.SwapHistoryFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsModel.Action
+import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.AmountFormatter
+import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.FiatFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.TokenConfig
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
+import io.novafoundation.nova.test_shared.whenever
 import java.math.BigDecimal
 import java.math.BigInteger
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
-import io.novafoundation.nova.test_shared.whenever
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
 
@@ -41,7 +43,6 @@ class SwapHistoryDetailsFormatterTest {
         when (call.method.name) {
             "getString" -> when (call.arguments[0]) {
                 R.string.swap_history_pair -> "${call.arguments[1]} → ${call.arguments[2]}"
-                R.string.swap_history_step -> "Step ${call.arguments[1]}: ${call.arguments[2]} → ${call.arguments[3]}"
                 R.string.swap_history_estimated_amount -> "≈ ${call.arguments[1]}"
                 R.string.swap_operations_on_network -> "On ${call.arguments[1]}"
                 R.string.swap_operations_on_two_networks -> "On ${call.arguments[1]} and ${call.arguments[2]}"
@@ -57,7 +58,13 @@ class SwapHistoryDetailsFormatterTest {
         override fun formatToken(amount: BigDecimal, token: TokenSymbol, config: TokenConfig): CharSequence = "$amount ${token.value}"
     }
 
-    private val historyFormatter = SwapHistoryFormatter(tokenFormatter = tokenFormatter, resourceManager = resourceManager)
+    private val fiatFormatter = mock(FiatFormatter::class.java)
+
+    private val historyFormatter = SwapHistoryFormatter(
+        tokenFormatter = tokenFormatter,
+        fiatFormatter = fiatFormatter,
+        resourceManager = resourceManager,
+    )
 
     private val externalDetailsFormatter = mock(ExternalSwapDetailsFormatter::class.java)
 
@@ -77,12 +84,22 @@ class SwapHistoryDetailsFormatterTest {
         tokenFormatter = tokenFormatter,
     )
 
-    private val formatter = SwapHistoryDetailsFormatter(
+    private val amountsFormatter = SwapHistoryAmountsFormatter(
         resourceManager = resourceManager,
         tokenFormatter = tokenFormatter,
+        fiatFormatter = fiatFormatter,
+        historyFormatter = historyFormatter,
+        assetsFormatter = assetsFormatter,
+    )
+
+    private val swapRateFormatter = RealSwapRateFormatter()
+
+    private val formatter = SwapHistoryDetailsFormatter(
+        resourceManager = resourceManager,
+        swapRateFormatter = swapRateFormatter,
         historyFormatter = historyFormatter,
         externalDetailsFormatter = externalDetailsFormatter,
-        assetsFormatter = assetsFormatter,
+        amountsFormatter = amountsFormatter,
         completedOperationsFormatter = completedOperationsFormatter,
     )
 
@@ -109,47 +126,37 @@ class SwapHistoryDetailsFormatterTest {
             simulation = ChangeNowSimulation.COMPLETED,
         )
 
-        val model = formatter.format(record(first, external), chains)
+        val model = format(record(first, external), chains)
 
         assertEquals(R.string.swap_simulation_status.toString(), model.status)
         assertTrue(requireNotNull(model.message).contains(R.string.swap_simulation_history_notice.toString()))
-        val transaction = model.rows.single { it.title == R.string.transaction_details_hash_title }
-        assertEquals("real-prefix", transaction.value)
-        assertTrue(transaction.action is Action.External)
+        val transaction = model.transactions.single { it.title == R.string.common_transaction_id }
+        assertEquals("real-prefix", (transaction.action as Action.External).type.primaryValue)
     }
 
     @Test
-    fun `batch renders one step with its internal route and one transaction`() {
+    fun `batch renders one chain stop and one transaction`() {
         val batch = SwapHistoryStep.OnChain(route = listOf(edge("DOT", "HDX"), edge("HDX", "USDT")), execution = execution("hash"))
 
-        val model = formatter.format(record(batch), chains)
+        val model = format(record(batch), chains)
 
-        assertEquals("Step 1: DOT → HDX → USDT", model.rows.single { it.title == R.string.swap_route }.value)
-        assertEquals("hash", model.rows.single { it.title == R.string.transaction_details_hash_title }.value)
+        assertEquals(listOf("Test"), model.route.stops.map { it.name })
+        assertEquals("hash", model.transactions.single { it.title == R.string.common_transaction_id }.value)
         assertEquals(null, model.completedOperations)
     }
 
     @Test
-    fun `two transactions render their hashes under their own steps`() {
+    fun `two transactions render in execution order without duplicating the route`() {
         val first = SwapHistoryStep.OnChain(route = listOf(edge("DOT", "HDX")), execution = execution("first"))
         val second = SwapHistoryStep.OnChain(route = listOf(edge("HDX", "USDT")), execution = execution("second"))
 
-        val model = formatter.format(record(first, second), chains)
-        val rows = model.rows.filter { it.title == R.string.swap_route || it.title == R.string.transaction_details_hash_title }
-
-        assertEquals(listOf("Step 1: DOT → HDX", "first", "Step 2: HDX → USDT", "second"), rows.map { it.value })
+        val model = format(record(first, second), chains)
+        assertEquals(listOf("first", "second"), model.transactions.map { it.value })
     }
 
     @Test
-    fun `all external attempts remain visible including interrupted creation and earlier expired order`() {
+    fun `interrupted creation never displays the previous expired deposit as active`() {
         val execution = externalExecution(ExternalSwapExecution.Status.EXPIRED)
-        val expiredDetails = ExternalSwapDetails(
-            status = "Expired",
-            message = null,
-            rows = listOf(SwapHistoryDetailsModel.Row(title = R.string.swap_external_exchange_id, value = "expired-id")),
-            support = null,
-        )
-        whenever(externalDetailsFormatter.format(execution, chains)).thenReturn(expiredDetails)
         val external = SwapHistoryStep.ExchangerA(
             route = listOf(edge("HDX", "USDT")),
             attempts = listOf(
@@ -166,10 +173,9 @@ class SwapHistoryDetailsFormatterTest {
             ),
         )
 
-        val model = formatter.format(record(external), chains)
+        val model = format(record(external), chains)
 
-        assertEquals(listOf("1", "2"), model.rows.filter { it.title == R.string.swap_history_order_attempt }.map { it.value })
-        assertEquals("expired-id", model.rows.single { it.title == R.string.swap_external_exchange_id }.value)
+        assertTrue(model.transactions.isEmpty())
         assertEquals(R.string.swap_order_creation_unknown.toString(), model.message)
     }
 
@@ -177,7 +183,6 @@ class SwapHistoryDetailsFormatterTest {
     fun `mixed refund uses external input currency and preserves original input summary`() {
         val externalExecution = externalExecution(ExternalSwapExecution.Status.REFUNDED)
         val externalDetails = ExternalSwapDetails(
-            status = "Refunded",
             message = null,
             rows = emptyList(),
             support = null,
@@ -195,10 +200,9 @@ class SwapHistoryDetailsFormatterTest {
         )
         val first = SwapHistoryStep.OnChain(route = listOf(edge("DOT", "HDX")), execution = execution("prefix"))
 
-        val model = formatter.format(record(first, external), chains)
+        val model = format(record(first, external), chains)
 
-        assertEquals("5 HDX", model.rows.single { it.title == R.string.swap_history_refund }.value)
-        assertEquals("≈ 1 DOT", model.rows.single { it.title == R.string.swap_history_estimated_pay }.value)
+        assertEquals(listOf(R.string.common_transaction_id), model.transactions.map { it.title })
         val cards = requireNotNull(model.assets)
         assertEquals("≈ 1 DOT", cards.assetIn.amount.token)
         assertEquals("≈ 10 USDT", cards.assetOut.amount.token)
@@ -213,7 +217,7 @@ class SwapHistoryDetailsFormatterTest {
         )
         val final = SwapHistoryStep.ExchangerA(route = listOf(edge("HDX", "USDT")), attempts = emptyList())
         val original = record(first, final)
-        val model = formatter.format(original, chains)
+        val model = format(original, chains)
         val cards = requireNotNull(model.assets)
 
         assertEquals("1.000000000000 DOT", cards.assetIn.amount.token)
@@ -221,7 +225,7 @@ class SwapHistoryDetailsFormatterTest {
         assertEquals(null, cards.assetIn.amount.fiat)
         assertEquals(null, cards.assetOut.amount.fiat)
         assertEquals(SwapHistoryDetailsModel.Button.Continue(original.id), model.button)
-        assertEquals(null, formatter.format(original, emptyMap()).assets)
+        assertEquals(null, format(original, emptyMap()).assets)
     }
 
     @Test
@@ -235,10 +239,10 @@ class SwapHistoryDetailsFormatterTest {
                 state = ExternalSwapHistoryState.Created(order),
             )
             val step = SwapHistoryStep.ExchangerA(route = listOf(edge("HDX", "USDT")), attempts = listOf(attempt))
-            val details = ExternalSwapDetails(status = "Completed", message = null, rows = emptyList(), support = null)
+            val details = ExternalSwapDetails(message = null, rows = emptyList(), support = null)
             whenever(externalDetailsFormatter.format(order, chains)).thenReturn(details)
 
-            val model = formatter.format(record(step), chains)
+            val model = format(record(step), chains)
             val expected = if (order == missing) "—" else "0 USDT"
             assertEquals(expected, requireNotNull(model.assets).assetOut.amount.token)
             assertEquals(expected, model.amount.token)
@@ -252,11 +256,11 @@ class SwapHistoryDetailsFormatterTest {
             execution = execution("origin-hash").copy(destinationChainId = "receiver", destinationBlockHash = "target-block"),
         )
 
-        val model = formatter.format(record(transfer), chains)
-        val target = model.rows.single { it.title == R.string.swap_history_receiving_block }
+        val model = format(record(transfer), chains)
+        val target = model.transactions.single { it.title == R.string.swap_history_receiving_block }
 
-        assertEquals("origin-hash", model.rows.single { it.title == R.string.transaction_details_hash_title }.value)
-        assertEquals("target-block", target.value)
+        assertEquals("orig...hash", model.transactions.single { it.title == R.string.common_transaction_id }.value.toString())
+        assertEquals("targ...lock", target.value.toString())
         assertEquals("receiver", target.secondary)
         assertEquals("target-block", (target.action as Action.Copy).value)
     }
@@ -269,7 +273,7 @@ class SwapHistoryDetailsFormatterTest {
         )
         val external = SwapHistoryStep.ExchangerA(route = listOf(edge("USDT", "DOT")), attempts = emptyList())
 
-        val model = formatter.format(record(batch, external), chains)
+        val model = format(record(batch, external), chains)
         val completed = requireNotNull(model.completedOperations)
 
         assertEquals("On Test", completed.title)
@@ -277,6 +281,27 @@ class SwapHistoryDetailsFormatterTest {
         assertEquals(SwapStageStatus.COMPLETED, completed.operations.single().status)
         assertEquals("≈ 1 DOT → 2.000000000000 USDT · 1 operation", completed.summary)
         assertFalse(completed.summary.contains("10 DOT"))
+    }
+
+    @Test
+    fun `completed prefix with no next transaction explains the stop without a running indicator`() {
+        val first = SwapHistoryStep.OnChain(route = listOf(edge("DOT", "HDX")), execution = execution("completed"))
+        val cancelled = execution("unused").copy(state = SwapStepExecution.State.NotSubmitted, signedHash = null)
+        val external = SwapHistoryStep.ExchangerA(route = listOf(edge("USDT", "DOT")), attempts = emptyList())
+        for (unsubmitted in listOf(null, cancelled)) {
+            val next = SwapHistoryStep.OnChain(route = listOf(edge("HDX", "USDT")), execution = unsubmitted)
+            val onChain = format(record(first, next), chains)
+            assertEquals(SwapHistoryDetailsModel.Appearance.IDLE, onChain.appearance)
+            assertEquals(R.string.swap_history_partially_completed.toString(), onChain.status)
+            assertEquals(R.string.swap_history_unsubmitted_remainder.toString(), onChain.message)
+            assertEquals(null, onChain.button)
+
+            val mixed = format(record(first, next, external), chains)
+            assertEquals(SwapHistoryDetailsModel.Appearance.IDLE, mixed.appearance)
+            assertEquals(R.string.swap_remaining_review.toString(), mixed.message)
+            assertTrue(mixed.button is SwapHistoryDetailsModel.Button.Continue)
+            assertEquals(1, requireNotNull(mixed.completedOperations).operations.size)
+        }
     }
 
     @Test
@@ -288,10 +313,11 @@ class SwapHistoryDetailsFormatterTest {
         )
         val external = SwapHistoryStep.ExchangerA(route = listOf(edge("USDT", "DOT")), attempts = emptyList())
 
-        val model = formatter.format(record(completed, pending, external), chains)
+        val model = format(record(completed, pending, external), chains)
 
+        assertEquals(SwapHistoryDetailsModel.Appearance.PENDING, model.appearance)
         assertEquals(1, requireNotNull(model.completedOperations).operations.size)
-        assertEquals(2, model.rows.count { it.title == R.string.transaction_details_hash_title })
+        assertEquals(2, model.transactions.count { it.title == R.string.common_transaction_id })
     }
 
     @Test
@@ -303,7 +329,6 @@ class SwapHistoryDetailsFormatterTest {
             SwapStageModel(title = "On hold", status = SwapStageStatus.ON_HOLD),
         )
         val details = ExternalSwapDetails(
-            status = "On hold",
             message = null,
             rows = emptyList(),
             support = null,
@@ -318,7 +343,7 @@ class SwapHistoryDetailsFormatterTest {
         )
         val external = SwapHistoryStep.ExchangerA(route = listOf(edge("HDX", "USDT")), attempts = listOf(attempt))
 
-        val model = formatter.format(record(external), chains)
+        val model = format(record(external), chains)
 
         assertEquals(stages, model.stages)
         assertEquals("Provider warning", model.warning)
@@ -332,12 +357,47 @@ class SwapHistoryDetailsFormatterTest {
             execution = execution("unknown-hash").copy(state = SwapStepExecution.State.SubmissionUnknown),
         )
 
-        val model = formatter.format(record(pending).copy(isTrackingUnavailable = true), chains)
+        val model = format(record(pending).copy(isTrackingUnavailable = true), chains)
 
         assertEquals(R.string.swap_tracking_unavailable.toString(), model.warning)
         assertEquals(null, model.message)
-        assertEquals("unknown-hash", model.rows.single { it.title == R.string.transaction_details_hash_title }.value)
+        assertEquals("unknown-hash", (model.transactions.single().action as Action.External).type.primaryValue)
         assertEquals(null, model.completedOperations)
+    }
+
+    @Test
+    fun `pending and completed headers follow the output and only a settled rate is exact`() {
+        val pending = externalExecution(ExternalSwapExecution.Status.CONFIRMING).copy(
+            actualPayAmount = BigDecimal.TEN,
+            expectedReceiveAmount = BigDecimal.ONE,
+            refundAmount = null,
+        )
+        val completed = pending.copy(status = ExternalSwapExecution.Status.COMPLETED, actualReceiveAmount = BigDecimal("2"))
+        fun details(order: ExternalSwapExecution): SwapHistoryDetailsModel {
+            val attempt = SwapHistoryStep.ExchangerA.OrderAttempt(
+                attemptIndex = 0,
+                key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("exchange")),
+                state = ExternalSwapHistoryState.Created(order),
+            )
+            val route = listOf(edge("HDX", "USDT").copy(exchangeType = SwapExchangeType.EXCHANGER_A))
+            val step = SwapHistoryStep.ExchangerA(route = route, attempts = listOf(attempt))
+            return format(record(step), chains)
+        }
+
+        val waiting = details(pending)
+        val result = details(completed)
+        assertEquals(SwapHistoryDetailsModel.Appearance.PENDING, waiting.appearance)
+        assertEquals("≈ 1 USDT", waiting.amount.token)
+        assertTrue(requireNotNull(waiting.rate).value.contains("≈"))
+        assertEquals(null, waiting.button)
+        assertEquals(SwapHistoryDetailsModel.Appearance.COMPLETED, result.appearance)
+        assertEquals("2 USDT", result.amount.token)
+        assertTrue(requireNotNull(result.rate).value.contains("="))
+        assertEquals(R.string.swap_repeat_operation, result.button?.label)
+    }
+
+    private fun format(record: SwapHistoryRecord, chains: Map<String, Chain>): SwapHistoryDetailsModel {
+        return formatter.format(record = record, chains = chains, accounts = emptyList(), prices = emptyMap())
     }
 
     private fun externalExecution(status: ExternalSwapExecution.Status) = ExternalSwapExecution(

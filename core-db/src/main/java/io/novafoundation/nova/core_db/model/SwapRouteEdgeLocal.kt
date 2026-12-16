@@ -10,4 +10,6 @@ data class SwapRouteEdgeLocal(
     val assetOut: AssetAndChainId,
     val poolId: String?,
     @JsonAdapter(SwapSimulationAdapter::class) val simulationScenario: ChangeNowSimulation? = null,
+    val estimatedAmountInPlanks: String? = null,
+    val estimatedAmountOutPlanks: String? = null,
 )

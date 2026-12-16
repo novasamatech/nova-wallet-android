@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.utils.flowOfAll
 import kotlinx.coroutines.flow.flowOf
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapAmountInputConstraints
@@ -30,6 +31,7 @@ import io.novafoundation.nova.common.utils.mapAsync
 import io.novafoundation.nova.common.utils.measureExecution
 import io.novafoundation.nova.common.utils.mergeIfMultiple
 import io.novafoundation.nova.common.utils.orZero
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.common.utils.withFlowScope
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency
@@ -118,6 +120,7 @@ import io.novafoundation.nova.runtime.multiNetwork.chainWithAssetOrNull
 import io.novafoundation.nova.runtime.multiNetwork.chainsById
 import io.novafoundation.nova.runtime.multiNetwork.enabledChainById
 import io.novafoundation.nova.runtime.repository.ChainStateRepository
+import io.novafoundation.nova.runtime.repository.expectedBlockTime
 import io.novasama.substrate_sdk_android.hash.isPositive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -545,7 +548,7 @@ internal class RealSwapService(
             amountOut = receiveAsset.withAmount(trade.netAmountOut),
             priceImpact = args.calculatePriceImpact(amountIn, trade.grossAmountOut()),
             quotedPath = trade,
-            executionEstimate = trade.path.executionEstimate(),
+            executionEstimate = trade.path.executionEstimate(chainStateRepository),
             direction = args.swapDirection,
             requestedAmount = args.amount,
         )
@@ -1144,12 +1147,28 @@ internal class RealSwapService(
     }
 }
 
-internal suspend fun Path<QuotedEdge<SwapGraphEdge>>.executionEstimate(): SwapExecutionEstimate? {
-    val last = last()
-    val terminalTime = if (last.edge is OnChainSwapEdge) null else last.executionTime ?: return null
+internal suspend fun Path<QuotedEdge<SwapGraphEdge>>.executionEstimate(chainStateRepository: ChainStateRepository): SwapExecutionEstimate {
     val times = map { it.edge }.operationPrototypes().map { it.value.maximumExecutionTime() }
     val buffer = if (times.isEmpty()) Duration.ZERO else ADDITIONAL_ESTIMATE_BUFFER
-    return SwapExecutionEstimate(times, buffer, terminalTime)
+    val terminal = last()
+    if (terminal.edge is OnChainSwapEdge) {
+        return SwapExecutionEstimate.OnChain(atomicOperationsEstimates = times, additionalBuffer = buffer)
+    }
+
+    // A direct deposit gets its own live timer when the order is created.
+    val includeDeposit = times.isNotEmpty() && terminal.simulation == ChangeNowSimulation.DISABLED
+    return SwapExecutionEstimate.External(
+        atomicOperationsEstimates = times,
+        additionalBuffer = buffer,
+        depositTime = if (includeDeposit) chainStateRepository.estimatedDepositTime(terminal.edge.from.chainId) else null,
+        providerTime = terminal.executionTime
+    )
+}
+
+internal suspend fun ChainStateRepository.estimatedDepositTime(chainId: ChainId): Duration? {
+    return runCatchingCancellable { expectedBlockTime(chainId) }
+        .onFailure { Log.w("Swaps", "Deposit time estimate unavailable", it) }
+        .getOrNull()
 }
 
 private typealias QuotedTrade = QuotedPath<SwapGraphEdge>

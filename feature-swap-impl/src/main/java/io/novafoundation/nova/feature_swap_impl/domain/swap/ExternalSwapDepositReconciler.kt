@@ -4,6 +4,7 @@ import io.novafoundation.nova.feature_swap_impl.data.exchanger.DepositTransferSt
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.Status
 import io.novafoundation.nova.feature_wallet_api.domain.model.Operation
+import java.io.IOException
 import javax.inject.Inject
 
 class ExternalSwapDepositReconciler @Inject constructor(
@@ -11,6 +12,7 @@ class ExternalSwapDepositReconciler @Inject constructor(
     private val depositTransferStatusSource: DepositTransferStatusSource,
 ) {
 
+    @Throws(IOException::class)
     suspend fun reconcile(key: OrderAttemptKey) {
         val execution = orderRepository.getExecution(key) ?: return
         when (execution.status) {

@@ -39,6 +39,10 @@ class SwapTimelineView @JvmOverloads constructor(
         updateExpansionDescription()
     }
 
+    fun setStageDividersVisible(visible: Boolean) {
+        binder.swapTimelineStages.dividersVisible = visible
+    }
+
     fun setProgress(completed: SwapCompletedOperationsModel?, stages: List<SwapStageModel>) {
         isVisible = completed != null || stages.isNotEmpty()
         binder.swapTimelineCompleted.isVisible = completed != null

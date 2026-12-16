@@ -21,25 +21,46 @@ import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapFeePrices
 import org.mockito.Mockito.verify
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
-import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
+import io.novafoundation.nova.common.mixin.retry.RealRetryMixinFactory
+import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownLoader
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapHistoryBreakdownProvider
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationPayloadMapper
+import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.FiatFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapState
 import io.novafoundation.nova.feature_swap_impl.presentation.fee.model.SwapSegmentFeeModel
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetIdWithAmount
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.AmountFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.TokenConfig
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
-import io.novafoundation.nova.test_shared.any
+import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
+import io.novafoundation.nova.feature_currency_api.domain.model.Currency
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.feature_swap_impl.data.SwapHistoryPriceSource
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
+import io.novafoundation.nova.feature_swap_impl.domain.history.createHistoryAsset
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapHistoryBreakdown
+import io.novafoundation.nova.feature_wallet_api.domain.model.HistoricalCoinRate
+import io.novafoundation.nova.feature_wallet_api.domain.model.HistoricalToken
+import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
+import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.RealAmountFormatter
+import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.FiatConfig
 import io.novafoundation.nova.test_shared.whenever
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import org.mockito.Mockito.verifyNoInteractions
 import java.math.BigDecimal
 import java.math.BigInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -58,7 +79,7 @@ class SwapFeeViewModelTest {
 
     private val chainRegistry = mock(ChainRegistry::class.java)
 
-    private val operationLoader = mock(SwapOperationLoader::class.java)
+    private val operationMapper = mock(SwapOperationPayloadMapper::class.java)
 
     private val asset = mock(Chain.Asset::class.java)
 
@@ -67,6 +88,36 @@ class SwapFeeViewModelTest {
     private val tokenFormatter = object : TokenFormatter {
         override fun formatToken(amount: BigDecimal, token: TokenSymbol, config: TokenConfig): CharSequence = "$amount ${token.value}"
     }
+
+    private val resourceManager = mock(ResourceManager::class.java) { call ->
+        if (call.arguments.first() == R.string.swap_history_estimated_amount) "≈ ${call.arguments[1]}" else call.arguments.first().toString()
+    }
+
+    private val fiatFormatter = object : FiatFormatter {
+        override fun formatFiat(fiatAmount: BigDecimal, currency: Currency, config: FiatConfig): CharSequence = "USD $fiatAmount"
+    }
+
+    private val amountFormatter = RealAmountFormatter(tokenFormatter = tokenFormatter, fiatFormatter = fiatFormatter)
+
+    private val swapFeeFormatter = SwapFeeFormatter(swapInteractor = swapInteractor, fiatFormatter = fiatFormatter)
+
+    private val selectedAccountUseCase = mock(SelectedAccountUseCase::class.java)
+
+    private val historyProvider = mock(SwapHistoryBreakdownProvider::class.java)
+
+    private val retryMixinFactory = RealRetryMixinFactory(resourceManager)
+
+    private val router = mock(SwapRouter::class.java)
+
+    private val formatter = SwapFeeDetailsFormatter(
+        swapInteractor = swapInteractor,
+        chainRegistry = chainRegistry,
+        resourceManager = resourceManager,
+        amountFormatter = amountFormatter,
+        tokenFormatter = tokenFormatter,
+        fiatFormatter = fiatFormatter,
+        swapFeeFormatter = swapFeeFormatter,
+    )
 
     @Test
     fun `a direct ChangeNOW fee is one deposit transfer with one network fee`() = runTest {
@@ -94,6 +145,126 @@ class SwapFeeViewModelTest {
         }
     }
 
+    @Test
+    fun `history includes transfer delivery and provider deposit once at historical prices without a new quote`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val origin = createHistoryAsset(id = FullChainAssetId(chainId = "origin", assetId = 0), symbol = "HDX", precision = 2)
+        val hub = createHistoryAsset(id = amount.chainAssetId, symbol = "DOT", precision = 4)
+        val destination = createHistoryAsset(id = FullChainAssetId(chainId = "destination", assetId = 0), symbol = "TAO", precision = 9)
+        val transfer = SwapHistoryStep.OnChain(
+            route = listOf(SwapHistoryStep.RouteEdge(exchangeType = SwapExchangeType.CROSS_CHAIN, assetIn = origin, assetOut = hub, poolId = null)),
+            execution = null,
+            networkFees = listOf(
+                SwapHistoryStep.NetworkFee(type = SwapFeeType.NETWORK, amount = origin.id.withAmount(38.toBigInteger())),
+                SwapHistoryStep.NetworkFee(type = SwapFeeType.CROSS_CHAIN, amount = hub.id.withAmount(8.toBigInteger())),
+            ),
+        )
+        val deposit = SwapHistoryStep.ExchangerA(
+            route = listOf(SwapHistoryStep.RouteEdge(exchangeType = SwapExchangeType.EXCHANGER_A, assetIn = hub, assetOut = destination, poolId = null)),
+            attempts = emptyList(),
+            networkFees = listOf(SwapHistoryStep.NetworkFee(type = SwapFeeType.NETWORK, amount = hub.id.withAmount(9.toBigInteger()))),
+        )
+        val record = SwapHistoryRecord(
+            id = SwapHistoryItemId(metaAccountId = 7, swapId = "saved"),
+            amountIn = BigDecimal.ONE,
+            estimatedAmountOut = BigDecimal.TEN,
+            createdAt = 1000L,
+            steps = listOf(transfer, deposit),
+        )
+        val currency = mock(Currency::class.java)
+        val chains = mapOf("origin" to chain("Hydration", origin), "hub" to chain("Polkadot", hub))
+        val prices = mapOf(price(origin, currency, "0.01"), price(hub, currency, "1"))
+        val breakdown = SwapHistoryBreakdown(record = record, chains = chains, prices = prices)
+        val account = mock(MetaAccount::class.java)
+        whenever(account.id).thenReturn(7L)
+        whenever(selectedAccountUseCase.selectedMetaAccountFlow()).thenReturn(MutableStateFlow(account))
+        whenever(historyProvider.observe(7, "saved")).thenReturn(flowOf(breakdown))
+        val viewModel = viewModel(SwapBreakdownPayload.History(swapId = "saved"))
+        try {
+            val fees = requireNotNull(viewModel.fees.first { it.dataOrNull != null }.dataOrNull)
+            assertEquals("≈ USD 0.0055", fees.total)
+            val paths = fees.segments.map { segment -> segment.operation.swapRoute.stops.map { it.name } }
+            assertEquals(listOf(listOf("Hydration", "Polkadot"), listOf("Polkadot", "ChangeNOW")), paths)
+            val components = fees.segments.flatMap { it.feeComponents }
+            val labels = listOf(R.string.network_fee, R.string.wallet_send_cross_chain_fee, R.string.network_fee)
+            assertEquals(labels.map(Int::toString), components.map { it.label })
+            assertEquals(listOf("≈ 0.38 HDX", "≈ 0.0008 DOT", "≈ 0.0009 DOT"), components.map { it.individualFees.single().title })
+            assertEquals(listOf("USD 0.0038", "USD 0.0008", "USD 0.0009"), components.map { it.individualFees.single().subtitle })
+
+            val offline = formatter.formatHistory(SwapHistoryBreakdown(record = record, chains = chains, prices = emptyMap()))
+            assertEquals("—", offline.total)
+            assertEquals("≈ 0.0009 DOT", offline.segments.last().feeComponents.single().individualFees.single().title)
+            verifyNoInteractions(swapInteractor, operationMapper)
+        } finally {
+            viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `paid fees lose the estimate prefix individually and only a fully paid total loses it`() {
+        val origin = createHistoryAsset(id = FullChainAssetId(chainId = "origin", assetId = 0), symbol = "DOT", precision = 2)
+        val actual = SwapHistoryStep.NetworkFee(type = SwapFeeType.NETWORK, amount = origin.id.withAmount(11.toBigInteger()), isEstimated = false)
+        val estimate = SwapHistoryStep.NetworkFee(type = SwapFeeType.CROSS_CHAIN, amount = origin.id.withAmount(22.toBigInteger()))
+        val step = SwapHistoryStep.OnChain(
+            route = listOf(SwapHistoryStep.RouteEdge(exchangeType = SwapExchangeType.CROSS_CHAIN, assetIn = origin, assetOut = origin, poolId = null)),
+            execution = null,
+            networkFees = listOf(actual, estimate),
+        )
+        val record = SwapHistoryRecord(
+            id = SwapHistoryItemId(metaAccountId = 7, swapId = "saved"),
+            amountIn = BigDecimal.ONE,
+            estimatedAmountOut = BigDecimal.ONE,
+            createdAt = 1000L,
+            steps = listOf(step),
+        )
+        val currency = mock(Currency::class.java)
+        val chains = mapOf("origin" to chain("Polkadot", origin))
+        val prices = mapOf(price(origin, currency, "1"))
+        val mixed = formatter.formatHistory(SwapHistoryBreakdown(record = record, chains = chains, prices = prices))
+        val paidStep = step.copy(networkFees = listOf(actual, estimate.copy(isEstimated = false)))
+        val paidRecord = record.copy(steps = listOf(paidStep))
+        val paid = formatter.formatHistory(SwapHistoryBreakdown(record = paidRecord, chains = chains, prices = prices))
+        val offline = formatter.formatHistory(SwapHistoryBreakdown(record = paidRecord, chains = chains, prices = emptyMap()))
+
+        assertEquals("≈ USD 0.33", mixed.total)
+        assertEquals(listOf("0.11 DOT", "≈ 0.22 DOT"), mixed.segments.single().feeComponents.flatMap { it.individualFees }.map { it.title })
+        assertEquals("USD 0.33", paid.total)
+        assertEquals(listOf("0.11 DOT", "0.22 DOT"), paid.segments.single().feeComponents.flatMap { it.individualFees }.map { it.title })
+        assertEquals("—", offline.total)
+        assertEquals(listOf("0.11 DOT", "0.22 DOT"), offline.segments.single().feeComponents.flatMap { it.individualFees }.map { it.title })
+        verifyNoInteractions(swapInteractor, operationMapper)
+    }
+
+    private fun viewModel(payload: SwapBreakdownPayload): SwapFeeViewModel {
+        val loader = SwapBreakdownLoader(
+            payload = payload,
+            operationMapper = operationMapper,
+            historyProvider = historyProvider,
+            selectedAccountUseCase = selectedAccountUseCase,
+            retryMixinFactory = retryMixinFactory,
+            router = router,
+        )
+        return SwapFeeViewModel(breakdownLoader = loader, formatter = formatter)
+    }
+
+    private fun chain(name: String, asset: SwapHistoryStep.Asset): Chain {
+        val chain = mock(Chain::class.java)
+        whenever(chain.name).thenReturn(name)
+        whenever(chain.assetsById).thenReturn(mapOf(asset.id.assetId to requireNotNull(asset.chainAsset)))
+        return chain
+    }
+
+    private fun price(asset: SwapHistoryStep.Asset, currency: Currency, rate: String): Pair<SwapHistoryPriceSource.Request, HistoricalToken> {
+        val chainAsset = requireNotNull(asset.chainAsset)
+        val request = SwapHistoryPriceSource.Request(asset = chainAsset, timestampMillis = 1000L)
+        return request to HistoricalToken(
+            currency = currency,
+            coinRate = HistoricalCoinRate(timestamp = 1L, rate = BigDecimal(rate)),
+            configuration = chainAsset,
+        )
+    }
+
     private suspend fun segment(display: AtomicOperationDisplayData, feeAmount: Long): SwapFee.SwapSegment {
         val operation = mock(AtomicSwapOperation::class.java)
         val fee = mock(AtomicSwapOperationFee::class.java)
@@ -118,11 +289,9 @@ class SwapFeeViewModelTest {
         whenever(fee.segments).thenReturn(segments)
         val quote = mock(SwapQuote::class.java)
         val state = SwapState(quote = quote, fee = fee, slippage = Fraction.ZERO)
-        whenever(operationLoader.state(any())).thenReturn(flowOf(state))
+        val operation = mock(SwapOperationPayload::class.java)
         val prices = SwapFeePrices(tokens = emptyMap(), segments = List(segments.size) { null })
         whenever(swapInteractor.calculateFeePrices(fee)).thenReturn(prices)
-        val swapFeeFormatter = mock(SwapFeeFormatter::class.java)
-        whenever(swapFeeFormatter.formatTotalFee(null)).thenReturn("—")
         whenever(asset.chainId).thenReturn("hub")
         whenever(asset.id).thenReturn(0)
         whenever(asset.symbol).thenReturn(TokenSymbol("DOT"))
@@ -130,19 +299,8 @@ class SwapFeeViewModelTest {
         val chain = mock(Chain::class.java)
         whenever(chain.name).thenReturn("Polkadot")
         whenever(chainRegistry.getChain("hub")).thenReturn(chain)
-        val resourceManager = mock(ResourceManager::class.java) { it.arguments.firstOrNull()?.toString() }
-        val amountFormatter = mock(AmountFormatter::class.java)
-        val router = mock(SwapRouter::class.java)
-        val viewModel = SwapFeeViewModel(
-            swapInteractor = swapInteractor,
-            chainRegistry = chainRegistry,
-            resourceManager = resourceManager,
-            amountFormatter = amountFormatter,
-            tokenFormatter = tokenFormatter,
-            swapFeeFormatter = swapFeeFormatter,
-            operationLoader = operationLoader,
-            router = router,
-        )
+        val viewModel = viewModel(SwapBreakdownPayload.Operation(operation = operation))
+        whenever(operationMapper.fromPayload(operation, viewModel.viewModelScope)).thenReturn(state)
         try {
             val fees = requireNotNull(viewModel.fees.first { it.dataOrNull != null }.dataOrNull)
             assertEquals("—", fees.total)

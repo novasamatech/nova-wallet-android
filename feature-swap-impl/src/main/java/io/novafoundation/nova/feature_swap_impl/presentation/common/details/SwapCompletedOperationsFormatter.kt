@@ -37,7 +37,7 @@ internal class SwapCompletedOperationsFormatter @Inject constructor(
         )
     }
 
-    private fun summary(pay: SwapHistoryPay, steps: List<SwapHistoryStep.OnChain>): String {
+    private fun summary(pay: SwapHistoryPay.Known, steps: List<SwapHistoryStep.OnChain>): String {
         val count = resourceManager.getQuantityString(R.plurals.swap_execution_operations_completed, steps.size, steps.size)
         val input = steps.first().assetIn.chainAsset ?: return count
         val received = receivedAmount(steps.last()) ?: return count
