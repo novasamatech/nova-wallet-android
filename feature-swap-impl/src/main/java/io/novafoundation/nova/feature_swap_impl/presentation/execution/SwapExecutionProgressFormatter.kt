@@ -20,6 +20,7 @@ import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.Ext
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionButton
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionOutcome
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Details
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Summary
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapProgressModel
@@ -109,7 +110,9 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
     }
 
     suspend fun order(progress: SwapExecutionProgress.Order, operation: SwapOperationPayload, startedAt: Long): SwapExecutionProgressModel {
-        val remaining = progress.estimatedDepositMillis?.let { (startedAt + it - System.currentTimeMillis()).coerceAtLeast(0) }
+        val remaining = progress.estimatedDepositMillis?.takeIf { it > 0 }?.let { estimate ->
+            (startedAt + estimate - System.currentTimeMillis()).coerceIn(0, estimate)
+        }
         return external(externalFormatter.format(progress, operation, remaining))
     }
 
@@ -147,6 +150,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
         SwapExecutionProgress.Deposit.SIGNING -> SwapExecutionProgressModel(
             title = resourceManager.getString(R.string.common_do_not_close_app),
             progress = resourceManager.getString(R.string.swap_order_deposit_signing),
+            timer = ExecutionTimerView.State.Indeterminate,
             stages = planFormatter.deposit(SwapStageStatus.ACTIVE),
             shimmer = true,
             keepScreenOn = true,
@@ -253,97 +257,97 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
     )
 
     private fun externalProgress(model: ExternalSwapExecutionModel, progress: Content.Running): SwapExecutionProgressModel {
-        val title = when (progress.stage) {
-            Stage.DEPOSIT -> if (progress.canClose) R.string.swap_external_can_close else R.string.common_do_not_close_app
-            Stage.CONFIRMATION, Stage.PAYOUT -> R.string.swap_external_can_close
-            Stage.UNKNOWN -> R.string.swap_execution_unknown_title
-            Stage.ON_HOLD -> R.string.swap_history_on_hold
-        }
-        val canClose = progress.canClose
         val showHistory = progress.action is ExternalSwapExecutionModel.Action.ShowHistory
-        val primaryButton = when {
-            progress.action != null -> externalAction(progress.action)
-            canClose -> button(R.string.common_close, Action.Close)
-            else -> null
-        }
-        val warning = when {
-            model.trackingUnavailable || showHistory -> resourceManager.getString(R.string.swap_tracking_unavailable)
-            progress.stage == Stage.ON_HOLD -> progress.message
-            else -> null
+        val title = when {
+            showHistory || progress.stage == Stage.UNKNOWN -> R.string.swap_execution_unknown_title
+            progress.canClose -> R.string.swap_external_can_close
+            else -> R.string.common_do_not_close_app
         }
         val timer = when {
-            showHistory || progress.stage == Stage.ON_HOLD || progress.stage == Stage.UNKNOWN -> null
-            progress.countdown != null -> ExecutionTimerView.State.CountdownTimer(progress.countdown)
+            showHistory || progress.stage == Stage.UNKNOWN -> null
+            progress.countdown != null -> ExecutionTimerView.State.CountdownTimer(duration = progress.countdown, indeterminateOnFinish = true)
             else -> ExecutionTimerView.State.Indeterminate
         }
+        val warning = if (model.trackingUnavailable || showHistory) resourceManager.getString(R.string.swap_tracking_unavailable) else null
         return SwapExecutionProgressModel(
-            title = resourceManager.getString(if (showHistory) R.string.swap_execution_unknown_title else title),
-            subtitle = progress.message.takeUnless { progress.stage == Stage.ON_HOLD },
+            title = resourceManager.getString(title),
+            subtitle = progress.message,
             subtitleColor = R.color.button_text_accent,
             timer = timer,
-            progress = progress.progress.takeUnless { progress.stage == Stage.ON_HOLD },
+            progress = progress.progress.takeUnless { progress.stage == Stage.UNKNOWN },
             completedOperations = model.completedOperations,
             stages = progress.stages,
             warning = warning,
-            message = if (canClose && warning == null) resourceManager.getString(R.string.swap_external_continues) else null,
-            transaction = model.depositTransaction,
-            providerTransaction = model.providerDepositTransaction,
-            supportId = model.exchangeId.takeIf { progress.action == ExternalSwapExecutionModel.Action.ContactSupport },
-            primaryButton = primaryButton,
-            secondaryButton = if (canClose && progress.action != null) button(R.string.common_close, Action.Close) else null,
-            canClose = canClose,
-            keepScreenOn = !canClose && !showHistory,
-            summary = model.details(showResult = false),
+            message = if (progress.canClose && warning == null) resourceManager.getString(R.string.swap_external_continues) else null,
+            transaction = model.depositTransaction.takeIf { showHistory },
+            providerTransaction = model.providerDepositTransaction.takeIf { showHistory },
+            primaryButton = progress.action?.let { externalAction(model, it) },
+            secondaryButton = if (progress.canClose) button(R.string.common_close, Action.Close) else null,
+            canClose = progress.canClose,
+            keepScreenOn = !progress.canClose && !showHistory,
+            summary = model.details(),
         )
     }
 
     private fun externalResult(model: ExternalSwapExecutionModel, result: Content.Result): SwapExecutionProgressModel {
-        val unavailableAction = if (model.isSimulated) ExternalSwapExecutionModel.Action.Close else ExternalSwapExecutionModel.Action.ContactSupport
-        val action = if (result.action == ExternalSwapExecutionModel.Action.Retry) {
-            model.repeat?.let { SwapExecutionButton(label = resourceManager.getString(R.string.common_try_again), action = Action.RetryOrder(it)) }
-                ?: externalAction(unavailableAction)
-        } else {
-            externalAction(result.action)
-        }
-        val success = result.action is ExternalSwapExecutionModel.Action.ViewToken
+        val action = externalAction(model, result.action)
+        val outcome = result.outcome
+        val success = outcome == SwapExecutionOutcome.COMPLETED
+        val error = outcome == SwapExecutionOutcome.FAILED || outcome == SwapExecutionOutcome.DEPOSIT_BLOCKED
+        val showSupport = action.action is Action.ContactSupport
         return SwapExecutionProgressModel(
-            title = result.title,
-            titleColor = if (success) R.color.text_positive else R.color.text_primary,
+            title = resourceManager.getString(outcome.title),
+            titleColor = outcome.titleColor,
             subtitle = result.date,
-            timer = if (success) ExecutionTimerView.State.Success else ExecutionTimerView.State.Error,
-            message = result.message,
+            header = outcome,
+            progress = result.message,
+            progressColor = if (error) R.color.text_primary else R.color.text_secondary,
+            errorBackground = error,
+            warning = result.historyAction?.let { resourceManager.getString(R.string.swap_tracking_unavailable) },
             completedOperations = model.completedOperations,
             stages = result.stages,
-            transaction = result.transaction ?: model.depositTransaction,
-            providerTransaction = model.providerDepositTransaction,
-            supportId = model.exchangeId.takeIf { action.action is Action.ContactSupport },
-            primaryButton = action,
-            secondaryButton = if (success) button(R.string.common_done, Action.Close) else null,
+            transaction = result.transaction ?: model.depositTransaction.takeIf { action.action is Action.ShowHistory },
+            supportId = model.exchangeId.takeIf { showSupport },
+            primaryButton = if (success) button(R.string.common_done, Action.Close) else action,
+            secondaryButton = if (success) action else result.historyAction?.let { externalAction(model, it) },
             canClose = true,
-            summary = model.details(showResult = true, showExchangeId = action.action !is Action.ContactSupport),
+            summary = model.details(showExchangeId = !showSupport),
         )
     }
 
-    private fun externalAction(action: ExternalSwapExecutionModel.Action): SwapExecutionButton = when (action) {
+    private fun externalAction(model: ExternalSwapExecutionModel, action: ExternalSwapExecutionModel.Action): SwapExecutionButton = when (action) {
         is ExternalSwapExecutionModel.Action.ShowHistory -> button(R.string.swap_show_in_history, Action.ShowHistory(action.id))
         ExternalSwapExecutionModel.Action.Close -> button(R.string.common_done, Action.Close)
         is ExternalSwapExecutionModel.Action.ViewToken -> SwapExecutionButton(label = action.label, action = Action.ViewToken)
-        ExternalSwapExecutionModel.Action.Retry, ExternalSwapExecutionModel.Action.ContactSupport -> button(
-            R.string.swap_external_contact_support,
-            Action.ContactSupport(url = "https://support.changenow.io/hc/en-us/requests/new")
-        )
+        ExternalSwapExecutionModel.Action.Retry -> when {
+            model.repeat != null -> button(R.string.common_try_again, Action.RetryOrder(model.repeat))
+            model.isSimulated -> button(R.string.common_done, Action.Close)
+            else -> supportButton()
+        }
+        ExternalSwapExecutionModel.Action.ContactSupport -> supportButton()
     }
 
-    private fun ExternalSwapExecutionModel.details(showResult: Boolean, showExchangeId: Boolean = false): Details = Details(
-        assets = assets,
-        rate = executedRate ?: rate,
-        estimatedRate = rate.takeIf { executedRate != null },
-        route = route,
-        fee = fee,
-        recipient = recipient.takeUnless { showResult },
-        executionTime = executionTime.takeUnless { showResult },
-        exchangeId = exchangeId.takeIf { showExchangeId },
+    private fun supportButton() = button(
+        R.string.swap_external_contact_support,
+        Action.ContactSupport(url = "https://support.changenow.io/hc/en-us/requests/new")
     )
+
+    private fun ExternalSwapExecutionModel.details(showExchangeId: Boolean = false): Details {
+        val displayedRate = when (val state = content) {
+            is Content.Running -> rate
+            is Content.Result -> if (state.outcome == SwapExecutionOutcome.COMPLETED) executedRate else rate
+        }
+
+        return Details(
+            assets = assets,
+            rate = displayedRate,
+            route = route,
+            fee = fee,
+            recipient = recipient.takeIf { content is Content.Running },
+            executionTime = executionTime.takeIf { content is Content.Running },
+            exchangeId = exchangeId.takeIf { showExchangeId },
+        )
+    }
 
     private fun button(label: Int, action: Action): SwapExecutionButton = SwapExecutionButton(label = resourceManager.getString(label), action = action)
 

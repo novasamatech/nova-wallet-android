@@ -58,11 +58,12 @@ internal class SwapStagesFormatter @Inject constructor(
         DepositState.Simulated -> resourceManager.getString(R.string.swap_simulation_waiting)
         DepositState.ReadyToSubmit -> resourceManager.getString(R.string.swap_order_deposit_pending)
         DepositState.Signing -> resourceManager.getString(R.string.swap_order_deposit_signing)
-        DepositState.Submitting -> resourceManager.getString(R.string.swap_execution_progress_transfer_label, pay, ExchangerAAssetExchange.DISPLAY_NAME)
-        DepositState.Submitted, DepositState.ProviderConfirmed -> resourceManager.getString(R.string.swap_order_deposit_submitted)
+        DepositState.Submitting, DepositState.Submitted, DepositState.Closed -> {
+            resourceManager.getString(R.string.swap_execution_progress_transfer_label, pay, ExchangerAAssetExchange.DISPLAY_NAME)
+        }
+        DepositState.ProviderConfirmed -> resourceManager.getString(R.string.swap_order_deposit_submitted)
         DepositState.SubmissionUnknown -> resourceManager.getString(R.string.swap_order_deposit_unknown)
         DepositState.Rejected -> resourceManager.getString(R.string.swap_order_deposit_rejected)
-        DepositState.Closed -> resourceManager.getString(R.string.swap_execution_progress_transfer_label, pay, ExchangerAAssetExchange.DISPLAY_NAME)
     }
 
     private fun onHold() = SwapStageModel(

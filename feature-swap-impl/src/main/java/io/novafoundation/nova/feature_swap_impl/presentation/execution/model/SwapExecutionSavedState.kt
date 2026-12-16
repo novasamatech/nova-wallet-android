@@ -15,6 +15,7 @@ data class SwapExecutionSavedState(
     val reason: String? = null,
     val transactionChainId: String? = null,
     val transactionHash: String? = null,
+    val depositStartedAt: Long? = null,
 ) : Parcelable {
 
     enum class Status { NEW, RUNNING, COMPLETED, FAILED, DELIVERY_FAILED }

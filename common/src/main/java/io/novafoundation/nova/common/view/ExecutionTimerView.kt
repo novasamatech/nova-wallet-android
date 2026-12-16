@@ -42,7 +42,11 @@ class ExecutionTimerView @JvmOverloads constructor(
 
         object Error : State
 
-        class CountdownTimer(val duration: Duration, val repeatInterval: Duration? = null) : State
+        class CountdownTimer(
+            val duration: Duration,
+            val repeatInterval: Duration? = null,
+            val indeterminateOnFinish: Boolean = false,
+        ) : State
     }
 
     private val binder = ViewExecutionTimerBinding.inflate(inflater(), this)
@@ -94,16 +98,19 @@ class ExecutionTimerView @JvmOverloads constructor(
                 val delay = middleOfAnimation - switchAnimationOffset
                 val repeatInterval = state.repeatInterval?.takeIf { it.isPositive() }
                 val duration = if (state.duration.isPositive()) state.duration else repeatInterval ?: state.duration
-                currentTimer = countdownTimer(duration, repeatInterval)
+                currentTimer = countdownTimer(duration, repeatInterval, state.indeterminateOnFinish)
                 runTimerWithDelay(delay, currentTimer!!)
             }
         }
     }
 
-    private fun countdownTimer(duration: Duration, repeatInterval: Duration?): CountDownTimer {
+    private fun countdownTimer(duration: Duration, repeatInterval: Duration?, indeterminateOnFinish: Boolean = false): CountDownTimer {
         return CountdownSwitcherTimer(binder.executionTimeSwitcher, duration, repeatInterval != null) {
             if (repeatInterval != null) {
                 currentTimer = countdownTimer(repeatInterval, repeatInterval).also { it.start() }
+            } else if (indeterminateOnFinish) {
+                binder.executionTimeSwitcher.makeGone()
+                binder.executionTimeSeconds.makeGone()
             }
         }
     }

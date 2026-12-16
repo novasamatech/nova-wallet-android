@@ -4,6 +4,7 @@ import io.novafoundation.nova.feature_swap_api.presentation.state.SwapSettingsSt
 import io.novafoundation.nova.common.validation.ValidationSystem
 import io.novafoundation.nova.core.updater.UpdateSystem
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
+import io.novafoundation.nova.feature_account_api.data.model.FeeBase
 import io.novafoundation.nova.feature_swap_api.domain.model.ReQuoteTrigger
 import io.novafoundation.nova.feature_swap_api.domain.model.SlippageConfig
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
@@ -66,16 +67,23 @@ class SwapInteractor internal constructor(
     fun amountInputConstraints(pay: Chain.Asset?, receive: Chain.Asset?, scope: CoroutineScope) =
         swapService.amountInputConstraints(pay, receive, scope)
 
-    internal suspend fun calculateFeePrices(swapFee: SwapFee): SwapFeePrices = withContext(Dispatchers.Default) {
-        val assets = swapFee.allBasicFees().map { it.asset }
-        val tokens = runCatchingCancellable { tokenRepository.getTokens(assets) }.getOrElse { error ->
+    internal suspend fun calculateFeePrices(swapFee: SwapFee): SwapFeePrices {
+        return calculateFeePrices(swapFee.segments.map { it.fee.allBasicFees() })
+    }
+
+    internal suspend fun calculateFeePrices(feesBySegment: List<List<FeeBase>>): SwapFeePrices {
+        val assets = feesBySegment.flatten().map { it.asset }
+        val tokens = runCatchingCancellable {
+            withContext(Dispatchers.Default) { tokenRepository.getTokens(assets) }
+        }.getOrElse { error ->
             Log.w("Swaps", "Could not price network fees, showing token amounts", error)
             emptyMap()
         }
 
-        val segments = swapFee.segments.map { segment ->
-            val currency = tokens[segment.fee.submissionFee.asset.fullId]?.currency ?: return@map null
-            val total = segment.fee.allBasicFees().sumOf { fee ->
+        val segments = feesBySegment.map { fees ->
+            val asset = fees.firstOrNull()?.asset ?: return@map null
+            val currency = tokens[asset.fullId]?.currency ?: return@map null
+            val total = fees.sumOf { fee ->
                 val token = tokens[fee.asset.fullId] ?: return@map null
                 if (token.currency != currency) return@map null
 
@@ -83,7 +91,7 @@ class SwapInteractor internal constructor(
             }
             FiatAmount(currency = currency, price = total)
         }
-        SwapFeePrices(tokens = tokens, segments = segments)
+        return SwapFeePrices(tokens = tokens, segments = segments)
     }
 
     suspend fun sync(coroutineScope: CoroutineScope) {

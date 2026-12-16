@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionOutcome
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionRecipient
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageStatus
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsFormatter
@@ -41,6 +43,7 @@ import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.Ext
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Stage
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapProgressModel
+import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
 import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetsView
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
@@ -62,6 +65,8 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 
 class SwapExecutionProgressFormatterTest {
+
+    private val recipient = SwapExecutionRecipient(address = "recipient", primary = "Wallet", secondary = "recipient · TAO", icon = null)
 
     private val resourceManager = mock(ResourceManager::class.java) { it.arguments.firstOrNull()?.toString() }
 
@@ -161,12 +166,12 @@ class SwapExecutionProgressFormatterTest {
             rate = "1",
             executedRate = null,
             route = route,
-            fee = "0",
-            recipient = "recipient",
+            fee = FeeDisplay(title = "0", subtitle = null),
+            recipient = recipient,
             executionTime = null,
             exchangeId = "simulated0123456789abcd",
             content = Content.Result(
-                title = "Refunded",
+                outcome = SwapExecutionOutcome.REFUNDED,
                 date = null,
                 message = "Simulated refund",
                 action = ExternalSwapExecutionModel.Action.Retry,
@@ -244,6 +249,8 @@ class SwapExecutionProgressFormatterTest {
 
         assertEquals(Action.Close, model.primaryButton?.action)
         assertSame(ExecutionTimerView.State.Error, model.timer)
+        assertFalse(model.showCloseIcon)
+        assertNull(model.resultIcon)
         assertEquals(R.color.text_warning, model.titleColor)
     }
 
@@ -267,9 +274,15 @@ class SwapExecutionProgressFormatterTest {
 
             assertEquals(stage != Stage.DEPOSIT, model.canClose)
             assertEquals(stage == Stage.DEPOSIT, model.keepScreenOn)
-            assertEquals(if (stage == Stage.DEPOSIT) null else Action.Close, model.primaryButton?.action)
+            assertNull(model.primaryButton)
+            assertEquals(if (stage == Stage.DEPOSIT) null else Action.Close, model.secondaryButton?.action)
+            assertFalse(model.showCloseIcon)
+            assertNull(model.resultIcon)
+            assertFalse(model.showBack)
+            assertTrue(model.showOperationDetails)
+            assertEquals("0.01 DOT", model.details?.fee?.title)
             assertSame(assets, model.details?.assets)
-            assertEquals("recipient", model.details?.recipient)
+            assertSame(recipient, model.details?.recipient)
             assertNull(model.details?.exchangeId)
         }
     }
@@ -286,11 +299,13 @@ class SwapExecutionProgressFormatterTest {
 
         val model = formatter.external(externalModel(deposit))
 
-        assertEquals(3.seconds, (model.timer as ExecutionTimerView.State.CountdownTimer).duration)
+        val timer = model.timer as ExecutionTimerView.State.CountdownTimer
+        assertEquals(3.seconds, timer.duration)
+        assertTrue(timer.indeterminateOnFinish)
     }
 
     @Test
-    fun `a provider acknowledged deposit can close and preserves both transaction sources`() {
+    fun `a provider acknowledged deposit offers close without cluttering the timeline with transaction hashes`() {
         val running = Content.Running(
             stage = Stage.DEPOSIT,
             progress = "Waiting",
@@ -304,10 +319,10 @@ class SwapExecutionProgressFormatterTest {
 
         assertTrue(model.canClose)
         assertFalse(model.keepScreenOn)
-        assertEquals(Action.Close, model.primaryButton?.action)
+        assertEquals(Action.Close, model.secondaryButton?.action)
         assertSame(ExecutionTimerView.State.Indeterminate, model.timer)
-        assertEquals("signed-hash", model.transaction)
-        assertEquals("provider-hash", model.providerTransaction)
+        assertNull(model.transaction)
+        assertNull(model.providerTransaction)
         assertEquals(R.string.swap_external_continues.toString(), model.message)
         assertEquals(R.string.swap_external_can_close.toString(), model.title)
     }
@@ -364,32 +379,54 @@ class SwapExecutionProgressFormatterTest {
     }
 
     @Test
-    fun `on hold stays observable with support and a close action`() {
-        val running = Content.Running(
-            stage = Stage.ON_HOLD,
-            progress = "On hold",
+    fun `on hold presents a dated warning with support and close without a retry`() {
+        val hold = Content.Result(
+            outcome = SwapExecutionOutcome.ON_HOLD,
+            date = "today",
             message = "Verification",
-            countdown = null,
-            stages = emptyList(),
             action = ExternalSwapExecutionModel.Action.ContactSupport,
+            transaction = null,
         )
-        val model = formatter.external(externalModel(running))
+        val model = formatter.external(externalModel(hold))
 
         assertTrue(model.canClose)
+        assertTrue(model.showCloseIcon)
         assertFalse(model.keepScreenOn)
         assertNull(model.timer)
         assertEquals(R.string.swap_history_on_hold.toString(), model.title)
-        assertEquals("Verification", model.warning)
-        assertNull(model.subtitle)
+        assertTrue(model.showAttention)
+        assertNull(model.resultIcon)
+        assertEquals(R.color.text_warning, model.titleColor)
+        assertEquals("Verification", model.progress)
+        assertEquals("today", model.subtitle)
         assertTrue(model.primaryButton?.action is Action.ContactSupport)
-        assertEquals(Action.Close, model.secondaryButton?.action)
+        assertNull(model.secondaryButton)
         assertEquals("order", model.supportId)
+        assertNull(model.details?.exchangeId)
+    }
+
+    @Test
+    fun `lost tracking while on hold keeps support and offers history without a retry`() {
+        val id = SwapHistoryItemId(metaAccountId = 7, swapId = "swap")
+        val hold = Content.Result(
+            outcome = SwapExecutionOutcome.ON_HOLD,
+            date = null,
+            message = "Verification",
+            action = ExternalSwapExecutionModel.Action.ContactSupport,
+            transaction = null,
+            historyAction = ExternalSwapExecutionModel.Action.ShowHistory(id),
+        )
+        val model = formatter.external(externalModel(hold, trackingUnavailable = true))
+
+        assertTrue(model.primaryButton?.action is Action.ContactSupport)
+        assertEquals(Action.ShowHistory(id), model.secondaryButton?.action)
+        assertEquals(R.string.swap_tracking_unavailable.toString(), model.warning)
     }
 
     @Test
     fun `completed provider result displays actual amounts and a token action with done`() {
         val result = Content.Result(
-            title = "Completed",
+            outcome = SwapExecutionOutcome.COMPLETED,
             date = "now",
             message = null,
             action = ExternalSwapExecutionModel.Action.ViewToken(label = "View TAO"),
@@ -398,15 +435,20 @@ class SwapExecutionProgressFormatterTest {
         val model = formatter.external(externalModel(result))
 
         assertSame(assets, model.details?.assets)
+        assertTrue(model.showOperationDetails)
+        assertEquals("0.01 DOT", model.details?.fee?.title)
         assertEquals("actual rate", model.details?.rate)
-        assertEquals("estimated rate", model.details?.estimatedRate)
-        assertEquals(Action.ViewToken, model.primaryButton?.action)
-        assertEquals(Action.Close, model.secondaryButton?.action)
+        assertTrue(model.showCloseIcon)
+        assertEquals(Action.Close, model.primaryButton?.action)
+        assertEquals(Action.ViewToken, model.secondaryButton?.action)
         assertEquals("order", model.details?.exchangeId)
         assertNull(model.details?.recipient)
         assertNull(model.details?.executionTime)
-        assertSame(ExecutionTimerView.State.Success, model.timer)
+        assertEquals(SwapExecutionOutcome.COMPLETED, model.header)
+        assertEquals(R.drawable.ic_swap_result_success, model.resultIcon)
         assertTrue(model.stages.isEmpty())
+        val missingRate = formatter.external(externalModel(content = result, executedRate = null))
+        assertNull(missingRate.details?.rate)
     }
 
     @Test
@@ -414,7 +456,7 @@ class SwapExecutionProgressFormatterTest {
         val completed = mock(SwapCompletedOperationsModel::class.java)
         val stages = listOf("Deposit", "Confirmation", "Payout").map { SwapStageModel(title = it, status = SwapStageStatus.COMPLETED) }
         val result = Content.Result(
-            title = "Completed",
+            outcome = SwapExecutionOutcome.COMPLETED,
             date = "now",
             message = null,
             action = ExternalSwapExecutionModel.Action.ViewToken(label = "View DOT"),
@@ -431,7 +473,7 @@ class SwapExecutionProgressFormatterTest {
     @Test
     fun `provider support and retry preserve transaction and order references`() {
         val result = Content.Result(
-            title = "Failed",
+            outcome = SwapExecutionOutcome.FAILED,
             date = "now",
             message = "Returned",
             action = ExternalSwapExecutionModel.Action.ContactSupport,
@@ -443,14 +485,16 @@ class SwapExecutionProgressFormatterTest {
         assertEquals("order", model.supportId)
         assertEquals("refund-hash", model.transaction)
         assertNull(model.details?.exchangeId)
-        assertEquals("Returned", model.message)
+        assertEquals("Returned", model.progress)
+        assertTrue(model.errorBackground)
+        assertEquals(R.color.text_negative, model.titleColor)
         assertTrue(model.canClose)
     }
 
     @Test
     fun `a returned deposit offers a new swap and retains its transaction`() {
         val result = Content.Result(
-            title = "Refunded",
+            outcome = SwapExecutionOutcome.REFUNDED,
             date = "now",
             message = "Returned",
             action = ExternalSwapExecutionModel.Action.Retry,
@@ -464,6 +508,9 @@ class SwapExecutionProgressFormatterTest {
         val model = formatter.external(externalModel(content = result, repeat = repeat))
 
         assertEquals(Action.RetryOrder(params = repeat), model.primaryButton?.action)
+        assertEquals(SwapExecutionOutcome.REFUNDED, model.header)
+        assertFalse(model.errorBackground)
+        assertEquals(R.color.text_primary, model.titleColor)
         assertEquals("refund-hash", model.transaction)
         assertNull(model.supportId)
         assertNull(model.secondaryButton)
@@ -472,7 +519,7 @@ class SwapExecutionProgressFormatterTest {
     @Test
     fun `a provider result without proven spendable amount offers support instead of a prefilled retry`() {
         val result = Content.Result(
-            title = "Expired",
+            outcome = SwapExecutionOutcome.EXPIRED,
             date = "now",
             message = "Unknown deposit",
             action = ExternalSwapExecutionModel.Action.Retry,
@@ -624,13 +671,14 @@ class SwapExecutionProgressFormatterTest {
         repeat: SwapHistoryRepeat? = null,
         trackingUnavailable: Boolean = false,
         completedOperations: SwapCompletedOperationsModel? = null,
+        executedRate: String? = "actual rate",
     ): ExternalSwapExecutionModel = ExternalSwapExecutionModel(
         assets = assets,
         rate = "estimated rate",
-        executedRate = "actual rate",
+        executedRate = executedRate,
         route = route,
-        fee = "0.01 DOT",
-        recipient = "recipient",
+        fee = FeeDisplay(title = "0.01 DOT", subtitle = null),
+        recipient = recipient,
         executionTime = "5 min",
         exchangeId = "order",
         content = content,

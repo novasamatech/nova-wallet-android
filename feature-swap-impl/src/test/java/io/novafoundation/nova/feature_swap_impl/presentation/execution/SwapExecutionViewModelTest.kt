@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionRecipient
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionOutcome
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageStatus
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
@@ -235,13 +237,19 @@ class SwapExecutionViewModelTest {
         val order = mock(SwapExecutionProgress.Order::class.java)
         val shown = SwapExecutionProgressModel(title = "Waiting", summary = details)
         val updates = MutableStateFlow<SwapExecutionProgress>(order)
-        whenever(details.recipient).thenReturn(address)
-        whenever(chainRegistry.getChain(receive.chainId)).thenReturn(chain)
+        whenever(details.recipient).thenReturn(SwapExecutionRecipient(address = address, primary = "Wallet", secondary = "0x12…5678", icon = null))
+        val chains = MutableStateFlow(mapOf(receive.chainId to chain))
+        whenever(chainRegistry.chainsById).thenReturn(chains)
         whenever(progressFormatter.order(any(), eq(operation), anyLong())).thenReturn(shown)
         whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(updates)
 
         withViewModel(status = Status.RUNNING) { viewModel ->
             viewModel.progress.first { it === shown }
+            viewModel.recipientClicked()
+            runCurrent()
+            verifyNoInteractions(copyValueMixin)
+
+            chains.value = emptyMap()
             viewModel.recipientClicked()
             runCurrent()
 
@@ -254,9 +262,9 @@ class SwapExecutionViewModelTest {
                 argThat { type -> type is ExternalActions.Type.Address && type.address == address },
                 eq(chain),
             )
-            verify(chainRegistry).getChain(receive.chainId)
+            verify(copyValueMixin).copyValue(address)
             verify(executionInteractor, never()).startSwap(any(), any())
-            verifyNoInteractions(router, copyValueMixin)
+            verifyNoInteractions(router)
         }
     }
 
@@ -443,6 +451,41 @@ class SwapExecutionViewModelTest {
             } finally {
                 viewModel.errorLiveData.removeObserver(observer)
             }
+        }
+    }
+
+    @Test
+    fun `back waits for confirmation and a later result closes once without another deposit`() = runTest {
+        val order = mock(SwapExecutionProgress.Order::class.java)
+        val completedOrder = mock(SwapExecutionProgress.Order::class.java)
+        val waiting = SwapExecutionProgressModel(title = "Waiting")
+        val completed = SwapExecutionProgressModel(
+            title = "Completed",
+            header = SwapExecutionOutcome.COMPLETED,
+            primaryButton = SwapExecutionButton(label = "Done", action = Action.Close),
+            secondaryButton = SwapExecutionButton(label = "View", action = Action.ViewToken),
+            canClose = true,
+        )
+        val updates = MutableStateFlow<SwapExecutionProgress>(order)
+        whenever(progressFormatter.order(any(), eq(operation), anyLong())).thenReturn(waiting, completed)
+        whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(updates)
+
+        withViewModel(status = Status.RUNNING) { viewModel ->
+            viewModel.progress.first { it === waiting }
+            val depositStart = requireNotNull(viewModel.saveExecutionState().depositStartedAt)
+            viewModel.backClicked()
+            viewModel.actionClicked(Action.Close)
+            verifyNoInteractions(router)
+
+            updates.value = completedOrder
+            viewModel.progress.first { it === completed }
+            assertEquals(depositStart, viewModel.saveExecutionState().depositStartedAt)
+            viewModel.actionClicked(Action.ViewToken)
+            verify(router).openAssetDetails(receive)
+            viewModel.backClicked()
+            viewModel.actionClicked(Action.Close)
+            verify(router).finishSwap(returnToTab = operation.returnToTab)
+            verify(executionInteractor, never()).startSwap(any(), any())
         }
     }
 

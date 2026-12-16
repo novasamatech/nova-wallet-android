@@ -8,6 +8,7 @@ import io.novafoundation.nova.common.view.ExecutionTimerView
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteModel
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRepeat
+import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
 import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetsView
 
 internal class SwapExecutionProgressModel(
@@ -15,6 +16,7 @@ internal class SwapExecutionProgressModel(
     @ColorRes val titleColor: Int = R.color.text_primary,
     val subtitle: String? = null,
     @ColorRes val subtitleColor: Int = R.color.text_secondary,
+    val header: Header = Header.Standard,
     val timer: ExecutionTimerView.State? = null,
     val progress: String? = null,
     @ColorRes val progressColor: Int = R.color.text_secondary,
@@ -35,6 +37,17 @@ internal class SwapExecutionProgressModel(
     val summary: Summary = Summary.Review,
 ) {
 
+    val resultIcon = when (header) {
+        Header.Standard -> null
+        is SwapExecutionOutcome -> header.icon
+    }
+
+    val showAttention = header == SwapExecutionOutcome.ON_HOLD
+
+    val showCloseIcon = canClose && header is SwapExecutionOutcome
+
+    val showBack = canClose && summary !is Details
+
     val showOperationDetails = summary == Summary.Review || summary is Details
 
     val showReviewedTerms = summary == Summary.Review
@@ -45,6 +58,10 @@ internal class SwapExecutionProgressModel(
         is Details -> summary.assets
         is Summary.Remaining -> summary.assets
         Summary.Hidden, Summary.Review -> null
+    }
+
+    sealed interface Header {
+        data object Standard : Header
     }
 
     sealed interface Summary {
@@ -68,11 +85,10 @@ internal class SwapExecutionProgressModel(
 
     class Details(
         val assets: SwapAssetsView.Model?,
-        val rate: String,
-        val estimatedRate: String?,
+        val rate: String?,
         val route: SwapRouteModel,
-        val fee: CharSequence,
-        val recipient: String?,
+        val fee: FeeDisplay,
+        val recipient: SwapExecutionRecipient?,
         val executionTime: String?,
         val exchangeId: String?,
     ) : Summary

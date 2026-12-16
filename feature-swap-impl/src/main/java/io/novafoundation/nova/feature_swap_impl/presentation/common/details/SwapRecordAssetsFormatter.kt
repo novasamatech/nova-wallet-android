@@ -35,6 +35,7 @@ internal class SwapRecordAssetsFormatter @Inject constructor(
         chains: Map<ChainId, Chain>,
         payToken: TokenBase? = null,
         receiveToken: TokenBase? = null,
+        receivedSign: AmountSign = AmountSign.POSITIVE,
     ): SwapAssetsView.Model? {
         val payChain = chains[record.assetIn.chainId] ?: return null
         val receiveChain = chains[record.assetOut.chainId] ?: return null
@@ -43,7 +44,7 @@ internal class SwapRecordAssetsFormatter @Inject constructor(
         val pay = record.pay
         val input = amount(pay.amount, payAsset, payToken, estimated = pay is SwapHistoryPay.Estimated)
         val output = when (val receive = record.receive) {
-            is SwapHistoryReceive.Received -> amount(receive.amount, receiveAsset, receiveToken, sign = AmountSign.POSITIVE)
+            is SwapHistoryReceive.Received -> amount(receive.amount, receiveAsset, receiveToken, sign = receivedSign)
             is SwapHistoryReceive.Estimated -> amount(receive.amount, receiveAsset, receiveToken, estimated = true)
             is SwapHistoryReceive.Refunded, SwapHistoryReceive.Unknown -> {
                 // The refund belongs to the deposit asset. The pair still shows the original quote.

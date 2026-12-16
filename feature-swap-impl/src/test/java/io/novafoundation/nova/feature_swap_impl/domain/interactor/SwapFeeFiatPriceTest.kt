@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain.interactor
 
+import android.util.Log
 import io.novafoundation.nova.common.utils.asPrecision
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFee
@@ -33,6 +34,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.mockStatic
 import org.mockito.Mockito.verify
 
 class SwapFeeFiatPriceTest {
@@ -170,6 +172,40 @@ class SwapFeeFiatPriceTest {
         whenever(tokenRepository.getTokens(any())).thenThrow(CancellationException("Cancelled fee lookup"))
 
         interactor.calculateFeePrices(fee)
+    }
+
+    @Test
+    fun `restored network amounts use the same precision and mixed currency completeness rules`() = runTest {
+        val fees = listOf(
+            listOf(SubstrateFeeBase(amount = BigInteger.valueOf(200), asset = originAsset)),
+            listOf(SubstrateFeeBase(amount = BigInteger.valueOf(50), asset = depositAsset)),
+        )
+        prepareTokens(token(asset = originAsset, rate = "2"), token(asset = depositAsset, rate = "4"))
+        assertPrice("6", usd, interactor.calculateFeePrices(fees).total)
+
+        prepareTokens(token(asset = originAsset, rate = "2"), token(asset = depositAsset, rate = null))
+        assertNull(interactor.calculateFeePrices(fees).total)
+
+        prepareTokens(token(asset = originAsset, rate = "2", currency = usd), token(asset = depositAsset, rate = "4", currency = eur))
+        assertNull(interactor.calculateFeePrices(fees).total)
+    }
+
+    @Test
+    fun `token lookup failure leaves restored network fees unknown`() = runTest {
+        val fees = listOf(listOf(SubstrateFeeBase(amount = BigInteger.ONE, asset = depositAsset)))
+        whenever(tokenRepository.getTokens(any())).thenThrow(IllegalStateException("Unavailable tokens"))
+
+        mockStatic(Log::class.java).use {
+            assertNull(interactor.calculateFeePrices(fees).total)
+        }
+    }
+
+    @Test(expected = CancellationException::class)
+    fun `restored fee lookup preserves cancellation`() = runTest {
+        val fees = listOf(listOf(SubstrateFeeBase(amount = BigInteger.ONE, asset = depositAsset)))
+        whenever(tokenRepository.getTokens(any())).thenThrow(CancellationException("Cancelled fee lookup"))
+
+        interactor.calculateFeePrices(fees)
     }
 
     private suspend fun prepareTokens(vararg tokens: Token) {

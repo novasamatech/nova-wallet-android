@@ -13,6 +13,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toSwapPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionOutcome
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.main.mapSwapValidationFailureToUI
 import io.novafoundation.nova.feature_swap_impl.presentation.main.recheckOnProceed
@@ -47,6 +48,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.common.mixin.api.Retriable
 import io.novafoundation.nova.feature_wallet_api.presentation.model.toAssetPayload
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
+import io.novafoundation.nova.runtime.multiNetwork.getChainOrNull
 import kotlinx.coroutines.flow.map
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
@@ -156,10 +158,18 @@ class SwapExecutionViewModel internal constructor(
             is SwapExecutionProgress.OutsideLimits -> progressFormatter.outsideLimits(update, operationPayload)
             is SwapExecutionProgress.ReviewOrder -> progressFormatter.reviewOrder(update)
             is SwapExecutionProgress.Remaining -> progressFormatter.remaining(update)
-            is SwapExecutionProgress.Order -> progressFormatter.order(update, operationPayload, savedState.at)
+            is SwapExecutionProgress.Order -> orderProgress(update)
             SwapExecutionProgress.OrderMissing -> progressFormatter.missing()
             SwapExecutionProgress.RestoreCheckpoint -> restoreProgress()
         }
+    }
+
+    private suspend fun orderProgress(update: SwapExecutionProgress.Order): SwapExecutionProgressModel {
+        // A mixed route can spend several minutes on-chain before the deposit even starts.
+        val startedAt = checkpoint.depositStartedAt ?: System.currentTimeMillis().also {
+            checkpoint = checkpoint.copy(depositStartedAt = it)
+        }
+        return progressFormatter.order(update, operationPayload, startedAt)
     }
 
     private suspend fun transactionFailed(update: SwapExecutionProgress.TransactionFailed): SwapExecutionProgressModel {
@@ -191,10 +201,15 @@ class SwapExecutionViewModel internal constructor(
     }
 
     fun rateClicked() = launchUnit {
-        val mode = when (screen.value.summary) {
+        val model = screen.value
+        val mode = when (model.summary) {
             Summary.Hidden, is Summary.Remaining -> return@launchUnit
             Summary.Review -> terms.state().quote.swapRateDescriptionMode()
-            is SwapExecutionProgressModel.Details -> SwapRateDescriptionMode.Floating(novaFeePercentDisplay = null)
+            is SwapExecutionProgressModel.Details -> when {
+                model.summary.rate == null -> return@launchUnit
+                model.header == SwapExecutionOutcome.COMPLETED -> SwapRateDescriptionMode.Default
+                else -> SwapRateDescriptionMode.Floating(novaFeePercentDisplay = null)
+            }
         }
         launchSwapRateDescription(resourceManager, mode)
     }
@@ -214,9 +229,9 @@ class SwapExecutionViewModel internal constructor(
 
     fun recipientClicked() = launchUnit {
         if (closing) return@launchUnit
-        val address = screen.value.details?.recipient ?: return@launchUnit
-        val chain = chainRegistry.getChain(operationPayload.quote.assetOut.chainId)
-        externalActions.showAddressActions(address, chain)
+        val address = screen.value.details?.recipient?.address ?: return@launchUnit
+        val chain = chainRegistry.getChainOrNull(operationPayload.quote.assetOut.chainId)
+        if (chain != null) externalActions.showAddressActions(address, chain) else copyValueMixin.copyValue(address)
     }
 
     fun copyExchangeId(id: String) = copyValueMixin.copyValue(id)

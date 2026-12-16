@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionOutcome
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStagesFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageStatus
@@ -11,6 +13,7 @@ import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeAmountP
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeePayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeSegmentPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapStartPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapQuotePayload
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
@@ -70,6 +73,10 @@ class ExternalSwapExecutionFormatterTest {
         tokenFormatter = tokenFormatter,
     )
 
+    private val feeFormatter = mock(SwapFeeFormatter::class.java) { "estimated fee" }
+
+    private val recipientFormatter = mock(SwapExecutionRecipientFormatter::class.java)
+
     private val formatter = ExternalSwapExecutionFormatter(
         chainRegistry = chainRegistry,
         assetsFormatter = assetsFormatter,
@@ -79,6 +86,8 @@ class ExternalSwapExecutionFormatterTest {
         tokenFormatter = tokenFormatter,
         swapRateFormatter = rateFormatter,
         executionTimeFormatter = executionTimeFormatter,
+        feeFormatter = feeFormatter,
+        recipientFormatter = recipientFormatter,
         resourceManager = resources,
     )
 
@@ -202,6 +211,80 @@ class ExternalSwapExecutionFormatterTest {
         }
     }
 
+    @Test
+    fun `only a continuation after a completed transfer explains the fee scope below the amount`() = runTest {
+        whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
+        val progress = SwapExecutionProgress.Order(record = record(order = execution, mixed = true))
+        val start = SwapStartPayload.Continue(swapId = "swap", orderAttemptId = "order", firstStep = 1, order = SwapStartPayload.Order.New)
+
+        assertNull(formatter.format(progress, operation(), null).fee.subtitle)
+        assertNull(formatter.format(progress, operation(start.copy(firstStep = 0)), null).fee.subtitle)
+        val resumedFee = formatter.format(progress, operation(start), null).fee
+        assertEquals("estimated fee", resumedFee.title)
+        assertEquals(R.string.swap_execution_resumed_fees.toString(), resumedFee.subtitle)
+    }
+
+    @Test
+    fun `an unknown status after deposit or lost tracking during a hold offers history`() = runTest {
+        whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
+        val order = execution.copy(status = Status.UNKNOWN, depositState = DepositState.ProviderConfirmed)
+        val unknown = record(order = order, mixed = false)
+        val hold = record(order = order.copy(status = Status.ON_HOLD), mixed = false).copy(isTrackingUnavailable = true)
+
+        val running = formatter.format(SwapExecutionProgress.Order(unknown), operation(), null).content as Content.Running
+        val result = formatter.format(SwapExecutionProgress.Order(hold), operation(), null).content as Content.Result
+
+        assertTrue(running.canClose)
+        assertEquals(Action.ShowHistory(unknown.id), running.action)
+        assertEquals(Action.ContactSupport, result.action)
+        assertEquals(Action.ShowHistory(hold.id), result.historyAction)
+    }
+
+    @Test
+    fun `expiry after signing offers the same swap in history without declaring the deposit unpaid`() = runTest {
+        whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
+        val expired = execution.copy(status = Status.EXPIRED, depositState = DepositState.Closed)
+        val record = record(order = expired, mixed = true)
+        val model = formatter.format(SwapExecutionProgress.Order(record), operation(), depositMillisRemaining = null)
+        val result = model.content as Content.Result
+
+        assertEquals(SwapExecutionOutcome.EXPIRED, result.outcome)
+        assertEquals(Action.ShowHistory(record.id), result.action)
+        assertEquals(R.string.swap_external_expired_unknown.toString(), result.message)
+        assertNull(model.repeat)
+    }
+
+    @Test
+    fun `expiry with a confirmed payment offers provider support and no retry`() = runTest {
+        whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
+        val expired = execution.copy(status = Status.EXPIRED, depositTxHash = "provider", depositState = DepositState.Closed)
+        val progress = SwapExecutionProgress.Order(record = record(order = expired, mixed = false))
+        val model = formatter.format(progress, operation(), depositMillisRemaining = null)
+        val result = model.content as Content.Result
+
+        assertEquals(Action.ContactSupport, result.action)
+        assertEquals(R.string.swap_external_failed_message.toString(), result.message)
+        assertNull(model.repeat)
+    }
+
+    @Test
+    fun `a rejected deposit with a hash does not claim that the transfer was never sent`() {
+        val result = render(Status.DEPOSIT_FAILED) as Content.Result
+
+        assertTrue(requireNotNull(result.message).startsWith(R.string.swap_external_deposit_rejected.toString()))
+    }
+
+    @Test
+    fun `an elapsed countdown keeps waiting for provider confirmation`() {
+        val order = execution.copy(depositState = DepositState.Submitted)
+        val waiting = formatter.formatContent(order, "10 DOT", "TAO", null, null, 0L) as Content.Running
+
+        assertTrue(waiting.message.contains("10 DOT"))
+        assertNull(waiting.countdown)
+        assertFalse(waiting.canClose)
+        assertNull(waiting.action)
+    }
+
     private fun terminalOrder(status: Status, simulated: Boolean): ExternalSwapExecution = execution.copy(
         orderId = if (simulated) "simulated0123456789abcd" else execution.orderId,
         status = status,
@@ -256,7 +339,7 @@ class ExternalSwapExecutionFormatterTest {
         )
     }
 
-    private fun operation(): SwapOperationPayload {
+    private fun operation(start: SwapStartPayload = SwapStartPayload.New): SwapOperationPayload {
         val operation = mock(SwapOperationPayload::class.java)
         val quote = mock(SwapQuotePayload::class.java)
         val segment = mock(SwapFeeSegmentPayload::class.java)
@@ -265,6 +348,7 @@ class ExternalSwapExecutionFormatterTest {
         whenever(segment.submissionFee).thenReturn(amount)
         whenever(fee.segments).thenReturn(listOf(segment))
         whenever(quote.executionMillis).thenReturn(null)
+        whenever(operation.start).thenReturn(start)
         whenever(operation.quote).thenReturn(quote)
         whenever(operation.fee).thenReturn(fee)
         return operation
@@ -287,7 +371,11 @@ class ExternalSwapExecutionFormatterTest {
     @Test
     fun `only refunded and failed deposit results offer the corresponding transaction`() {
         for ((status, hash) in listOf(Status.REFUNDED to "refund-hash", Status.EXPIRED to null, Status.DEPOSIT_FAILED to "deposit-hash")) {
-            val result = render(status) as Content.Result
+            val result = if (status == Status.EXPIRED) {
+                formatter.formatContent(execution.copy(status = status, signedHash = null), "10 DOT", "TAO", null, null, null) as Content.Result
+            } else {
+                render(status) as Content.Result
+            }
             assertEquals(Action.Retry, result.action)
             assertEquals(hash, result.transaction)
         }
@@ -297,17 +385,16 @@ class ExternalSwapExecutionFormatterTest {
     }
 
     @Test
-    fun `provider failure shows support while hold and unknown remain in progress`() {
+    fun `provider failure and hold offer support while an unknown status offers no retry`() {
         val result = render(Status.FAILED) as Content.Result
         assertEquals(Action.ContactSupport, result.action)
         assertNull(result.transaction)
-        assertEquals(R.string.common_failed.toString(), result.title)
+        assertEquals(SwapExecutionOutcome.FAILED, result.outcome)
 
-        val hold = render(Status.ON_HOLD) as Content.Running
-        assertEquals(Stage.ON_HOLD, hold.stage)
+        val hold = render(Status.ON_HOLD) as Content.Result
+        assertEquals(SwapExecutionOutcome.ON_HOLD, hold.outcome)
         assertEquals(Action.ContactSupport, hold.action)
-        assertEquals(R.string.swap_history_on_hold.toString(), hold.progress)
-        assertTrue(hold.canClose)
+        assertEquals(R.string.swap_external_hold_message.toString(), hold.message)
         val unknown = render(Status.UNKNOWN) as Content.Running
         assertEquals(Stage.UNKNOWN, unknown.stage)
         assertFalse(unknown.canClose)

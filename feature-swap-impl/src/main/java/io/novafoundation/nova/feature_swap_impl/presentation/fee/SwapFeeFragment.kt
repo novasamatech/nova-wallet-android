@@ -34,9 +34,7 @@ class SwapFeeFragment : BaseBottomSheetFragment<SwapFeeViewModel, FragmentSwapFe
 
     override fun createBinding() = FragmentSwapFeeBinding.inflate(layoutInflater)
 
-    override fun initViews() {
-        binder.swapFeeClose.setOnClickListener { viewModel.backClicked() }
-    }
+    override fun initViews() {}
 
     override fun inject() {
         FeatureUtils.getFeature<SwapFeatureComponent>(

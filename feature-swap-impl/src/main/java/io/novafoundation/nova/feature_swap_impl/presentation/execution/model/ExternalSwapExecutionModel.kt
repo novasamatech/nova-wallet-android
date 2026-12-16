@@ -4,8 +4,7 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.details.Swap
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteModel
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRepeat
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Content
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Stage
+import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
 import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetsView
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import kotlin.time.Duration
@@ -15,8 +14,8 @@ internal class ExternalSwapExecutionModel(
     val rate: String,
     val executedRate: String?,
     val route: SwapRouteModel,
-    val fee: CharSequence,
-    val recipient: String,
+    val fee: FeeDisplay,
+    val recipient: SwapExecutionRecipient?,
     val executionTime: String?,
     val exchangeId: String,
     val content: Content,
@@ -42,16 +41,17 @@ internal class ExternalSwapExecutionModel(
         ) : Content
 
         class Result(
-            val title: String,
+            val outcome: SwapExecutionOutcome,
             val date: String?,
             val message: String?,
             val action: Action,
             val transaction: String?,
+            val historyAction: Action.ShowHistory? = null,
             override val stages: List<SwapStageModel> = emptyList(),
         ) : Content
     }
 
-    enum class Stage { DEPOSIT, CONFIRMATION, PAYOUT, UNKNOWN, ON_HOLD }
+    enum class Stage { DEPOSIT, CONFIRMATION, PAYOUT, UNKNOWN }
 
     sealed interface Action {
 
@@ -66,9 +66,3 @@ internal class ExternalSwapExecutionModel(
         data object Close : Action
     }
 }
-
-internal val ExternalSwapExecutionModel?.canClose: Boolean
-    get() = when (val content = this?.content) {
-        is Content.Running -> content.canClose
-        is Content.Result, null -> true
-    }

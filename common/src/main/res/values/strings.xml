@@ -491,7 +491,11 @@ claimed</string>
     <string name="swap_show_in_history">View in History</string>
     <string name="swap_external_view_token">View %s</string>
     <string name="swap_external_deposit_failed">The transfer of %s to ChangeNOW was not sent. Nothing was exchanged.</string>
-    <string name="swap_external_refunded_amount">Refunded to your wallet: %s</string>
+    <string name="swap_external_refunded_amount">ChangeNOW could not complete the exchange and returned %s to your account.</string>
+    <string name="swap_external_refund_pending_amount">ChangeNOW reported a refund. The amount is not available yet.</string>
+    <string name="swap_external_expired_unknown">The order expired. We could not verify the deposit. Check the swap in History before sending any funds.</string>
+    <string name="swap_external_deposit_rejected">The transfer of %s to ChangeNOW failed on the network.</string>
+    <string name="swap_execution_resumed_fees">Resumed steps only</string>
     <string name="swap_external_refunded">Refunded</string>
     <string name="swap_external_expired_message">ChangeNOW did not receive the deposit in time, so nothing was exchanged.</string>
     <string name="swap_external_failed_message">ChangeNOW could not complete this exchange. Contact ChangeNOW support and give them the exchange ID.</string>
