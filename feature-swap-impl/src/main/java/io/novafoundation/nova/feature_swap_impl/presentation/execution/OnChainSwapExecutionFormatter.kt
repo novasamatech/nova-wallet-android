@@ -8,9 +8,6 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapOperationSubmiss
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgressStep
 import io.novafoundation.nova.feature_swap_api.domain.model.remainingTimeWhenExecuting
 import io.novafoundation.nova.feature_swap_impl.R
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
@@ -32,24 +29,10 @@ internal class OnChainSwapExecutionFormatter @Inject constructor(
     private val tokenFormatter: TokenFormatter,
 ) {
 
-    fun completedSteps(record: SwapHistoryRecord, chains: Map<ChainId, Chain>): List<SwapProgressModel.Step> {
-        return record.completedOnChainSteps.map { step ->
-            val received = step.receivedAmount
-            val asset = step.assetOut.chainAsset
-            val network = chains[step.assetOut.id.chainId]?.name ?: step.assetOut.id.chainId
-            val label = if (asset != null && received != null) {
-                val amount = tokenFormatter.formatToken(received, asset.symbol)
-                resourceManager.getString(R.string.swap_remaining_credit, amount, network)
-            } else {
-                network
-            }
-            SwapProgressModel.Step(label = label, status = SwapProgressModel.StepStatus.COMPLETED, hasTransaction = false)
-        }
-    }
-
     suspend fun inProgress(step: SwapProgressStep, state: SwapState): SwapProgressModel.InProgress {
         val operationsLabel = resourceManager.getString(R.string.swap_execution_operations_progress, step.index + 1, state.fee.segments.size)
         return SwapProgressModel.InProgress(
+            stepIndex = step.index,
             stepDescription = step.displayData.formatStep(),
             remainingTime = state.quote.executionEstimate?.remainingTimeWhenExecuting(step.index),
             operationsLabel = operationsLabel

@@ -36,6 +36,8 @@ class ExecutionTimerView @JvmOverloads constructor(
 
     sealed interface State {
 
+        object Indeterminate : State
+
         object Success : State
 
         object Error : State
@@ -74,11 +76,16 @@ class ExecutionTimerView @JvmOverloads constructor(
                 binder.executionResult.fadeInWithScale()
             }
 
-            is State.CountdownTimer -> {
-                binder.executionResult.fadeOutWithScale()
-                showTimerWithAnimation()
+            State.Indeterminate -> {
+                showProgressWithAnimation()
+                binder.executionTimeSwitcher.makeGone()
+                binder.executionTimeSeconds.makeGone()
+            }
 
-                binder.executionProgress.runInfinityRotationAnimation()
+            is State.CountdownTimer -> {
+                showProgressWithAnimation()
+                binder.executionTimeSwitcher.fadeInWithScale()
+                binder.executionTimeSeconds.fadeInWithScale()
 
                 // We add delay to match progress animation perfectly
                 // Text should be switched in the middle of a progress animation with small offset
@@ -107,10 +114,10 @@ class ExecutionTimerView @JvmOverloads constructor(
         binder.executionTimeSeconds.fadeOutWithScale()
     }
 
-    private fun showTimerWithAnimation() {
+    private fun showProgressWithAnimation() {
+        binder.executionResult.fadeOutWithScale()
         binder.executionProgress.fadeIn()
-        binder.executionTimeSwitcher.fadeInWithScale()
-        binder.executionTimeSeconds.fadeInWithScale()
+        binder.executionProgress.runInfinityRotationAnimation()
     }
 
     private fun runTimerWithDelay(
@@ -122,6 +129,7 @@ class ExecutionTimerView @JvmOverloads constructor(
     }
 
     fun stopTimer() {
+        binder.executionProgress.clearAnimation()
         pendingTimerStart?.let(::removeCallbacks)
         pendingTimerStart = null
         currentTimer?.cancel()

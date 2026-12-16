@@ -77,6 +77,23 @@
                 android:layout_marginHorizontal="16dp"
                 android:layout_marginTop="24dp" />
 
+            <io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapTimelineView
+                android:id="@+id/swapHistoryDetailsTimeline"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="12dp"
+                android:visibility="gone" />
+
+            <io.novafoundation.nova.common.view.AlertView
+                android:id="@+id/swapHistoryDetailsWarning"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="12dp"
+                android:visibility="gone"
+                app:alertMode="warning" />
+
             <io.novafoundation.nova.common.view.TableView
                 android:id="@+id/swapHistoryDetailsRows"
                 android:layout_width="match_parent"

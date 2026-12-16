@@ -500,6 +500,16 @@ claimed</string>
     <string name="swap_external_exchange_id">Exchange ID</string>
     <string name="swap_external_contact_support">Contact ChangeNOW support</string>
     <string name="swap_external_deposit_stage">Waiting for the deposit</string>
+    <string name="swap_stage_active">In progress</string>
+    <string name="swap_stage_attention">!</string>
+    <string name="swap_stage_verifying">ChangeNOW is verifying the exchange</string>
+    <string name="swap_stage_expired">No deposit arrived in time</string>
+    <string name="swap_stage_exchange_id">Exchange ID %s</string>
+    <string name="swap_operations_expanded">Expanded</string>
+    <string name="swap_operations_collapsed">Collapsed</string>
+    <string name="swap_operations_on_network">On %s</string>
+    <string name="swap_operations_on_two_networks">On %1$s and %2$s</string>
+    <string name="swap_operations_summary">%1$s · %2$s</string>
     <string name="swap_external_confirmation_stage">Waiting for confirmation</string>
     <string name="swap_external_payout_stage">Sending to your address</string>
     <string name="swap_external_order_unavailable">Exchange details unavailable</string>

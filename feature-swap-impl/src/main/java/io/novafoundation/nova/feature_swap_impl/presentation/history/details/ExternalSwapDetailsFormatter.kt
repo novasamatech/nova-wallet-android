@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStagesFormatter
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.Status
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
 import io.novafoundation.nova.common.utils.TokenSymbol
@@ -10,8 +12,6 @@ import io.novafoundation.nova.feature_swap_impl.domain.history.historyReceive
 import io.novafoundation.nova.feature_swap_impl.domain.swap.toHistoryStatus
 import io.novafoundation.nova.feature_swap_impl.presentation.history.SwapHistoryFormatter
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.ExternalSwapExecutionFormatter
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Content
 import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsModel.Row
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
@@ -25,7 +25,7 @@ import javax.inject.Inject
 internal class ExternalSwapDetailsFormatter @Inject constructor(
     private val tokenFormatter: TokenFormatter,
     private val resourceManager: ResourceManager,
-    private val executionFormatter: ExternalSwapExecutionFormatter,
+    private val stagesFormatter: SwapStagesFormatter,
     private val historyFormatter: SwapHistoryFormatter,
 ) {
 
@@ -34,13 +34,6 @@ internal class ExternalSwapDetailsFormatter @Inject constructor(
         val receiveChain = chains[execution.receiveAsset.chainId]
         val pay = formatAmount(execution.payAmount, execution.payAsset, payChain)
         val refund = execution.refundAmount?.let { formatAmount(it, execution.payAsset, payChain) }
-        val receiveSymbol = receiveChain?.assetsById?.get(execution.receiveAsset.assetId)?.symbol?.value
-            ?: resourceManager.getString(R.string.swap_history_unknown_token)
-        val content = executionFormatter.formatContent(execution, pay.toString(), receiveSymbol, refund?.toString(), null, null)
-        val message = when (content) {
-            is Content.Running -> "${content.progress}\n${content.message}"
-            is Content.Result -> content.message
-        }
         val rows = buildList {
             add(Row(title = R.string.swap_field_asset_from_title, value = pay, secondary = payChain?.name ?: execution.payAsset.chainId))
             execution.actualPayAmount?.let {
@@ -136,7 +129,9 @@ internal class ExternalSwapDetailsFormatter @Inject constructor(
         }
         return ExternalSwapDetails(
             status = historyFormatter.status(execution.toHistoryStatus(), simulated = execution.isSimulated),
-            message = message,
+            message = message(execution, pay),
+            stages = stagesFormatter.format(execution, refund?.toString()),
+            warning = warning(execution, pay),
             rows = rows,
             support = if (needsSupport && !execution.isSimulated) {
                 SwapHistoryDetailsModel.Support(
@@ -147,6 +142,28 @@ internal class ExternalSwapDetailsFormatter @Inject constructor(
                 null
             },
         )
+    }
+
+    private fun message(order: ExternalSwapExecution, pay: CharSequence): String? = when {
+        order.progressStatus == Status.AWAITING_DEPOSIT -> stagesFormatter.depositMessage(order, pay.toString())
+        order.isSimulated && order.isFinished -> resourceManager.getString(R.string.swap_simulation_repeat_notice)
+        else -> null
+    }
+
+    private fun warning(order: ExternalSwapExecution, pay: CharSequence): String? = when (order.progressStatus) {
+        Status.DEPOSIT_BLOCKED -> resourceManager.getString(R.string.swap_order_deposit_blocked)
+        Status.DEPOSIT_FAILED -> resourceManager.getString(R.string.swap_external_deposit_failed, pay)
+        Status.ON_HOLD -> resourceManager.getString(R.string.swap_external_hold_message)
+        Status.FAILED -> resourceManager.getString(R.string.swap_external_failed_message)
+        Status.EXPIRED -> when {
+            order.hasProviderDeposit -> resourceManager.getString(R.string.swap_external_failed_message)
+            order.signedHash != null -> resourceManager.getString(R.string.swap_order_deposit_unknown)
+            else -> resourceManager.getString(R.string.swap_external_expired_message)
+        }
+        Status.UNKNOWN -> resourceManager.getString(
+            if (order.hasProviderDeposit) R.string.swap_order_deposit_submitted else R.string.swap_order_deposit_unknown
+        )
+        Status.AWAITING_DEPOSIT, Status.CONFIRMING, Status.EXCHANGING, Status.COMPLETED, Status.REFUNDED -> null
     }
 
     private fun receiveRow(execution: ExternalSwapExecution, chain: Chain?): Row {

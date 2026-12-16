@@ -1,18 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/swapExecutionContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_swap_screen">
+    android:background="@drawable/bg_swap_screen"
+    android:orientation="vertical">
 
     <ScrollView
         android:id="@+id/swapExecutionScroll"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:clipToPadding="false"
-        android:paddingBottom="84dp">
+        android:paddingBottom="16dp">
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
@@ -24,6 +26,7 @@
                 android:layout_height="wrap_content"
                 app:dividerVisible="false"
                 app:homeButtonVisible="false"
+                app:titleText="@string/operations_swap_title"
                 app:contentBackground="@android:color/transparent"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
@@ -51,7 +54,8 @@
 
             <TextSwitcher
                 android:id="@+id/swapExecutionTitleSwitcher"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
+                android:layout_marginHorizontal="16dp"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 app:layout_constraintEnd_toEndOf="parent"
@@ -107,8 +111,17 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginHorizontal="16dp"
-                android:layout_marginTop="24dp"
+                android:layout_marginTop="16dp"
                 app:layout_constraintTop_toBottomOf="@id/swapExecutionStepContainer" />
+
+            <io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapTimelineView
+                android:id="@+id/swapExecutionTimeline"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="12dp"
+                android:visibility="gone"
+                app:layout_constraintTop_toBottomOf="@id/swapExecutionAssets" />
 
             <LinearLayout
                 android:id="@+id/swapExecutionSteps"
@@ -119,64 +132,48 @@
                 android:orientation="vertical"
                 android:visibility="gone"
                 android:background="@drawable/bg_block_16"
-                app:layout_constraintTop_toBottomOf="@id/swapExecutionAssets" />
+                app:layout_constraintTop_toBottomOf="@id/swapExecutionTimeline" />
 
-            <LinearLayout
+            <io.novafoundation.nova.common.view.TableView
                 android:id="@+id/swapExecutionResultInfo"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginHorizontal="16dp"
-                android:orientation="vertical"
+                android:layout_marginTop="12dp"
+                android:visibility="gone"
                 app:layout_constraintTop_toBottomOf="@id/swapExecutionSteps">
 
-                <TextView
-                    android:id="@+id/swapExecutionResultMessage"
-                    style="@style/TextAppearance.NovaFoundation.Regular.Footnote"
+                <io.novafoundation.nova.common.view.TableCellView
+                    android:id="@+id/swapExecutionSupportId"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:gravity="center"
-                    android:textColor="@color/text_primary"
-                    android:visibility="gone" />
+                    android:visibility="gone"
+                    app:title="@string/swap_external_exchange_id" />
 
-                <io.novafoundation.nova.common.view.TableView
+                <io.novafoundation.nova.common.view.TableCellView
+                    android:id="@+id/swapExecutionResultTransaction"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    app:showBackground="false">
+                    android:visibility="gone"
+                    app:title="@string/swap_execution_transaction_hash" />
 
-                    <io.novafoundation.nova.common.view.TableCellView
-                        android:id="@+id/swapExecutionSupportId"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:visibility="gone"
-                        app:title="@string/swap_external_exchange_id" />
+                <io.novafoundation.nova.common.view.TableCellView
+                    android:id="@+id/swapExecutionProviderTransaction"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:visibility="gone"
+                    app:title="@string/swap_execution_provider_deposit_hash" />
 
-                    <io.novafoundation.nova.common.view.TableCellView
-                        android:id="@+id/swapExecutionResultTransaction"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:visibility="gone"
-                        app:title="@string/swap_execution_transaction_hash" />
-
-                    <io.novafoundation.nova.common.view.TableCellView
-                        android:id="@+id/swapExecutionProviderTransaction"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:visibility="gone"
-                        app:title="@string/swap_execution_provider_deposit_hash" />
-
-                </io.novafoundation.nova.common.view.TableView>
-
-            </LinearLayout>
+            </io.novafoundation.nova.common.view.TableView>
 
             <io.novafoundation.nova.common.view.ExpandableView
                 android:id="@+id/swapExecutionDetails"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginHorizontal="16dp"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="12dp"
                 android:background="@drawable/bg_block_16"
-                app:expandableId="@id/swapExecutionDetailsRows"
+                app:expandableId="@id/swapExecutionDetailsContent"
                 app:chevronId="@id/swapExecutionDetailsChevron"
                 app:toggleViewId="@id/swapExecutionDetailsHeader"
                 app:supportAnimation="false"
@@ -184,8 +181,11 @@
 
                 <LinearLayout
                     android:id="@+id/swapExecutionDetailsHeader"
+                    android:visibility="gone"
                     android:layout_width="match_parent"
-                    android:layout_height="48dp"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:paddingVertical="8dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingHorizontal="12dp"
@@ -210,64 +210,94 @@
 
                 </LinearLayout>
 
-                <io.novafoundation.nova.common.view.TableView
-                    android:id="@+id/swapExecutionDetailsRows"
+                <FrameLayout
+                    android:id="@+id/swapExecutionDetailsContent"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     app:layout_constraintTop_toBottomOf="@id/swapExecutionDetailsHeader">
 
-                    <io.novafoundation.nova.common.view.TableCellView
-                        android:id="@+id/swapExecutionRate"
+                    <io.novafoundation.nova.common.view.TableView
+                        android:id="@+id/swapExecutionDetailsRows"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        app:title="@string/swap_rate_title"
-                        app:titleIcon="@drawable/ic_info" />
+                        app:showBackground="false">
 
-                    <io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteTableCellView
-                        android:id="@+id/swapExecutionRoute"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        app:title="@string/swap_route"
-                        app:titleIcon="@drawable/ic_info" />
+                        <io.novafoundation.nova.common.view.TableCellView
+                            android:id="@+id/swapExecutionRate"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            app:title="@string/swap_rate_title"
+                            app:titleIcon="@drawable/ic_info" />
 
-                    <io.novafoundation.nova.common.view.TableCellView
-                        android:id="@+id/swapExecutionTime"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        app:title="@string/swap_execution_time"
-                        android:visibility="gone" />
+                        <io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteTableCellView
+                            android:id="@+id/swapExecutionRoute"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            app:title="@string/swap_route"
+                            app:titleIcon="@drawable/ic_info" />
 
-                    <io.novafoundation.nova.feature_wallet_api.presentation.view.FeeView
-                        android:id="@+id/swapExecutionNetworkFee"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        app:title="@string/swap_network_fees_label"
-                        app:titleIcon="@drawable/ic_info" />
+                        <io.novafoundation.nova.common.view.TableCellView
+                            android:id="@+id/swapExecutionTime"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            app:title="@string/swap_execution_time"
+                            android:visibility="gone" />
 
-                    <io.novafoundation.nova.common.view.TableCellView
-                        android:id="@+id/swapExecutionRecipient"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        app:title="@string/wallet_recipient"
-                        android:visibility="gone" />
+                        <io.novafoundation.nova.feature_wallet_api.presentation.view.FeeView
+                            android:id="@+id/swapExecutionNetworkFee"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            app:title="@string/swap_network_fees_label"
+                            app:titleIcon="@drawable/ic_info" />
 
-                    <io.novafoundation.nova.common.view.TableCellView
-                        android:id="@+id/swapExecutionExchangeId"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        app:title="@string/swap_external_exchange_id"
-                        android:visibility="gone" />
+                        <io.novafoundation.nova.common.view.TableCellView
+                            android:id="@+id/swapExecutionRecipient"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            app:title="@string/wallet_recipient"
+                            android:visibility="gone" />
 
-                </io.novafoundation.nova.common.view.TableView>
+                        <io.novafoundation.nova.common.view.TableCellView
+                            android:id="@+id/swapExecutionExchangeId"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            app:title="@string/swap_external_exchange_id"
+                            android:visibility="gone" />
+
+                    </io.novafoundation.nova.common.view.TableView>
+                </FrameLayout>
             </io.novafoundation.nova.common.view.ExpandableView>
+
+            <io.novafoundation.nova.common.view.AlertView
+                android:id="@+id/swapExecutionWarning"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="12dp"
+                android:visibility="gone"
+                app:alertMode="warning"
+                app:layout_constraintTop_toBottomOf="@id/swapExecutionDetails" />
+
+            <TextView
+                android:id="@+id/swapExecutionResultMessage"
+                style="@style/TextAppearance.NovaFoundation.Regular.Footnote"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="12dp"
+                android:gravity="center"
+                android:textColor="@color/text_secondary"
+                android:visibility="gone"
+                app:layout_constraintTop_toBottomOf="@id/swapExecutionWarning" />
 
         </androidx.constraintlayout.widget.ConstraintLayout>
     </ScrollView>
 
     <LinearLayout
+        android:id="@+id/swapExecutionActions"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
+        android:visibility="gone"
         android:layout_marginHorizontal="16dp"
         android:layout_marginBottom="16dp"
         android:orientation="vertical">
@@ -289,4 +319,4 @@
             android:text="@string/common_done"
             android:visibility="gone" />
     </LinearLayout>
-</FrameLayout>
+</LinearLayout>

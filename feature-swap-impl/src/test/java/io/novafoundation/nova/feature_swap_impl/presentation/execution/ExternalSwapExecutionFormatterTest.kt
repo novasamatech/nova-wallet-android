@@ -1,5 +1,8 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStagesFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageStatus
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
@@ -31,7 +34,6 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.SwapExecutio
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Content
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Stage
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapProgressModel.StepStatus
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
@@ -61,16 +63,18 @@ class ExternalSwapExecutionFormatterTest {
 
     private val executionTimeFormatter = SwapExecutionTimeFormatter(resources)
 
-    private val onChainFormatter = OnChainSwapExecutionFormatter(
+    private val stagesFormatter = SwapStagesFormatter(resources)
+
+    private val completedOperationsFormatter = SwapCompletedOperationsFormatter(
         resourceManager = resources,
-        chainRegistry = chainRegistry,
         tokenFormatter = tokenFormatter,
     )
 
     private val formatter = ExternalSwapExecutionFormatter(
         chainRegistry = chainRegistry,
         assetsFormatter = assetsFormatter,
-        onChainFormatter = onChainFormatter,
+        stagesFormatter = stagesFormatter,
+        completedOperationsFormatter = completedOperationsFormatter,
         tokenRepository = tokenRepository,
         tokenFormatter = tokenFormatter,
         swapRateFormatter = rateFormatter,
@@ -127,9 +131,129 @@ class ExternalSwapExecutionFormatterTest {
         assertEquals("rate", model.rate)
         assertNull(model.executedRate)
         assertEquals(listOf("hydra", "hub", "ChangeNOW", "bittensor"), model.route.stops.map { it.name })
-        assertEquals(StepStatus.COMPLETED, model.completedSteps.single().status)
+        assertEquals(SwapStageStatus.COMPLETED, requireNotNull(model.completedOperations).operations.single().status)
         assertEquals(Action.ShowHistory(record.id), (model.content as Content.Running).action)
         assertNull(model.repeat)
+    }
+
+    @Test
+    fun `completed mixed swaps retain provider stages for real and simulated orders while direct swaps use the compact result`() = runTest {
+        whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
+
+        for (simulated in listOf(false, true)) {
+            val order = terminalOrder(status = Status.COMPLETED, simulated = simulated)
+            for (mixed in listOf(false, true)) {
+                val progress = SwapExecutionProgress.Order(record = record(order = order, mixed = mixed))
+
+                val model = formatter.format(progress = progress, operation = operation(), depositMillisRemaining = null)
+                val content = model.content as Content.Result
+
+                assertEquals(if (mixed) List(3) { SwapStageStatus.COMPLETED } else emptyList(), content.stages.map { it.status })
+                assertEquals(mixed, model.completedOperations != null)
+                assertTrue(content.action is Action.ViewToken)
+                assertNull(content.transaction)
+            }
+        }
+    }
+
+    @Test
+    fun `mixed provider failure and refund keep their own terminal stage and action`() = runTest {
+        whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
+
+        for (simulated in listOf(false, true)) {
+            for (status in listOf(Status.FAILED, Status.REFUNDED)) {
+                val order = terminalOrder(status = status, simulated = simulated)
+                val progress = SwapExecutionProgress.Order(record = record(order = order, mixed = true))
+
+                val model = formatter.format(progress = progress, operation = operation(), depositMillisRemaining = null)
+                val content = model.content as Content.Result
+
+                assertEquals(3, content.stages.size)
+                assertEquals(SwapStageStatus.COMPLETED, content.stages.first().status)
+                assertEquals(if (status == Status.REFUNDED) SwapStageStatus.REFUNDED else SwapStageStatus.FAILED, content.stages.last().status)
+                assertEquals(
+                    when {
+                        status == Status.REFUNDED -> Action.Retry
+                        simulated -> Action.Close
+                        else -> Action.ContactSupport
+                    },
+                    content.action,
+                )
+                val refundHash = order.refundTxHash.takeIf { status == Status.REFUNDED && !simulated }
+                assertEquals(refundHash, content.transaction)
+                assertEquals(SwapStageStatus.COMPLETED, requireNotNull(model.completedOperations).operations.single().status)
+            }
+        }
+    }
+
+    @Test
+    fun `mixed deposit failures and expiry retain uncompleted provider stages`() = runTest {
+        whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
+
+        for (status in listOf(Status.EXPIRED, Status.DEPOSIT_FAILED, Status.DEPOSIT_BLOCKED)) {
+            val order = execution.copy(status = status, signedHash = null, depositState = DepositState.Closed)
+            val progress = SwapExecutionProgress.Order(record = record(order = order, mixed = true))
+
+            val model = formatter.format(progress = progress, operation = operation(), depositMillisRemaining = null)
+            val content = model.content as Content.Result
+
+            assertEquals(listOf(SwapStageStatus.FAILED, SwapStageStatus.UPCOMING, SwapStageStatus.UPCOMING), content.stages.map { it.status })
+            assertEquals(1, requireNotNull(model.completedOperations).operations.size)
+        }
+    }
+
+    private fun terminalOrder(status: Status, simulated: Boolean): ExternalSwapExecution = execution.copy(
+        orderId = if (simulated) "simulated0123456789abcd" else execution.orderId,
+        status = status,
+        actualPayAmount = BigDecimal.TEN,
+        actualReceiveAmount = BigDecimal.ONE.takeIf { status == Status.COMPLETED },
+        refundAmount = BigDecimal.TEN.takeIf { status == Status.REFUNDED },
+        depositState = if (simulated) DepositState.Simulated else DepositState.ProviderConfirmed,
+    )
+
+    private fun record(order: ExternalSwapExecution, mixed: Boolean): SwapHistoryRecord {
+        val deposit = createHistoryAsset(id = order.payAsset, symbol = "DOT", precision = 1)
+        val receive = createHistoryAsset(id = order.receiveAsset, symbol = "TAO", precision = 1)
+        val external = SwapHistoryStep.ExchangerA(
+            route = listOf(
+                SwapHistoryStep.RouteEdge(exchangeType = SwapExchangeType.EXCHANGER_A, assetIn = deposit, assetOut = receive, poolId = null)
+            ),
+            attempts = listOf(
+                SwapHistoryStep.ExchangerA.OrderAttempt(
+                    attemptIndex = 0,
+                    key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("order")),
+                    state = ExternalSwapHistoryState.Created(order),
+                )
+            ),
+        )
+        val steps = buildList {
+            if (mixed) {
+                val origin = createHistoryAsset(id = FullChainAssetId(chainId = "hydra", assetId = 1), symbol = "DOT", precision = 1)
+                add(
+                    SwapHistoryStep.OnChain(
+                        route = listOf(
+                            SwapHistoryStep.RouteEdge(exchangeType = SwapExchangeType.CROSS_CHAIN, assetIn = origin, assetOut = deposit, poolId = null)
+                        ),
+                        execution = SwapStepExecution(
+                            chainId = origin.id.chainId,
+                            createdAt = 1,
+                            signedHash = "transfer",
+                            blockHash = null,
+                            state = SwapStepExecution.State.Completed(receivedAmountInPlanks = BigInteger.valueOf(100)),
+                            actualSpentAmountInPlanks = BigInteger.valueOf(100),
+                        ),
+                    )
+                )
+            }
+            add(external)
+        }
+        return SwapHistoryRecord(
+            id = SwapHistoryItemId(metaAccountId = 7, swapId = "swap"),
+            amountIn = BigDecimal.TEN,
+            estimatedAmountOut = BigDecimal.ONE,
+            createdAt = null,
+            steps = steps,
+        )
     }
 
     private fun operation(): SwapOperationPayload {
@@ -152,8 +276,10 @@ class ExternalSwapExecutionFormatterTest {
         stages.forEachIndexed { index, (status, stage) ->
             val running = render(status) as Content.Running
             assertEquals(stage, running.stage)
-            assertEquals(3, running.steps.size)
-            assertEquals(index, running.steps.count { it.status == StepStatus.COMPLETED })
+            assertEquals(3, running.stages.size)
+            assertEquals(SwapStageStatus.ACTIVE, running.stages[index].status)
+            assertEquals(2 - index, running.stages.count { it.status == SwapStageStatus.UPCOMING })
+            assertEquals(index, running.stages.count { it.status == SwapStageStatus.COMPLETED })
             assertEquals(if (index == 0) 3.seconds else null, running.countdown)
         }
     }
@@ -228,7 +354,7 @@ class ExternalSwapExecutionFormatterTest {
             depositMillis = null,
         ) as Content.Running
 
-        assertEquals(1, content.steps.count { it.status == StepStatus.COMPLETED })
+        assertEquals(1, content.stages.count { it.status == SwapStageStatus.COMPLETED })
         assertTrue(content.canClose)
     }
 

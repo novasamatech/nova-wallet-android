@@ -24,6 +24,7 @@ import io.novafoundation.nova.common.utils.CopyValueMixin
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState.Status
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
+import io.novafoundation.nova.feature_account_api.presenatation.actions.showAddressActions
 import kotlinx.coroutines.flow.MutableStateFlow
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Summary
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapEntryPoint
@@ -74,7 +75,7 @@ class SwapExecutionViewModel internal constructor(
     DescriptionBottomSheetLauncher by descriptionBottomSheetLauncher,
     Validatable by validationExecutor {
 
-    private val screen = MutableStateFlow(progressFormatter.preparing())
+    private val screen = MutableStateFlow(progressFormatter.preparing(restoring = savedState.status != Status.NEW))
 
     internal val progress = screen.asStateFlow()
 
@@ -209,6 +210,13 @@ class SwapExecutionViewModel internal constructor(
     fun externalTransactionClicked(hash: String) = launchUnit {
         val chain = chainRegistry.getChain(operationPayload.quote.route.last().assetIn.chainId)
         externalActions.showExternalActions(ExternalActions.Type.Extrinsic(hash), chain)
+    }
+
+    fun recipientClicked() = launchUnit {
+        if (closing) return@launchUnit
+        val address = screen.value.details?.recipient ?: return@launchUnit
+        val chain = chainRegistry.getChain(operationPayload.quote.assetOut.chainId)
+        externalActions.showAddressActions(address, chain)
     }
 
     fun copyExchangeId(id: String) = copyValueMixin.copyValue(id)

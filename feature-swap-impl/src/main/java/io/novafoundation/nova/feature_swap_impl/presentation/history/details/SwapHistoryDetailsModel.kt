@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
 import androidx.annotation.StringRes
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
@@ -17,6 +19,9 @@ class SwapHistoryDetailsModel(
     val amount: AmountModel,
     val assets: SwapAssetsView.Model?,
     val button: Button? = null,
+    val completedOperations: SwapCompletedOperationsModel? = null,
+    val stages: List<SwapStageModel> = emptyList(),
+    val warning: String? = null,
 ) {
 
     sealed interface Button {

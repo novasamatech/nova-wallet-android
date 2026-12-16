@@ -1,5 +1,8 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageStatus
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsFormatter
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.TokenSymbol
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
@@ -42,6 +45,8 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
     private val chainRegistry: ChainRegistry,
     private val externalFormatter: ExternalSwapExecutionFormatter,
     private val assetsFormatter: SwapRecordAssetsFormatter,
+    private val completedOperationsFormatter: SwapCompletedOperationsFormatter,
+    private val planFormatter: SwapExecutionPlanFormatter,
     private val onChainFormatter: OnChainSwapExecutionFormatter,
     private val tokenFormatter: TokenFormatter,
 ) {
@@ -69,6 +74,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
             subtitleColor = R.color.button_text_accent,
             timer = model.remainingTime?.let { ExecutionTimerView.State.CountdownTimer(it) },
             progress = model.operationsLabel,
+            stages = planFormatter.inProgress(model.stepIndex),
             shimmer = true,
         )
         is SwapProgressModel.Completed -> SwapExecutionProgressModel(
@@ -77,6 +83,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
             subtitle = model.at,
             timer = ExecutionTimerView.State.Success,
             progress = model.operationsLabel,
+            stages = planFormatter.completed(),
             primaryButton = button(R.string.common_done, Action.Close),
         )
         is SwapProgressModel.Failed -> SwapExecutionProgressModel(
@@ -112,22 +119,42 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
     }
 
     fun reviewOrder(state: SwapExecutionProgress.ReviewOrder): SwapExecutionProgressModel {
-        val message = when (state.reason) {
-            SwapExecutionProgress.ReviewOrder.Reason.CREATION_UNKNOWN -> R.string.swap_order_creation_unknown
-            SwapExecutionProgress.ReviewOrder.Reason.UNPAID -> R.string.swap_order_deposit_pending
+        val (message, status) = when (state.reason) {
+            SwapExecutionProgress.ReviewOrder.Reason.CREATION_UNKNOWN -> R.string.swap_order_creation_unknown to SwapStageStatus.UNKNOWN
+            SwapExecutionProgress.ReviewOrder.Reason.UNPAID -> R.string.swap_order_deposit_pending to SwapStageStatus.UPCOMING
         }
-        return awaitingConfirmation(resourceManager.getString(message), Action.ReviewRemaining(state.id))
+
+        return awaitingConfirmation(
+            message = resourceManager.getString(message),
+            action = Action.ReviewRemaining(state.id),
+            stages = planFormatter.deposit(status),
+        )
     }
 
     fun deposit(state: SwapExecutionProgress.Deposit): SwapExecutionProgressModel = when (state) {
-        SwapExecutionProgress.Deposit.AWAITING_CONFIRMATION -> awaitingConfirmation(resourceManager.getString(R.string.swap_order_deposit_pending))
-        SwapExecutionProgress.Deposit.SIGNING -> SwapExecutionProgressModel(
+        SwapExecutionProgress.Deposit.PREPARING -> SwapExecutionProgressModel(
             title = resourceManager.getString(R.string.common_do_not_close_app),
-            progress = resourceManager.getString(R.string.swap_order_deposit_signing),
+            progress = resourceManager.getString(R.string.swap_execution_preparing),
+            timer = ExecutionTimerView.State.Indeterminate,
+            stages = planFormatter.deposit(SwapStageStatus.ACTIVE),
             shimmer = true,
             keepScreenOn = true,
         )
-        SwapExecutionProgress.Deposit.BLOCKED -> error(resourceManager.getString(R.string.swap_order_deposit_blocked))
+        SwapExecutionProgress.Deposit.AWAITING_CONFIRMATION -> awaitingConfirmation(
+            message = resourceManager.getString(R.string.swap_order_deposit_pending),
+            stages = planFormatter.deposit(SwapStageStatus.UPCOMING),
+        )
+        SwapExecutionProgress.Deposit.SIGNING -> SwapExecutionProgressModel(
+            title = resourceManager.getString(R.string.common_do_not_close_app),
+            progress = resourceManager.getString(R.string.swap_order_deposit_signing),
+            stages = planFormatter.deposit(SwapStageStatus.ACTIVE),
+            shimmer = true,
+            keepScreenOn = true,
+        )
+        SwapExecutionProgress.Deposit.BLOCKED -> error(
+            message = resourceManager.getString(R.string.swap_order_deposit_blocked),
+            stages = planFormatter.deposit(SwapStageStatus.FAILED),
+        )
     }
 
     suspend fun outsideLimits(state: SwapExecutionProgress.OutsideLimits, operation: SwapOperationPayload): SwapExecutionProgressModel {
@@ -136,7 +163,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
             formatOrderAmount(state.payAmount, operation.quote.route.last().assetIn),
             formatOrderAmount(state.receiveAmount, operation.quote.assetOut)
         )
-        return error(message)
+        return error(message = message, stages = planFormatter.deposit(SwapStageStatus.FAILED))
     }
 
     suspend fun remaining(state: SwapExecutionProgress.Remaining): SwapExecutionProgressModel {
@@ -156,7 +183,8 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
         }
         return SwapExecutionProgressModel(
             title = resourceManager.getString(R.string.swap_remaining_credit, amount, chain.name),
-            steps = onChainFormatter.completedSteps(record, chains),
+            completedOperations = completedOperationsFormatter.format(record, chains),
+            stages = planFormatter.remaining(state, chains),
             subtitle = resourceManager.getString(message),
             primaryButton = button(R.string.common_continue, Action.ReviewRemaining(state.id)),
             secondaryButton = button(R.string.common_close, Action.Close),
@@ -176,9 +204,10 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
         return error(resourceManager.getString(message))
     }
 
-    fun preparing(): SwapExecutionProgressModel = SwapExecutionProgressModel(
+    fun preparing(restoring: Boolean = false): SwapExecutionProgressModel = SwapExecutionProgressModel(
         title = resourceManager.getString(R.string.common_do_not_close_app),
         progress = resourceManager.getString(R.string.swap_execution_preparing),
+        stages = if (restoring) emptyList() else planFormatter.preparing(),
         summary = Summary.Hidden,
         shimmer = true,
         keepScreenOn = true,
@@ -193,17 +222,23 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
         summary = Summary.Hidden,
     )
 
-    private fun error(message: String) = SwapExecutionProgressModel(
+    private fun error(message: String, stages: List<SwapStageModel> = emptyList()) = SwapExecutionProgressModel(
         title = resourceManager.getString(R.string.common_failed),
         subtitle = message,
+        stages = stages,
         timer = ExecutionTimerView.State.Error,
         primaryButton = button(R.string.common_close, Action.Close),
         canClose = true,
     )
 
-    private fun awaitingConfirmation(message: String, action: Action = Action.Confirm) = SwapExecutionProgressModel(
+    private fun awaitingConfirmation(
+        message: String,
+        stages: List<SwapStageModel>,
+        action: Action = Action.Confirm,
+    ) = SwapExecutionProgressModel(
         title = resourceManager.getString(R.string.common_confirm),
         subtitle = message,
+        stages = stages,
         primaryButton = button(R.string.common_confirm, action),
         secondaryButton = button(R.string.common_close, Action.Close),
         canClose = true,
@@ -231,18 +266,26 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
             canClose -> button(R.string.common_close, Action.Close)
             else -> null
         }
-        val message = when {
-            model.trackingUnavailable -> resourceManager.getString(R.string.swap_tracking_unavailable)
-            canClose -> resourceManager.getString(R.string.swap_external_continues)
+        val warning = when {
+            model.trackingUnavailable || showHistory -> resourceManager.getString(R.string.swap_tracking_unavailable)
+            progress.stage == Stage.ON_HOLD -> progress.message
             else -> null
+        }
+        val timer = when {
+            showHistory || progress.stage == Stage.ON_HOLD || progress.stage == Stage.UNKNOWN -> null
+            progress.countdown != null -> ExecutionTimerView.State.CountdownTimer(progress.countdown)
+            else -> ExecutionTimerView.State.Indeterminate
         }
         return SwapExecutionProgressModel(
             title = resourceManager.getString(if (showHistory) R.string.swap_execution_unknown_title else title),
-            subtitle = progress.message,
-            timer = progress.countdown?.takeIf { !showHistory }?.let { ExecutionTimerView.State.CountdownTimer(it) },
-            progress = progress.progress,
-            steps = model.completedSteps + progress.steps,
-            message = message,
+            subtitle = progress.message.takeUnless { progress.stage == Stage.ON_HOLD },
+            subtitleColor = R.color.button_text_accent,
+            timer = timer,
+            progress = progress.progress.takeUnless { progress.stage == Stage.ON_HOLD },
+            completedOperations = model.completedOperations,
+            stages = progress.stages,
+            warning = warning,
+            message = if (canClose && warning == null) resourceManager.getString(R.string.swap_external_continues) else null,
             transaction = model.depositTransaction,
             providerTransaction = model.providerDepositTransaction,
             supportId = model.exchangeId.takeIf { progress.action == ExternalSwapExecutionModel.Action.ContactSupport },
@@ -269,14 +312,15 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
             subtitle = result.date,
             timer = if (success) ExecutionTimerView.State.Success else ExecutionTimerView.State.Error,
             message = result.message,
-            steps = model.completedSteps,
+            completedOperations = model.completedOperations,
+            stages = result.stages,
             transaction = result.transaction ?: model.depositTransaction,
             providerTransaction = model.providerDepositTransaction,
             supportId = model.exchangeId.takeIf { action.action is Action.ContactSupport },
             primaryButton = action,
             secondaryButton = if (success) button(R.string.common_done, Action.Close) else null,
             canClose = true,
-            summary = model.details(showResult = true),
+            summary = model.details(showResult = true, showExchangeId = action.action !is Action.ContactSupport),
         )
     }
 
@@ -290,7 +334,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
         )
     }
 
-    private fun ExternalSwapExecutionModel.details(showResult: Boolean): Details = Details(
+    private fun ExternalSwapExecutionModel.details(showResult: Boolean, showExchangeId: Boolean = false): Details = Details(
         assets = assets,
         rate = executedRate ?: rate,
         estimatedRate = rate.takeIf { executedRate != null },
@@ -298,7 +342,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
         fee = fee,
         recipient = recipient.takeUnless { showResult },
         executionTime = executionTime.takeUnless { showResult },
-        exchangeId = exchangeId.takeIf { showResult },
+        exchangeId = exchangeId.takeIf { showExchangeId },
     )
 
     private fun button(label: Int, action: Action): SwapExecutionButton = SwapExecutionButton(label = resourceManager.getString(label), action = action)

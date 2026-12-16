@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsFormatter
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
@@ -28,6 +29,7 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
     private val tokenFormatter: TokenFormatter,
     private val historyFormatter: SwapHistoryFormatter,
     private val assetsFormatter: SwapRecordAssetsFormatter,
+    private val completedOperationsFormatter: SwapCompletedOperationsFormatter,
     private val externalDetailsFormatter: ExternalSwapDetailsFormatter,
 ) {
 
@@ -49,7 +51,10 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
         val simulationNotice = if (simulated) resourceManager.getString(R.string.swap_simulation_history_notice, record.simulation.name) else null
         return SwapHistoryDetailsModel(
             status = historyFormatter.status(record.status, simulated = simulated),
-            message = listOfNotNull(simulationNotice, warning, orderMessage).joinToString("\n\n").ifEmpty { null },
+            message = listOfNotNull(simulationNotice, orderMessage).joinToString("\n\n").ifEmpty { null },
+            warning = listOfNotNull(warning, external?.warning).joinToString("\n\n").ifEmpty { null },
+            stages = external?.stages.orEmpty(),
+            completedOperations = completedOperationsFormatter.format(record, chains),
             rows = rows,
             support = external?.support,
             amount = AmountModel(token = historyFormatter.formatAmount(record, chains), fiat = null),

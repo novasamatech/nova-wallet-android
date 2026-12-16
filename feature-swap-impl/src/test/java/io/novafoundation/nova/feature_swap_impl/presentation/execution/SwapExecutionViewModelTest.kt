@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageStatus
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
 import androidx.arch.core.executor.ArchTaskExecutor
 import androidx.arch.core.executor.TaskExecutor
@@ -59,6 +61,7 @@ import org.junit.Assert.assertNull
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.FeeLoaderMixinV2
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.test_shared.any
 import io.novafoundation.nova.test_shared.argThat
 import io.novafoundation.nova.test_shared.eq
@@ -194,7 +197,8 @@ class SwapExecutionViewModelTest {
         })
         whenever(operationLoader.state(any())).thenReturn(flowOf(state))
         whenever(feeLoaderMixinFactory.create<SwapFee, FeeDisplay>(any(), any(), any(), any(), any())).thenReturn(feeMixin)
-        whenever(progressFormatter.preparing()).thenReturn(preparing)
+        whenever(progressFormatter.preparing(restoring = false)).thenReturn(preparing)
+        whenever(progressFormatter.preparing(restoring = true)).thenReturn(preparing)
         whenever(progressFormatter.missing()).thenReturn(missing)
         whenever(progressFormatter.deposit(SwapExecutionProgress.Deposit.AWAITING_CONFIRMATION)).thenReturn(awaitingConfirmation)
         whenever(executionInteractor.startSwap(any(), any())).thenReturn(flowOf(SwapExecutionProgress.OrderMissing))
@@ -217,9 +221,43 @@ class SwapExecutionViewModelTest {
                 assertEquals("known-hash", viewModel.saveExecutionState().transactionHash)
             }
         }
+        verify(progressFormatter, times(3)).preparing(restoring = true)
         verify(executionInteractor, times(3)).restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())
         verify(executionInteractor, never()).startSwap(any(), any())
         verifyNoInteractions(operationLoader)
+    }
+
+    @Test
+    fun `recipient actions use the full payout address and the receiving network and clear with the details`() = runTest {
+        val address = "0x1234567890abcdef1234567890abcdef12345678"
+        val chain: Chain = mock(Chain::class.java)
+        val details = mock(SwapExecutionProgressModel.Details::class.java)
+        val order = mock(SwapExecutionProgress.Order::class.java)
+        val shown = SwapExecutionProgressModel(title = "Waiting", summary = details)
+        val updates = MutableStateFlow<SwapExecutionProgress>(order)
+        whenever(details.recipient).thenReturn(address)
+        whenever(chainRegistry.getChain(receive.chainId)).thenReturn(chain)
+        whenever(progressFormatter.order(any(), eq(operation), anyLong())).thenReturn(shown)
+        whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(updates)
+
+        withViewModel(status = Status.RUNNING) { viewModel ->
+            viewModel.progress.first { it === shown }
+            viewModel.recipientClicked()
+            runCurrent()
+
+            updates.value = SwapExecutionProgress.OrderMissing
+            viewModel.progress.first { it === missing }
+            viewModel.recipientClicked()
+            runCurrent()
+
+            verify(externalActions).showExternalActions(
+                argThat { type -> type is ExternalActions.Type.Address && type.address == address },
+                eq(chain),
+            )
+            verify(chainRegistry).getChain(receive.chainId)
+            verify(executionInteractor, never()).startSwap(any(), any())
+            verifyNoInteractions(router, copyValueMixin)
+        }
     }
 
     @Test
@@ -278,6 +316,24 @@ class SwapExecutionViewModelTest {
             )
             verify(executionInteractor, never()).startSwap(any(), any())
             verifyNoInteractions(executionAnalytics)
+        }
+    }
+
+    @Test
+    fun `the reviewed plan is shown while the first operation is loading`() = runTest {
+        val stages = listOf(SwapStageModel(title = "ChangeNOW", status = SwapStageStatus.UPCOMING))
+        val planned = SwapExecutionProgressModel(title = "Preparing", summary = Summary.Hidden, stages = stages)
+        whenever(progressFormatter.preparing(restoring = false)).thenReturn(planned)
+        val loaded = CompletableDeferred<SwapState>()
+        whenever(operationLoader.state(any())).thenReturn(flow { emit(loaded.await()) })
+
+        withViewModel(status = Status.NEW) { viewModel ->
+            assertEquals(stages, viewModel.progress.value.stages)
+            verify(executionInteractor, never()).startSwap(any(), any())
+
+            loaded.complete(state)
+            viewModel.progress.first { it === missing }
+            verify(executionInteractor).startSwap(any(), any())
         }
     }
 

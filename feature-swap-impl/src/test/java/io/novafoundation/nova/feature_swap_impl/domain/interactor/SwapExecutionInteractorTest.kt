@@ -749,7 +749,11 @@ class SwapExecutionInteractorTest {
         ).thenReturn(orderState)
         whenever(historyInteractor.observeDetails(key.metaAccountId, session.swapId)).thenReturn(flowOf(record))
 
-        val result = interactor.startSwap(original, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Order
+        val updates = interactor.startSwap(original, visible = flowOf(true)).toList()
+
+        assertEquals(2, updates.size)
+        assertSame(SwapExecutionProgress.Deposit.PREPARING, updates.first())
+        val result = updates.last() as SwapExecutionProgress.Order
 
         assertSame(execution, result.execution)
         assertSame(record, result.record)
@@ -808,7 +812,11 @@ class SwapExecutionInteractorTest {
         val remaining = SwapRemainingRoute.Available(record = pendingRecord(), credit = credit)
         whenever(continuationInteractor.remainingRoute(id)).thenReturn(remaining)
 
-        val result = interactor.startSwap(original, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Remaining
+        val updates = interactor.startSwap(original, visible = flowOf(true)).toList()
+
+        assertEquals(2, updates.size)
+        assertSame(SwapExecutionProgress.Deposit.PREPARING, updates.first())
+        val result = updates.last() as SwapExecutionProgress.Remaining
 
         assertEquals(id, result.id)
         assertEquals(credit, result.route.credit)

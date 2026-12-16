@@ -47,7 +47,7 @@ sealed interface SwapExecutionProgress {
     data object RestoreCheckpoint : SwapExecutionProgress
 
     enum class Deposit : SwapExecutionProgress {
-        AWAITING_CONFIRMATION, SIGNING, BLOCKED
+        PREPARING, AWAITING_CONFIRMATION, SIGNING, BLOCKED
     }
 
     class OutsideLimits(val payAmount: BigDecimal, val receiveAmount: BigDecimal) : SwapExecutionProgress

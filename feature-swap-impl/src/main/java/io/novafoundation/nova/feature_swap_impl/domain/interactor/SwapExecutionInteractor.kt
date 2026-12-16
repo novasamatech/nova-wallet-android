@@ -214,6 +214,8 @@ class SwapExecutionInteractor @Inject internal constructor(
         route: Route.Mixed,
         visible: Flow<Boolean>,
     ) {
+        emit(SwapExecutionProgress.Deposit.PREPARING)
+
         val id = SwapHistoryItemId(metaAccountId = payload.metaAccountId, swapId = session.swapId)
         val result = runCatchingCancellable {
             val scope = CoroutineScope(currentCoroutineContext()).childScope()

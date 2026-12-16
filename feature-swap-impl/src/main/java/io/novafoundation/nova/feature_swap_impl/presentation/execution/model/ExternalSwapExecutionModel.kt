@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution.model
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteModel
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRepeat
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Content
@@ -22,17 +24,19 @@ internal class ExternalSwapExecutionModel(
     val providerDepositTransaction: String? = null,
     val repeat: SwapHistoryRepeat? = null,
     val isSimulated: Boolean = false,
-    val completedSteps: List<SwapProgressModel.Step> = emptyList(),
+    val completedOperations: SwapCompletedOperationsModel? = null,
     val trackingUnavailable: Boolean = false,
 ) {
     sealed interface Content {
+
+        val stages: List<SwapStageModel>
 
         class Running(
             val stage: Stage,
             val progress: String,
             val message: String,
             val countdown: Duration?,
-            val steps: List<SwapProgressModel.Step>,
+            override val stages: List<SwapStageModel>,
             val canClose: Boolean = stage != Stage.DEPOSIT,
             val action: Action? = null,
         ) : Content
@@ -43,6 +47,7 @@ internal class ExternalSwapExecutionModel(
             val message: String?,
             val action: Action,
             val transaction: String?,
+            override val stages: List<SwapStageModel> = emptyList(),
         ) : Content
     }
 

@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
+import io.novafoundation.nova.common.view.setMessageOrHide
 import io.novafoundation.nova.common.base.BaseFragment
 import io.novafoundation.nova.common.di.FeatureUtils
 import io.novafoundation.nova.common.domain.ExtendedLoadingState
@@ -20,6 +21,7 @@ import io.novafoundation.nova.feature_swap_api.di.SwapFeatureApi
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.databinding.FragmentSwapHistoryDetailsBinding
 import io.novafoundation.nova.feature_swap_impl.di.SwapFeatureComponent
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.showSwapDetailValue
 
 class SwapHistoryDetailsFragment : BaseFragment<SwapHistoryDetailsViewModel, FragmentSwapHistoryDetailsBinding>() {
 
@@ -35,6 +37,7 @@ class SwapHistoryDetailsFragment : BaseFragment<SwapHistoryDetailsViewModel, Fra
     }
 
     override fun initViews() {
+        binder.swapHistoryDetailsAssets.setArrowBackgroundTint(R.color.swap_pair_arrow_background)
         binder.swapHistoryDetailsToolbar.setHomeButtonListener { viewModel.backClicked() }
     }
 
@@ -70,20 +73,20 @@ class SwapHistoryDetailsFragment : BaseFragment<SwapHistoryDetailsViewModel, Fra
         binder.swapHistoryDetailsStatus.text = model.status
         binder.swapHistoryDetailsAmount.setAmount(model.amount)
         binder.swapHistoryDetailsMessage.setTextOrHide(model.message)
-        binder.swapHistoryDetailsAssets.letOrHide(model.assets) { assets ->
-            binder.swapHistoryDetailsAssets.setAssets(assets.assetIn, assets.assetOut)
-        }
+        binder.swapHistoryDetailsAssets.letOrHide(model.assets, binder.swapHistoryDetailsAssets::setModel)
+        binder.swapHistoryDetailsTimeline.setProgress(model.completedOperations, model.stages)
+        binder.swapHistoryDetailsWarning.setMessageOrHide(model.warning)
         binder.swapHistoryDetailsRows.setVisible(model.rows.isNotEmpty())
         binder.swapHistoryDetailsRows.removeAllViews()
         model.rows.forEach { row ->
             val view = TableCellView.createTableCellView(requireContext()).apply {
                 setTitle(row.title)
-                showValue(row.value, row.secondary)
-                row.action?.let { action ->
-                    setPrimaryValueStyle(TableCellView.FieldStyle.LINK)
-                    setPrimaryValueEndIcon(R.drawable.ic_copy_outline, R.color.icon_secondary)
-                    setOnClickListener { viewModel.rowClicked(action) }
-                }
+                showSwapDetailValue(
+                    primary = row.value,
+                    secondary = row.secondary,
+                    actionIcon = if (row.action is SwapHistoryDetailsModel.Action.Copy) R.drawable.ic_copy_outline else R.drawable.ic_info,
+                    onClick = row.action?.let { action -> { viewModel.rowClicked(action) } },
+                )
             }
             binder.swapHistoryDetailsRows.addView(view)
         }

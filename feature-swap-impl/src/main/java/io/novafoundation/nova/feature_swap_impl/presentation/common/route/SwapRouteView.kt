@@ -10,6 +10,7 @@ import android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
 import android.widget.TextView
 import androidx.core.view.updateMargins
 import coil.ImageLoader
+import coil.transform.RoundedCornersTransformation
 import io.novafoundation.nova.common.di.FeatureUtils
 import io.novafoundation.nova.common.utils.dp
 import io.novafoundation.nova.common.utils.setImageTintRes
@@ -55,7 +56,7 @@ class SwapRouteView @JvmOverloads constructor(
             val hasNext = index < model.stops.size - 1
 
             val icon = stop.icon
-            if (icon != null) addStopIcon(icon, stop.name)
+            if (icon != null) addStopIcon(icon, stop.name, stop.iconCornerRadiusDp)
             if (icon == null || shouldShowChainNames) {
                 addStopName(stop.name, hasIcon = icon != null)
             }
@@ -66,14 +67,16 @@ class SwapRouteView @JvmOverloads constructor(
         }
     }
 
-    private fun addStopIcon(icon: Icon, name: String) {
+    private fun addStopIcon(icon: Icon, name: String, cornerRadiusDp: Int) {
         ImageView(context).apply {
-            layoutParams = LayoutParams(16.dp, 16.dp)
+            val sizeDp = if (shouldShowChainNames) 16 else 20
+            layoutParams = LayoutParams(sizeDp.dp, sizeDp.dp)
 
             contentDescription = if (shouldShowChainNames) null else name
             setIcon(icon, imageLoader) {
                 placeholder(R.drawable.bg_chain_placeholder)
                 error(R.drawable.bg_chain_placeholder)
+                if (cornerRadiusDp != 0) transformations(RoundedCornersTransformation(cornerRadiusDp.dp.toFloat()))
             }
         }.also(::addView)
     }

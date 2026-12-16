@@ -9,9 +9,9 @@ class SwapRouteModel(
     val stops: List<Stop>
 ) {
 
-    class Stop(val name: String, val icon: Icon? = null)
+    class Stop(val name: String, val icon: Icon? = null, val iconCornerRadiusDp: Int = 0)
 }
 
-internal fun Chain.toRouteStop() = SwapRouteModel.Stop(name, iconOrFallback())
+internal fun Chain.toRouteStop() = SwapRouteModel.Stop(name = name, icon = iconOrFallback())
 
 typealias SwapRouteState = ExtendedLoadingState<SwapRouteModel?>

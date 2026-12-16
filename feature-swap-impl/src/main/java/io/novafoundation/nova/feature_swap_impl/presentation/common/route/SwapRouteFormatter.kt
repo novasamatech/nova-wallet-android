@@ -5,6 +5,8 @@ import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.Ex
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapRouteEdgeId
 import io.novafoundation.nova.feature_swap_api.domain.model.routeId
+import io.novafoundation.nova.common.utils.images.Icon
+import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
@@ -34,8 +36,13 @@ internal fun List<SwapRouteEdgeId>.toRouteModel(chains: Map<ChainId, Chain>): Sw
         add(stop(this@toRouteModel.first().from.chainId))
         for (edge in this@toRouteModel) {
             if (edge.exchangeType == SwapExchangeType.EXCHANGER_A) {
-                // TODO(NW-2501): Use the approved route icon once the design is confirmed.
-                add(SwapRouteModel.Stop(name = ExchangerAAssetExchange.DISPLAY_NAME))
+                add(
+                    SwapRouteModel.Stop(
+                        name = ExchangerAAssetExchange.DISPLAY_NAME,
+                        icon = Icon.FromDrawableRes(R.drawable.ic_swap_changenow),
+                        iconCornerRadiusDp = 6,
+                    )
+                )
             }
             if (edge.to.chainId != edge.from.chainId) add(stop(edge.to.chainId))
         }

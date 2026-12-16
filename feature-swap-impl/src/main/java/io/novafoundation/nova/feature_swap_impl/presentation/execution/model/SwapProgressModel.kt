@@ -5,6 +5,7 @@ import kotlin.time.Duration
 sealed class SwapProgressModel {
 
     class InProgress(
+        val stepIndex: Int,
         val stepDescription: String,
         val remainingTime: Duration?,
         val operationsLabel: String

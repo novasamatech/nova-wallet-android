@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution.model
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
 import androidx.annotation.ColorRes
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.common.view.ExecutionTimerView
@@ -19,6 +21,9 @@ internal class SwapExecutionProgressModel(
     val shimmer: Boolean = false,
     val errorBackground: Boolean = false,
     val steps: List<SwapProgressModel.Step> = emptyList(),
+    val completedOperations: SwapCompletedOperationsModel? = null,
+    val stages: List<SwapStageModel> = emptyList(),
+    val warning: String? = null,
     val message: String? = null,
     val transaction: String? = null,
     val providerTransaction: String? = null,
