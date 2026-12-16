@@ -1,6 +1,5 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.fee
 
-import android.os.Bundle
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.common.mixin.impl.observeRetries
 import android.view.View
@@ -11,6 +10,14 @@ import androidx.core.view.updateMargins
 import io.novafoundation.nova.common.base.BaseBottomSheetFragment
 import io.novafoundation.nova.common.di.FeatureUtils
 import io.novafoundation.nova.common.domain.onLoaded
+import io.novafoundation.nova.common.domain.ExtendedLoadingState
+import io.novafoundation.nova.common.domain.isLoading
+import io.novafoundation.nova.common.utils.FragmentPayloadCreator
+import io.novafoundation.nova.common.utils.PayloadCreator
+import io.novafoundation.nova.common.utils.payload
+import io.novafoundation.nova.common.utils.setVisible
+import io.novafoundation.nova.common.view.dialog.errorDialog
+import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.common.view.TableView
 import io.novafoundation.nova.feature_swap_api.di.SwapFeatureApi
 import io.novafoundation.nova.feature_swap_impl.databinding.FragmentSwapFeeBinding
@@ -23,16 +30,13 @@ import io.novafoundation.nova.feature_wallet_api.presentation.view.FeeView
 
 class SwapFeeFragment : BaseBottomSheetFragment<SwapFeeViewModel, FragmentSwapFeeBinding>() {
 
-    companion object {
-
-        private const val KEY_PAYLOAD = "swap_operation"
-
-        fun getBundle(payload: SwapOperationPayload) = Bundle().apply { putParcelable(KEY_PAYLOAD, payload) }
-    }
+    companion object : PayloadCreator<SwapOperationPayload> by FragmentPayloadCreator()
 
     override fun createBinding() = FragmentSwapFeeBinding.inflate(layoutInflater)
 
-    override fun initViews() {}
+    override fun initViews() {
+        binder.swapFeeClose.setOnClickListener { viewModel.backClicked() }
+    }
 
     override fun inject() {
         FeatureUtils.getFeature<SwapFeatureComponent>(
@@ -40,24 +44,33 @@ class SwapFeeFragment : BaseBottomSheetFragment<SwapFeeViewModel, FragmentSwapFe
             SwapFeatureApi::class.java
         )
             .swapFee()
-            .create(this, argument(KEY_PAYLOAD))
+            .create(this, payload())
             .inject(this)
     }
 
     override fun subscribe(viewModel: SwapFeeViewModel) {
         observeRetries(viewModel)
 
-        viewModel.swapFeeSegments.observe { feeState ->
-            feeState.onLoaded(::showFeeSegments)
+        viewModel.fees.observe { feeState ->
+            binder.swapFeeProgress.setVisible(feeState.isLoading)
+            feeState.onLoaded { fees ->
+                binder.swapFeeTotal.text = fees.total
+                showFeeSegments(fees.segments)
+            }
+            if (feeState is ExtendedLoadingState.Error) {
+                binder.swapFeeContent.removeAllViews()
+                errorDialog(requireContext(), onConfirm = viewModel::backClicked) {
+                    setMessage(R.string.common_undefined_error_message)
+                    setOnCancelListener { viewModel.backClicked() }
+                }
+            }
         }
-
-        viewModel.totalFee.observe(binder.swapFeeTotal::setText)
     }
 
     private fun showFeeSegments(feeSegments: List<SwapSegmentFeeModel>) {
         binder.swapFeeContent.removeAllViews()
 
-        return feeSegments.forEachIndexed { index, swapSegmentFeeModel ->
+        feeSegments.forEachIndexed { index, swapSegmentFeeModel ->
             showFeeSegment(
                 feeSegment = swapSegmentFeeModel,
                 isFirst = index == 0,
@@ -95,12 +108,11 @@ class SwapFeeFragment : BaseBottomSheetFragment<SwapFeeViewModel, FragmentSwapFe
     private fun createFeeComponentViews(model: SwapComponentFeeModel): List<View> {
         return model.individualFees.mapIndexed { index, feeDisplay ->
             val isFirst = index == 0
-            val isLast = index == model.individualFees.size - 1
 
             val label = model.label.takeIf { isFirst }
 
             FeeView(requireContext()).apply {
-                setShouldDrawDivider(isLast)
+                setShouldDrawDivider(false)
                 setTitle(label)
                 setFeeDisplay(feeDisplay)
             }

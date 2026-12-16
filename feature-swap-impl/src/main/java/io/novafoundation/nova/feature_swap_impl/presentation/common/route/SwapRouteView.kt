@@ -69,8 +69,7 @@ class SwapRouteView @JvmOverloads constructor(
 
     private fun addStopIcon(icon: Icon, name: String, cornerRadiusDp: Int) {
         ImageView(context).apply {
-            val sizeDp = if (shouldShowChainNames) 16 else 20
-            layoutParams = LayoutParams(sizeDp.dp, sizeDp.dp)
+            layoutParams = LayoutParams(20.dp, 20.dp)
 
             contentDescription = if (shouldShowChainNames) null else name
             setIcon(icon, imageLoader) {

@@ -539,6 +539,9 @@ claimed</string>
 
     <string name="common_fee_with_label">Fee: %s</string>
 
+    <string name="swap_route_external_note">The rate is ChangeNOW’s estimate and includes its fees. The final amount is known once the swap is done.</string>
+    <string name="swap_route_external_terms">ChangeNOW Terms of Use</string>
+    <string name="swap_route_recipient">To %s</string>
     <string name="swap_route_segment_transfer_title">Transfer</string>
     <string name="swap_route_segment_swap_title">Swap</string>
     <string name="swap_route_description">The way that your token will take through different networks to get the desired token.</string>
@@ -1192,7 +1195,7 @@ claimed</string>
     <string name="swap_failure_balance_not_consider_consumers">You should keep at least %s after paying %s network fee as you are holding non sufficient tokens</string>
     <string name="swap_failure_balance_not_consider_non_sufficient_assets">You must keep at least %s to receive %s token</string>
 
-    <string name="swap_floating_rate_description">The exchange rate can change before the swap completes. The final amount you receive may differ from the estimate.</string>
+    <string name="swap_floating_rate_description">ChangeNOW’s estimated rate, including its fees</string>
     <string name="swap_rate_description">Exchange rate between two different cryptocurrencies. It represents how much of one cryptocurrency you can get in exchange for a certain amount of another cryptocurrency.</string>
     <string name="swap_price_difference_description">Price difference refers to the difference in price between two different assets. When making a swap in crypto, the price difference is usually the difference between the price of the asset you are swapping for and the price of the asset you are swapping with.</string>
     <string name="swap_slippage_description">Swap slippage is a common occurrence in decentralized trading where the final price of a swap transaction might slightly differ from the expected price, due to changing market conditions.</string>
@@ -3280,8 +3283,10 @@ claimed</string>
     <string name="bittensor_mev_nothing_spent">Nothing was spent.</string>
     <string name="bittensor_mev_fee_may_be_charged">A network fee may have been charged.</string>
     <string name="swap_quote_amount_precision">Use up to %1$d digits before the decimal point and %2$d after it.</string>
+    <string name="swap_minimum_swap_amount">The minimum amount for this swap is %s.</string>
+    <string name="swap_maximum_swap_amount">The maximum amount for this swap is %s.</string>
     <string name="swap_minimum_deposit_amount">Minimum deposit on %1$s is %2$s</string>
-    <string name="swap_deposit_above_limit">Deposit on %1$s exceeds the maximum</string>
+    <string name="swap_deposit_above_limit">The %2$s deposit on %1$s exceeds the maximum.</string>
     <string name="swap_maximum_deposit_amount">Maximum deposit on %1$s is %2$s</string>
     <string name="swap_flip_tokens">Swap pay and receive tokens</string>
     <string name="swap_price_impact_label">Price impact</string>

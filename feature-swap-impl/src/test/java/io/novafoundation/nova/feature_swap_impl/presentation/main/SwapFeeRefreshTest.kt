@@ -4,6 +4,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.common.utils.Fraction
 import io.novafoundation.nova.common.utils.Fraction.Companion.percents
 import io.novafoundation.nova.common.view.ButtonState
+import io.novafoundation.nova.common.view.ExpandableViewState
 import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
 import io.novafoundation.nova.feature_swap_impl.domain.swap.QuoteProviderException
 import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationAction
@@ -108,7 +109,10 @@ class SwapFeeRefreshTest {
             loadedQuote(route = listOf(external)),
             QuotingState.Loading,
             loadedQuote(output = 3_000, route = listOf(external)),
-            QuotingState.PayLimit(QuoteProviderException.DepositLimit.BelowMinimum(assetIn, BigInteger.TEN)),
+            QuotingState.PayLimit(
+                limit = QuoteProviderException.DepositLimit.BelowMinimum(asset = assetIn, minimum = BigInteger.TEN),
+                isIntermediateDeposit = false
+            ),
             QuotingState.Error(IllegalStateException("Quote unavailable")),
         )
 
@@ -119,13 +123,39 @@ class SwapFeeRefreshTest {
     }
 
     @Test
+    fun `provider quotes hide inline impact but retain the value for the warning`() {
+        val provider = mock(SwapGraphEdge::class.java)
+        val highImpact = 20.percents
+        assertEquals(highImpact, loadedQuote(priceImpact = highImpact).priceImpactForDisplay())
+        for (route in listOf(listOf(provider), listOf(edge, provider))) {
+            val state = loadedQuote(route = route, priceImpact = highImpact)
+            assertEquals(null, state.priceImpactForDisplay())
+            assertEquals(highImpact, state.quote.priceImpact)
+        }
+    }
+
+    @Test
+    fun `provider details open by default and a manual selection takes priority on refresh`() {
+        assertTrue(SwapFormDetails.ON_CHAIN.showOnChainSettings)
+        assertFalse(SwapFormDetails.EXTERNAL.showOnChainSettings)
+        assertFalse(SwapFormDetails.HIDDEN.isVisible)
+        assertEquals(ExpandableViewState.COLLAPSED, SwapFormDetails.ON_CHAIN.expansion(selected = null))
+        assertEquals(ExpandableViewState.EXPANDED, SwapFormDetails.EXTERNAL.expansion(selected = null))
+        assertEquals(ExpandableViewState.COLLAPSED, SwapFormDetails.EXTERNAL.expansion(ExpandableViewState.COLLAPSED))
+        assertEquals(ExpandableViewState.EXPANDED, SwapFormDetails.ON_CHAIN.expansion(ExpandableViewState.EXPANDED))
+    }
+
+    @Test
     fun `quote or fee not loaded prevents review even when an earlier fee exists`() {
         val quote = loadedQuote()
         val snapshot = feeSnapshotFor(quote)
         val pendingQuotes = listOf(
             QuotingState.Default,
             QuotingState.Loading,
-            QuotingState.PayLimit(QuoteProviderException.DepositLimit.BelowMinimum(assetIn, BigInteger.TEN)),
+            QuotingState.PayLimit(
+                limit = QuoteProviderException.DepositLimit.BelowMinimum(asset = assetIn, minimum = BigInteger.TEN),
+                isIntermediateDeposit = false
+            ),
             QuotingState.Error(IllegalStateException("Quote unavailable")),
         )
         for (state in pendingQuotes) {
@@ -486,6 +516,7 @@ class SwapFeeRefreshTest {
         origin: QuoteRefreshOrigin = QuoteRefreshOrigin.SUBSCRIPTION,
         quoteSettings: SwapSettings = settings,
         route: List<SwapGraphEdge> = listOf(edge),
+        priceImpact: Fraction = Fraction.ZERO,
     ): QuotingState.Loaded {
         val amountIn = requireNotNull(quoteSettings.amount)
         val amountOut = BigInteger.valueOf(output)
@@ -494,7 +525,7 @@ class SwapFeeRefreshTest {
         val quote = SwapQuote(
             amountIn = ChainAssetWithAmount(assetIn, amountIn),
             amountOut = ChainAssetWithAmount(assetOut, amountOut),
-            priceImpact = Fraction.ZERO,
+            priceImpact = priceImpact,
             quotedPath = path,
             executionEstimate = SwapExecutionEstimate(emptyList(), Duration.ZERO),
             direction = direction,

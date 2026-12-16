@@ -9,6 +9,7 @@ import android.util.AttributeSet
 import android.view.ViewGroup
 import androidx.core.view.updateLayoutParams
 import android.widget.EditText
+import android.widget.ImageView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isVisible
 import coil.ImageLoader
@@ -21,12 +22,14 @@ import io.novafoundation.nova.common.utils.inflater
 import io.novafoundation.nova.common.utils.setImageTint
 import io.novafoundation.nova.common.validation.FieldValidationResult
 import io.novafoundation.nova.common.validation.getReasonOrNull
+import io.novafoundation.nova.common.validation.isErrorWithTag
 import io.novafoundation.nova.common.view.shape.getInputBackground
 import io.novafoundation.nova.common.view.shape.getInputBackgroundError
 import io.novafoundation.nova.feature_account_api.presenatation.chain.setTokenIcon
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.databinding.ViewSwapAmountInputBinding
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapAmountInputMixin.SwapInputAssetModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.DepositLimitFieldValidator
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.AmountInputView
 
 class SwapAmountInputView @JvmOverloads constructor(
@@ -95,7 +98,11 @@ class SwapAmountInputView @JvmOverloads constructor(
 
     override fun setError(errorState: FieldValidationResult) {
         binder.swapAmountInputError.text = errorState.getReasonOrNull()
-        setErrorEnabled(errorState is FieldValidationResult.Error)
+        val hasError = errorState is FieldValidationResult.Error
+        setErrorEnabled(
+            enabled = hasError,
+            highlightInput = hasError && !errorState.isErrorWithTag(DepositLimitFieldValidator.ERROR_TAG),
+        )
     }
 
     private fun setTitle(title: CharSequence) {
@@ -110,12 +117,14 @@ class SwapAmountInputView @JvmOverloads constructor(
     private fun setAssetIcon(icon: SwapInputAssetModel.SwapAssetIcon) {
         return when (icon) {
             is SwapInputAssetModel.SwapAssetIcon.Chosen -> {
+                binder.swapAmountInputImage.scaleType = ImageView.ScaleType.FIT_CENTER
                 binder.swapAmountInputImage.setImageTint(null)
                 binder.swapAmountInputImage.setTokenIcon(icon.assetIcon, imageLoader)
                 binder.swapAmountInputImage.setBackgroundResource(R.drawable.bg_token_container)
             }
 
             SwapInputAssetModel.SwapAssetIcon.NotChosen -> {
+                binder.swapAmountInputImage.scaleType = ImageView.ScaleType.CENTER_INSIDE
                 binder.swapAmountInputImage.setImageTint(context.getColor(R.color.icon_accent))
                 binder.swapAmountInputImage.setImageResource(R.drawable.ic_add)
                 binder.swapAmountInputImage.setBackgroundResource(R.drawable.ic_swap_asset_default_background)
@@ -123,9 +132,9 @@ class SwapAmountInputView @JvmOverloads constructor(
         }
     }
 
-    fun setErrorEnabled(enabled: Boolean) {
+    private fun setErrorEnabled(enabled: Boolean, highlightInput: Boolean) {
         binder.swapAmountInputError.isVisible = enabled
-        if (enabled) {
+        if (highlightInput) {
             amountInput.setTextColor(context.getColor(R.color.text_negative))
             binder.swapAmountInputContainer.background = context.getInputBackgroundError()
         } else {

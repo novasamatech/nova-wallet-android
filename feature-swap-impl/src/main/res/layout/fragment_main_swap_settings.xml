@@ -221,11 +221,32 @@
                 app:styleIcon="@drawable/ic_warning_filled"
                 app:styleIconTint="@color/icon_warning" />
 
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="16dp">
+
+                <TextView
+                    android:id="@+id/swapMainSettingsCollapsedRate"
+                    style="@style/TextAppearance.NovaFoundation.Regular.Footnote"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:drawablePadding="6dp"
+                    android:gravity="center_vertical"
+                    android:minHeight="48dp"
+                    android:paddingHorizontal="4dp"
+                    android:textColor="@color/text_primary"
+                    android:visibility="gone"
+                    app:drawableEndCompat="@drawable/ic_info"
+                    app:drawableTint="@color/icon_secondary"
+                    tools:text="1 USDC ≈ 0.2384 DOT" />
+            </FrameLayout>
+
             <io.novafoundation.nova.common.view.ExpandableView
                 android:id="@+id/swapMainSettingsDetails"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:visibility="gone"
                 android:background="@drawable/bg_block_16"
                 android:clipToOutline="true"
                 app:collapsedByDefault="true"

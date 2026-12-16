@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.confirmation.di
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -51,6 +52,7 @@ class SwapConfirmationModule {
         tokenRepository: TokenRepository,
         externalActions: ExternalActions.Presentation,
         feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
+        swapFeeFormatter: SwapFeeFormatter,
         descriptionBottomSheetLauncher: DescriptionBottomSheetLauncher,
         assetUseCase: ArbitraryAssetUseCase,
         maxActionProviderFactory: SwapMaxActionProviderFactory,
@@ -79,6 +81,7 @@ class SwapConfirmationModule {
             operationPayload = operationPayload,
             operationMapper = operationMapper,
             feeLoaderMixinFactory = feeLoaderMixinFactory,
+            swapFeeFormatter = swapFeeFormatter,
             descriptionBottomSheetLauncher = descriptionBottomSheetLauncher,
             arbitraryAssetUseCase = assetUseCase,
             maxActionProviderFactory = maxActionProviderFactory,

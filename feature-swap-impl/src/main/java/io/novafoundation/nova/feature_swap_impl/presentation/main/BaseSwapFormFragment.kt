@@ -90,10 +90,9 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
         setupHeader()
         binder.swapMainSettingsRetry.setOnClickListener { viewModel.retryQuote() }
         binder.swapMainSettingsSlippage.setOnClickListener { viewModel.openOptions() }
-        if (viewModel.detailsExpanded.value) binder.swapMainSettingsDetails.expandImmediate()
-        binder.swapMainSettingsDetails.setCallback { state ->
+        binder.swapMainSettingsDetailsHeader.setOnClickListener {
             animateDetailsTransition()
-            viewModel.setDetailsExpanded(state == ExpandableViewState.EXPANDED)
+            viewModel.toggleDetails()
         }
         binder.swapMainSettingsToolbar.setHomeButtonListener { viewModel.backClicked() }
 
@@ -109,6 +108,7 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
             viewModel.flipAssets()
         }
         binder.swapMainSettingsPriceImpact.setOnClickListener { viewModel.priceDifferenceClicked() }
+        binder.swapMainSettingsCollapsedRate.setOnClickListener { viewModel.rateDetailsClicked() }
         binder.swapMainSettingsDetailsRate.setOnClickListener { viewModel.rateDetailsClicked() }
         binder.swapMainSettingsDetailsNetworkFee.setOnClickListener { viewModel.networkFeeClicked() }
         binder.swapMainSettingsContinue.setOnClickListener { viewModel.continueButtonClicked() }
@@ -120,14 +120,9 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
     }
 
     private fun showFormDetails(details: SwapFormDetails) {
-        binder.swapMainSettingsDetails.setVisible(details != SwapFormDetails.HIDDEN)
-        val onChain = when (details) {
-            SwapFormDetails.HIDDEN -> return
-            SwapFormDetails.ON_CHAIN -> true
-            SwapFormDetails.EXTERNAL -> false
-        }
-        binder.swapMainSettingsSlippage.setVisible(onChain)
-        binder.swapMainSettingsMinReceived.setVisible(onChain)
+        binder.swapMainSettingsDetails.setVisible(details.isVisible)
+        binder.swapMainSettingsSlippage.setVisible(details.showOnChainSettings)
+        binder.swapMainSettingsMinReceived.setVisible(details.showOnChainSettings)
     }
 
     private fun setupHeader() {
@@ -318,6 +313,8 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
             row.showLoadingState(state) { row.showValueOrHide(it) }
         }
         viewModel.formDetails.observe(::showFormDetails)
+        viewModel.detailsExpansion.observe(binder.swapMainSettingsDetails::setState)
+        viewModel.collapsedRate.observe(binder.swapMainSettingsCollapsedRate::setTextOrHide)
         viewModel.buttonState.observe(binder.swapMainSettingsContinue::setState)
 
         viewModel.swapDirectionFlipped.observeEvent {

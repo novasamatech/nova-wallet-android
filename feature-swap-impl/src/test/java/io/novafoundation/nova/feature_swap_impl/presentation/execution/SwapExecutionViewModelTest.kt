@@ -35,7 +35,7 @@ import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationP
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapQuotePayload
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapExecutionInteractor
 import io.novafoundation.nova.feature_swap_impl.R
-import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
@@ -111,7 +111,7 @@ class SwapExecutionViewModelTest {
 
     private val externalActions = mock(ExternalActions.Presentation::class.java)
 
-    private val swapInteractor = mock(SwapInteractor::class.java)
+    private val swapFeeFormatter = mock(SwapFeeFormatter::class.java)
 
     private val resourceManager = mock(ResourceManager::class.java)
 
@@ -129,7 +129,7 @@ class SwapExecutionViewModelTest {
 
     private val termsFactory = SwapExecutionTerms.Factory(
         feeLoaderMixinFactory = feeLoaderMixinFactory,
-        swapInteractor = swapInteractor,
+        swapFeeFormatter = swapFeeFormatter,
         chainRegistry = chainRegistry,
         confirmationDetailsFormatter = confirmationDetailsFormatter
     )

@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.fee
 
 import androidx.lifecycle.viewModelScope
+import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.common.base.BaseViewModel
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.withSafeLoading
@@ -15,13 +16,18 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRo
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
 import io.novafoundation.nova.common.mixin.api.Retriable
 import io.novafoundation.nova.feature_swap_impl.presentation.fee.model.SwapSegmentFeeModel
+import io.novafoundation.nova.feature_swap_impl.presentation.fee.model.SwapFeeModel
 import io.novafoundation.nova.feature_swap_impl.presentation.fee.model.SwapSegmentFeeModel.FeeOperationModel
 import io.novafoundation.nova.feature_swap_impl.presentation.fee.model.SwapSegmentFeeModel.SwapComponentFeeModel
 import io.novafoundation.nova.feature_wallet_api.domain.model.Token
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.AmountFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatAmountToAmountModel
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.formatAsCurrency
-import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.toFeeDisplay
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
+import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
+import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatToken
+import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
+import io.novafoundation.nova.common.domain.onError
+import android.util.Log
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
@@ -32,31 +38,36 @@ class SwapFeeViewModel(
     private val chainRegistry: ChainRegistry,
     private val resourceManager: ResourceManager,
     private val amountFormatter: AmountFormatter,
+    private val tokenFormatter: TokenFormatter,
+    private val swapFeeFormatter: SwapFeeFormatter,
     private val operationLoader: SwapOperationLoader,
+    private val router: SwapRouter,
 ) : BaseViewModel(), Retriable by operationLoader {
 
-    private val swapStateFlow = operationLoader.state(viewModelScope).shareInBackground()
-
-    val swapFeeSegments = swapStateFlow
-        .map { it.fee.toSwapFeeSegments() }
+    val fees = operationLoader.state(viewModelScope)
+        .map { state ->
+            val prices = swapInteractor.calculateFeePrices(state.fee)
+            SwapFeeModel(
+                total = swapFeeFormatter.formatTotalFee(prices.total),
+                segments = state.fee.toSwapFeeSegments(prices.tokens)
+            )
+        }
         .withSafeLoading()
+        .onError { Log.e("Swaps", "Could not display network fees", it) }
         .shareInBackground()
 
-    val totalFee = swapStateFlow.map {
-        val fee = swapInteractor.calculateTotalFiatPrice(it.fee)
-        fee.formatAsCurrency()
-    }.shareInBackground()
+    fun backClicked() {
+        router.back()
+    }
 
-    private suspend fun SwapFee.toSwapFeeSegments(): List<SwapSegmentFeeModel> {
-        val allTokens = swapInteractor.getAllFeeTokens(this)
-
+    private suspend fun SwapFee.toSwapFeeSegments(tokens: Map<FullChainAssetId, Token>): List<SwapSegmentFeeModel> {
         return segments.map { segment ->
             val operationData = segment.operation.constructDisplayData(segment.netFlow)
             val feeDisplayData = segment.fee.constructDisplayData()
 
             SwapSegmentFeeModel(
                 operation = operationData.toFeeOperationModel(),
-                feeComponents = feeDisplayData.toFeeComponentModels(allTokens)
+                feeComponents = feeDisplayData.toFeeComponentModels(tokens)
             )
         }
     }
@@ -68,8 +79,13 @@ class SwapFeeViewModel(
             SwapComponentFeeModel(
                 label = feeDisplaySegment.type.formatLabel(),
                 individualFees = feeDisplaySegment.fees.map { individualFee ->
-                    val token = tokens.getValue(individualFee.asset.fullId)
-                    amountFormatter.formatAmountToAmountModel(individualFee.amount, token).toFeeDisplay()
+                    val token = tokens[individualFee.asset.fullId]
+                    if (token == null) {
+                        FeeDisplay(title = tokenFormatter.formatToken(individualFee.amount, individualFee.asset), subtitle = null)
+                    } else {
+                        val amount = amountFormatter.formatAmountToAmountModel(individualFee.amount, token)
+                        FeeDisplay(title = amount.token, subtitle = amount.fiat.takeIf { token.coinRate != null })
+                    }
                 }
             )
         }
@@ -94,7 +110,7 @@ class SwapFeeViewModel(
         val chain = chainRegistry.getChain(from.chainAssetId.chainId)
         return FeeOperationModel(
             label = resourceManager.getString(R.string.swap_route_segment_swap_title),
-            swapRoute = SwapRouteModel(listOf(chain.toRouteStop()))
+            swapRoute = SwapRouteModel(stops = listOf(chain.toRouteStop()))
         )
     }
 
@@ -102,7 +118,7 @@ class SwapFeeViewModel(
         val chain = chainRegistry.getChain(from.chainAssetId.chainId)
         return FeeOperationModel(
             label = resourceManager.getString(R.string.swap_route_segment_transfer_title),
-            swapRoute = SwapRouteModel(listOf(chain.toRouteStop(), SwapRouteModel.Stop(providerName)))
+            swapRoute = SwapRouteModel(stops = listOf(chain.toRouteStop(), SwapRouteModel.Stop(name = providerName)))
         )
     }
 
@@ -114,7 +130,7 @@ class SwapFeeViewModel(
 
         return FeeOperationModel(
             label = resourceManager.getString(R.string.swap_route_segment_transfer_title),
-            swapRoute = SwapRouteModel(stops)
+            swapRoute = SwapRouteModel(stops = stops)
         )
     }
 }

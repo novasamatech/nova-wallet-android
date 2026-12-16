@@ -41,18 +41,17 @@ import io.novafoundation.nova.feature_swap_impl.domain.validation.validations.su
 import io.novafoundation.nova.feature_swap_impl.domain.validation.validations.sufficientNativeBalanceToPayFeeConsideringED
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
 import io.novafoundation.nova.feature_wallet_api.domain.model.FiatAmount
-import io.novafoundation.nova.feature_wallet_api.domain.model.Token
 import io.novafoundation.nova.feature_wallet_api.domain.model.planksToFiatOrNull
 import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
-import kotlinx.coroutines.CoroutineScope
+import android.util.Log
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
-import java.math.BigDecimal
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 
 class SwapInteractor internal constructor(
     private val priceImpactThresholds: PriceImpactThresholds,
@@ -67,41 +66,24 @@ class SwapInteractor internal constructor(
     fun amountInputConstraints(pay: Chain.Asset?, receive: Chain.Asset?, scope: CoroutineScope) =
         swapService.amountInputConstraints(pay, receive, scope)
 
-    suspend fun getAllFeeTokens(swapFee: SwapFee): Map<FullChainAssetId, Token> {
-        val basicFees = swapFee.allBasicFees()
-        val chainAssets = basicFees.map { it.asset }
+    internal suspend fun calculateFeePrices(swapFee: SwapFee): SwapFeePrices = withContext(Dispatchers.Default) {
+        val assets = swapFee.allBasicFees().map { it.asset }
+        val tokens = runCatchingCancellable { tokenRepository.getTokens(assets) }.getOrElse { error ->
+            Log.w("Swaps", "Could not price network fees, showing token amounts", error)
+            emptyMap()
+        }
 
-        return tokenRepository.getTokens(chainAssets)
-    }
-
-    suspend fun calculateSegmentFiatPrices(swapFee: SwapFee): List<FiatAmount?> {
-        val tokens = getAllFeeTokens(swapFee)
-
-        return swapFee.segments.map { segment ->
+        val segments = swapFee.segments.map { segment ->
             val currency = tokens[segment.fee.submissionFee.asset.fullId]?.currency ?: return@map null
             val total = segment.fee.allBasicFees().sumOf { fee ->
-                tokens[fee.asset.fullId]?.planksToFiatOrNull(fee.amount) ?: return@map null
+                val token = tokens[fee.asset.fullId] ?: return@map null
+                if (token.currency != currency) return@map null
+
+                token.planksToFiatOrNull(fee.amount) ?: return@map null
             }
-            FiatAmount(currency, total)
+            FiatAmount(currency = currency, price = total)
         }
-    }
-
-    suspend fun calculateTotalFiatPrice(swapFee: SwapFee): FiatAmount {
-        return withContext(Dispatchers.Default) {
-            val basicFees = swapFee.allBasicFees()
-            val chainAssets = basicFees.map { it.asset }
-            val tokens = tokenRepository.getTokens(chainAssets)
-
-            val totalFiat = basicFees.sumOf { basicFee ->
-                val token = tokens[basicFee.asset.fullId] ?: return@sumOf BigDecimal.ZERO
-                token.planksToFiat(basicFee.amount)
-            }
-
-            FiatAmount(
-                currency = tokens.values.first().currency,
-                price = totalFiat
-            )
-        }
+        SwapFeePrices(tokens = tokens, segments = segments)
     }
 
     suspend fun sync(coroutineScope: CoroutineScope) {

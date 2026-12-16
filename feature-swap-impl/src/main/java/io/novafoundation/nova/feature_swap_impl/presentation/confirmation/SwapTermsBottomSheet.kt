@@ -18,6 +18,7 @@ import io.novafoundation.nova.common.view.bottomSheet.action.TextAction
 import io.novafoundation.nova.common.view.bottomSheet.action.primary
 import io.novafoundation.nova.common.view.bottomSheet.action.setupView
 import io.novafoundation.nova.feature_swap_impl.R
+import io.novafoundation.nova.feature_swap_impl.presentation.common.CHANGE_NOW_TERMS_URL
 
 class SwapTermsBottomSheet : DialogFragment() {
 
@@ -49,16 +50,12 @@ private class SwapTermsDialog(context: Context, onContinue: () -> Unit) : BaseBo
             checkBoxPreferences = CheckBoxPreferences(context.getString(R.string.swap_changenow_terms_agreement, termsLabel)) { checked ->
                 binder.actionBottomSheetPositiveBtn.isEnabled = checked
             },
-            secondaryTextAction = TextAction(termsLabel) { context.showBrowser(TERMS_URL) },
+            secondaryTextAction = TextAction(termsLabel) { context.showBrowser(CHANGE_NOW_TERMS_URL) },
             actionButtonPreferences = ButtonPreferences.primary(context.getString(R.string.common_continue), onContinue)
         )
 
         binder.setupView(payload, onPositiveButtonClicked = ::dismiss, onNeutralButtonClicked = null)
         binder.actionBottomSheetCheckBox.minHeight = 48.dp(context)
         binder.actionBottomSheetPositiveBtn.isEnabled = false
-    }
-
-    private companion object {
-        const val TERMS_URL = "https://changenow.io/terms-of-use/changenow-terms"
     }
 }

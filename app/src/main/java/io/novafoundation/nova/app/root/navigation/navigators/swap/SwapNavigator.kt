@@ -50,13 +50,13 @@ class SwapNavigator(
 
     override fun openSwapRoute(payload: SwapOperationPayload) {
         navigationBuilder().action(R.id.action_open_swapRouteFragment)
-            .setArgs(SwapRouteFragment.getBundle(payload))
+            .setArgs(SwapRouteFragment.createPayload(payload))
             .navigateInFirstAttachedContext()
     }
 
     override fun openSwapFee(payload: SwapOperationPayload) {
         navigationBuilder().action(R.id.action_open_swapFeeFragment)
-            .setArgs(SwapFeeFragment.getBundle(payload))
+            .setArgs(SwapFeeFragment.createPayload(payload))
             .navigateInFirstAttachedContext()
     }
 

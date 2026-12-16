@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.confirmation
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
 import android.util.Log
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.utils.LOG_TAG
@@ -112,6 +113,7 @@ class SwapConfirmationViewModel(
     private val operationPayload: SwapOperationPayload,
     private val operationMapper: SwapOperationPayloadMapper,
     private val feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
+    swapFeeFormatter: SwapFeeFormatter,
     private val descriptionBottomSheetLauncher: DescriptionBottomSheetLauncher,
     private val arbitraryAssetUseCase: ArbitraryAssetUseCase,
     private val maxActionProviderFactory: SwapMaxActionProviderFactory,
@@ -167,7 +169,7 @@ class SwapConfirmationViewModel(
 
     val feeMixin = feeLoaderMixinFactory.createForSwap(
         chainAssetIn = initialSwapState.map { it.quote.assetIn },
-        interactor = swapInteractor
+        feeFormatter = swapFeeFormatter
     )
 
     private val maxActionProvider = maxActionProviderFactory.create(

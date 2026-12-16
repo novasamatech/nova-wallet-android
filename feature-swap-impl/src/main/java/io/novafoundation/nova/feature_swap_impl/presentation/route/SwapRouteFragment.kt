@@ -1,6 +1,10 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.route
 
-import android.os.Bundle
+import io.novafoundation.nova.common.utils.FragmentPayloadCreator
+import io.novafoundation.nova.common.utils.PayloadCreator
+import io.novafoundation.nova.common.utils.payload
+import io.novafoundation.nova.common.mixin.impl.observeBrowserEvents
+import io.novafoundation.nova.feature_swap_impl.presentation.route.list.SwapRouteTermsAdapter
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.common.mixin.impl.observeRetries
 import androidx.recyclerview.widget.ConcatAdapter
@@ -16,23 +20,18 @@ import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.databinding.FragmentRouteBinding
 import io.novafoundation.nova.feature_swap_impl.di.SwapFeatureComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.route.list.SwapRouteAdapter
-import io.novafoundation.nova.feature_swap_impl.presentation.route.list.SwapRouteHeaderAdapter
 import io.novafoundation.nova.feature_swap_impl.presentation.route.list.SwapRouteViewHolder
 import io.novafoundation.nova.feature_swap_impl.presentation.route.list.TimelineItemDecoration
 
 class SwapRouteFragment : BaseBottomSheetFragment<SwapRouteViewModel, FragmentRouteBinding>() {
 
-    companion object {
+    companion object : PayloadCreator<SwapOperationPayload> by FragmentPayloadCreator()
 
-        private const val KEY_PAYLOAD = "swap_operation"
+    private lateinit var routeAdapter: SwapRouteAdapter
 
-        fun getBundle(payload: SwapOperationPayload) = Bundle().apply { putParcelable(KEY_PAYLOAD, payload) }
-    }
+    private lateinit var termsAdapter: SwapRouteTermsAdapter
 
     override fun createBinding() = FragmentRouteBinding.inflate(layoutInflater)
-
-    private lateinit var headerAdapter: SwapRouteHeaderAdapter
-    private lateinit var routeAdapter: SwapRouteAdapter
 
     override fun initViews() {
         binder.swapRouteContent.itemAnimator = null
@@ -43,10 +42,10 @@ class SwapRouteFragment : BaseBottomSheetFragment<SwapRouteViewModel, FragmentRo
         )
         binder.swapRouteContent.addItemDecoration(timelineDecoration)
 
-        headerAdapter = SwapRouteHeaderAdapter()
         routeAdapter = SwapRouteAdapter()
+        termsAdapter = SwapRouteTermsAdapter(viewModel::termsClicked)
 
-        binder.swapRouteContent.adapter = ConcatAdapter(headerAdapter, routeAdapter)
+        binder.swapRouteContent.adapter = ConcatAdapter(routeAdapter, termsAdapter)
     }
 
     override fun inject() {
@@ -55,12 +54,15 @@ class SwapRouteFragment : BaseBottomSheetFragment<SwapRouteViewModel, FragmentRo
             SwapFeatureApi::class.java
         )
             .swapRoute()
-            .create(this, argument(KEY_PAYLOAD))
+            .create(this, payload())
             .inject(this)
     }
 
     override fun subscribe(viewModel: SwapRouteViewModel) {
         observeRetries(viewModel)
+        observeBrowserEvents(viewModel)
+        viewModel.showRouteDescription.observe { binder.swapRouteHeader.swapRouteDescription.setVisible(it) }
+        viewModel.showProviderTerms.observe(termsAdapter::show)
 
         viewModel.swapRoute.observe { routeState ->
             binder.swapRouteProgress.setVisible(routeState.isLoading)

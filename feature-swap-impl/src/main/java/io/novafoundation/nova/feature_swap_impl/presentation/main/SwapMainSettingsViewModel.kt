@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
 import io.novafoundation.nova.common.data.storage.DebugSettings
 import kotlinx.coroutines.flow.onStart
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapAmountInputConstraints
@@ -47,6 +48,10 @@ import io.novafoundation.nova.analytics.AssetCategoryClassifier
 import io.novafoundation.nova.analytics.SwapSource
 import io.novafoundation.nova.common.base.BaseViewModel
 import io.novafoundation.nova.common.domain.ExtendedLoadingState
+import io.novafoundation.nova.common.domain.dataOrNull
+import io.novafoundation.nova.common.view.ExpandableViewState
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import io.novafoundation.nova.common.mixin.api.Validatable
 import io.novafoundation.nova.common.presentation.DescriptiveButtonState
 import io.novafoundation.nova.common.resources.ResourceManager
@@ -204,6 +209,7 @@ class SwapMainSettingsViewModel(
     private val usdRateRepository: UsdRateRepository,
     swapAmountInputMixinFactory: SwapAmountInputMixinFactory,
     feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
+    swapFeeFormatter: SwapFeeFormatter,
 ) : BaseViewModel(),
     DescriptionBottomSheetLauncher by descriptionBottomSheetLauncher,
     Validatable by validationExecutor {
@@ -246,7 +252,7 @@ class SwapMainSettingsViewModel(
 
     private var slippageRequestId: String? = null
 
-    val detailsExpanded = MutableStateFlow(true)
+    private val selectedDetailsExpansion = MutableStateFlow<ExpandableViewState?>(null)
 
     private val chainAssetIn = swapSettings
         .map { it.assetIn }
@@ -273,7 +279,7 @@ class SwapMainSettingsViewModel(
     val receiveAmountIsApproximate = quotingState.map { it.loadedOrNull()?.quote?.hasExternalStep == true }
         .distinctUntilChanged()
 
-    private val priceImpact = quotingState.map { it.loadedOrNull()?.quote?.priceImpact }
+    private val displayedPriceImpact = quotingState.map { it.priceImpactForDisplay() }
 
     val swapExecutionTime = quotingState
         .map { it.toExecutionEstimate() }
@@ -304,13 +310,14 @@ class SwapMainSettingsViewModel(
         }
     }
 
-    val priceImpactWarning = priceImpact.map { impact ->
+    val priceImpactWarning = quotingState.map { state ->
+        val impact = state.loadedOrNull()?.quote?.priceImpact
         impact?.takeIf { it >= priceImpactThresholds.highPriceImpact }?.let {
             resourceManager.getString(R.string.high_price_impact_detacted_title, it.formatPercents())
         }
     }
 
-    val priceImpactDetails = priceImpact.map { impact ->
+    val priceImpactDetails = displayedPriceImpact.map { impact ->
         impact?.let(priceImpactFormatter::format)
     }
 
@@ -330,7 +337,7 @@ class SwapMainSettingsViewModel(
 
     val feeMixin = feeLoaderMixinFactory.createForSwap(
         chainAssetIn = swapSettings.mapNotNull { it.assetIn },
-        interactor = swapInteractor,
+        feeFormatter = swapFeeFormatter,
         configuration = Configuration(
             initialState = Configuration.InitialState(
                 paymentCurrencySelectionMode = PaymentCurrencySelectionMode.AUTOMATIC_ONLY
@@ -376,7 +383,7 @@ class SwapMainSettingsViewModel(
         coroutineScope = viewModelScope,
         tokenFlow = assetOutFlow.token().nullOnStart(),
         emptyAssetTitle = R.string.swap_field_asset_to_title,
-        fiatFormatter = swapInputMixinPriceImpactFiatFormatterFactory.create(priceImpact),
+        fiatFormatter = swapInputMixinPriceImpactFiatFormatterFactory.create(displayedPriceImpact),
         fieldValidator = getAmountOutFieldValidator()
     )
 
@@ -390,6 +397,20 @@ class SwapMainSettingsViewModel(
 
     val formDetails = quotingState.formDetails()
         .shareInBackground()
+
+    val detailsExpansion = combine(
+        formDetails,
+        selectedDetailsExpansion
+    ) { details, selected ->
+        details.expansion(selected)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ExpandableViewState.COLLAPSED)
+
+    val collapsedRate = combine(
+        rateDetails,
+        detailsExpansion
+    ) { rate, expansion ->
+        rate.dataOrNull.takeIf { expansion == ExpandableViewState.COLLAPSED }
+    }.distinctUntilChanged()
 
     private val _validationProgress = MutableStateFlow(false)
 
@@ -547,8 +568,11 @@ class SwapMainSettingsViewModel(
         if (!isActive) quotingJob?.cancel()
     }
 
-    fun setDetailsExpanded(expanded: Boolean) {
-        detailsExpanded.value = expanded
+    fun toggleDetails() {
+        selectedDetailsExpansion.value = when (detailsExpansion.value) {
+            ExpandableViewState.EXPANDED -> ExpandableViewState.COLLAPSED
+            ExpandableViewState.COLLAPSED -> ExpandableViewState.EXPANDED
+        }
     }
 
     fun retryQuote() = launchUnit {
@@ -873,6 +897,8 @@ class SwapMainSettingsViewModel(
                 DescriptiveButtonState.Disabled(resourceManager.getString(R.string.swap_main_settings_asset_out_not_selecting_button_state))
             }
 
+            quotingState is QuotingState.PayLimit -> DescriptiveButtonState.Disabled(resourceManager.getString(R.string.common_continue))
+
             inputs.all { it.value.isEmpty() } -> {
                 DescriptiveButtonState.Disabled(resourceManager.getString(R.string.swap_main_settings_enter_amount_disabled_button_state))
             }
@@ -968,7 +994,10 @@ class SwapMainSettingsViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (limit: QuoteProviderException.DepositLimit) {
-                QuotingState.PayLimit(limit)
+                QuotingState.PayLimit(
+                    limit = limit,
+                    isIntermediateDeposit = limit.asset.fullId != swapQuoteArgs.tokenIn.configuration.fullId
+                )
             } catch (error: Exception) {
                 QuotingState.Error(error)
             }
@@ -984,6 +1013,7 @@ class SwapMainSettingsViewModel(
             when (state) {
                 is QuotingState.Loaded -> updateQuotedInput(settings, state.quote.amountIn, state.quote.amountOut, exact = state.quote.hasExternalStep)
                 QuotingState.Default, QuotingState.Loading, is QuotingState.Error, is QuotingState.PayLimit -> {
+                    feeSnapshot.value = null
                     settings.swapDirection.clearCalculatedInput(amountInInput, amountOutInput)
                 }
             }

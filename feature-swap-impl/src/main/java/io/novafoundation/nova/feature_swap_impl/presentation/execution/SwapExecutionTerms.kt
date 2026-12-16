@@ -10,7 +10,7 @@ import io.novafoundation.nova.feature_wallet_api.presentation.model.fullChainAss
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.onEach
 import io.novafoundation.nova.common.base.BaseViewModel
-import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.createForSwap
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
@@ -60,7 +60,7 @@ internal class SwapExecutionTerms private constructor(
 
     class Factory @Inject constructor(
         private val feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
-        private val swapInteractor: SwapInteractor,
+        private val swapFeeFormatter: SwapFeeFormatter,
         private val chainRegistry: ChainRegistry,
         private val confirmationDetailsFormatter: SwapConfirmationDetailsFormatter,
     ) {
@@ -74,7 +74,7 @@ internal class SwapExecutionTerms private constructor(
             val feeMixin = with(viewModel) {
                 feeLoaderMixinFactory.createForSwap(
                     chainAssetIn = flowOf { chainRegistry.asset(operationPayload.quote.assetIn.fullChainAssetId) },
-                    interactor = swapInteractor
+                    feeFormatter = swapFeeFormatter
                 )
             }
 

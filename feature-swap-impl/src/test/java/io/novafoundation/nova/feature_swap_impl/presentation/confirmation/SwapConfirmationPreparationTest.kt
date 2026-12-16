@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.confirmation
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
 import android.util.Log
 import androidx.arch.core.executor.ArchTaskExecutor
@@ -120,6 +121,8 @@ class SwapConfirmationPreparationTest {
     private val operationMapper = mock(SwapOperationPayloadMapper::class.java)
 
     private val feeLoaderMixinFactory = mock(FeeLoaderMixinV2.Factory::class.java)
+
+    private val swapFeeFormatter = mock(SwapFeeFormatter::class.java)
 
     private val descriptionBottomSheetLauncher = mock(DescriptionBottomSheetLauncher::class.java)
 
@@ -415,6 +418,7 @@ class SwapConfirmationPreparationTest {
             operationLoader = operationLoader,
             operationMapper = operationMapper,
             feeLoaderMixinFactory = feeLoaderMixinFactory,
+            swapFeeFormatter = swapFeeFormatter,
             descriptionBottomSheetLauncher = descriptionBottomSheetLauncher,
             arbitraryAssetUseCase = arbitraryAssetUseCase,
             maxActionProviderFactory = maxActionProviderFactory,
