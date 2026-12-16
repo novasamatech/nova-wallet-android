@@ -10,6 +10,8 @@ import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigi
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
 import io.novafoundation.nova.feature_account_api.data.signer.SubmissionHierarchy
+import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
+import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
 import io.novafoundation.nova.feature_swap_api.domain.model.OnChainSwapEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
@@ -57,6 +59,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.reviewedSwapLimit
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.ShowReceivedAssetUseCase
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetWithAmount
 import io.novafoundation.nova.runtime.ext.fullId
+import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.test_shared.any
 import io.novafoundation.nova.test_shared.thenThrowUnsafe
@@ -84,6 +87,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Before
 import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
@@ -117,6 +121,14 @@ class SwapExecutionInteractorTest {
 
     private val chainStateRepository = mock(ChainStateRepository::class.java)
 
+    private val accountRepository = mock(AccountRepository::class.java)
+
+    private val chainRegistry = mock(ChainRegistry::class.java)
+
+    private val wallet = mock(MetaAccount::class.java)
+
+    private val receiveChain = mock(Chain::class.java)
+
     private val debugSettings = mock(DebugSettings::class.java).also {
         whenever(it.changeNowSimulation()).thenReturn(ChangeNowSimulation.DISABLED)
     }
@@ -139,7 +151,18 @@ class SwapExecutionInteractorTest {
         executionJournalFactory = executionJournalFactory,
         externalExecutionInteractor = externalExecutionInteractor,
         showReceivedAssetUseCase = showReceivedAssetUseCase,
+        accountRepository = accountRepository,
+        chainRegistry = chainRegistry,
     )
+
+    @Before
+    fun setupExternalWallet() = runTest {
+        whenever(accountRepository.getSelectedMetaAccount()).thenReturn(wallet)
+        whenever(wallet.id).thenReturn(7)
+        whenever(chainRegistry.getChain("chain")).thenReturn(receiveChain)
+        whenever(receiveChain.addressPrefix).thenReturn(42)
+        whenever(wallet.accountIdIn(receiveChain)).thenReturn(ByteArray(32) { 7 })
+    }
 
     @Test
     fun `one transaction containing several route edges stays on confirm`() {
@@ -160,6 +183,62 @@ class SwapExecutionInteractorTest {
     }
 
     @Test
+    fun `a changed wallet blocks direct and mixed external routes before saving or signing`() = runTest {
+        whenever(wallet.id).thenReturn(8)
+
+        listOf(payload(external = true), payload(edges = 2, segments = 2, external = true)).forEach { payload ->
+            val result = interactor.startSwap(payload, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Result.Failed
+
+            assertTrue(result.error is IllegalStateException)
+            assertEquals(FailureStage.BEFORE_SUBMISSION, result.stage)
+        }
+
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, orderInteractor, historyInteractor, showReceivedAssetUseCase)
+    }
+
+    @Test
+    fun `a missing destination account blocks direct and mixed routes before their first real step`() = runTest {
+        whenever(wallet.accountIdIn(receiveChain)).thenReturn(null)
+        whenever(chainRegistry.getChain("receive")).thenReturn(receiveChain)
+
+        val direct = payload(external = true, receiveChainId = "receive")
+        val mixed = payload(edges = 2, segments = 2, external = true, receiveChainId = "receive")
+        listOf(direct, mixed).forEach { payload ->
+            val result = interactor.startSwap(payload, visible = flowOf(true)).toList().single() as SwapExecutionProgress.Result.Failed
+
+            assertTrue(result.error is NoSuchElementException)
+            assertEquals(FailureStage.BEFORE_SUBMISSION, result.stage)
+        }
+
+        verify(chainRegistry, times(2)).getChain("receive")
+        verify(chainRegistry, never()).getChain("chain")
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, orderInteractor, historyInteractor, showReceivedAssetUseCase)
+    }
+
+    @Test
+    fun `the wallet check runs on collection of a new external start`() = runTest {
+        val progress = interactor.startSwap(payload(edges = 2, segments = 2, external = true), visible = flowOf(true))
+        verifyNoInteractions(accountRepository, chainRegistry)
+        whenever(wallet.id).thenReturn(8)
+
+        val result = progress.toList().single() as SwapExecutionProgress.Result.Failed
+
+        assertEquals(FailureStage.BEFORE_SUBMISSION, result.stage)
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, orderInteractor)
+    }
+
+    @Test
+    fun `wallet lookup cancellation never prepares or starts an external route`() = runTest {
+        val cancellation = CancellationException("Wallet lookup cancelled")
+        whenever(accountRepository.getSelectedMetaAccount()).thenThrowUnsafe(cancellation)
+
+        val result = runCatching { interactor.startSwap(payload(external = true), visible = flowOf(true)).toList() }
+
+        assertSame(cancellation, result.exceptionOrNull())
+        verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, orderInteractor)
+    }
+
+    @Test
     fun `single immediate swap saves its exact confirmed terms before executing`() = runTest {
         val payload = payload()
         whenever(swapService.isDeepSwapAllowed(7)).thenReturn(true)
@@ -175,6 +254,7 @@ class SwapExecutionInteractorTest {
         order.verify(showReceivedAssetUseCase).onOwnFundsReceivedByWallet(7, payload.swapQuote.assetOut.fullId)
         verify(swapService, never()).submitFirstSwapStep(any(), any())
         verifyNoInteractions(orderInteractor, historyInteractor)
+        verifyNoInteractions(accountRepository, chainRegistry)
     }
 
     @Test
@@ -514,6 +594,7 @@ class SwapExecutionInteractorTest {
 
     @Test
     fun `recovery of an unpaid order requires explicit confirmation`() = runTest {
+        whenever(wallet.id).thenReturn(8)
         val id = SwapHistoryItemId(metaAccountId = 7, swapId = "swap")
         whenever(continuationInteractor.remainingRoute(id)).thenReturn(SwapRemainingRoute.Unavailable)
         whenever(orderInteractor.observeState(7, session.orderAttemptId)).thenReturn(flowOf(ExternalSwapOrderState.Created))
@@ -524,6 +605,7 @@ class SwapExecutionInteractorTest {
         )
 
         verifyNoInteractions(preparationInteractor, swapService, executionJournalFactory, historyInteractor, showReceivedAssetUseCase)
+        verifyNoInteractions(accountRepository, chainRegistry)
     }
 
     @Test
@@ -939,8 +1021,13 @@ class SwapExecutionInteractorTest {
         external: Boolean = false,
         firstAsset: Int = 0,
         simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
+        receiveChainId: String = "chain",
     ): SwapPayload {
-        val assets = (firstAsset..firstAsset + edges).map(::asset)
+        val lastAsset = firstAsset + edges
+        val assets = (firstAsset..lastAsset).map { id ->
+            val asset = asset(id)
+            if (id == lastAsset) asset.copy(chainId = receiveChainId) else asset
+        }
         val route = (0 until edges).map { index ->
             val edge = if (external && index == edges - 1) {
                 mock(SwapGraphEdge::class.java)

@@ -4,7 +4,6 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeF
 import android.util.Log
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.utils.LOG_TAG
-import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.address.AddressModel
@@ -15,15 +14,12 @@ import io.novafoundation.nova.common.mixin.api.Validatable
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.combineToPair
 import io.novafoundation.nova.common.utils.launchUnit
-import io.novafoundation.nova.common.utils.Event
-import io.novafoundation.nova.common.utils.sendEvent
 import io.novafoundation.nova.common.utils.singleReplaySharedFlow
 import io.novafoundation.nova.common.validation.TransformedFailure
 import io.novafoundation.nova.common.validation.ValidationExecutor
 import io.novafoundation.nova.common.validation.ValidationFlowActions
 import io.novafoundation.nova.common.validation.ValidationStatus
 import io.novafoundation.nova.common.validation.progressConsumer
-import io.novafoundation.nova.common.view.ButtonState
 import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_account_api.presenatation.account.icon.createAccountAddressModel
@@ -80,6 +76,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
@@ -205,8 +202,6 @@ class SwapConfirmationViewModel(
 
     private val regionUnavailable = MutableStateFlow(false)
 
-    internal val showTermsEvent = MutableLiveData<Event<Unit>>()
-
     val simulationMessage = confirmationStateFlow.map { state ->
         if (state.swapQuote.simulation == ChangeNowSimulation.DISABLED) {
             null
@@ -218,8 +213,36 @@ class SwapConfirmationViewModel(
         }
     }.distinctUntilChanged()
 
-    val confirmationMessage = regionUnavailable.map { refused ->
-        if (refused) resourceManager.getString(R.string.swap_region_unavailable) else null
+    private val recipient = confirmationStateFlow.flatMapLatest { state ->
+        if (!state.swapQuote.hasExternalStep) return@flatMapLatest flowOf(SwapReviewRecipientModel.Hidden)
+
+        combine(
+            metaAccountFlow,
+            accountRepository.selectedMetaAccountFlow().map { it.id }.distinctUntilChanged()
+        ) { wallet, selectedId ->
+            state.swapQuote.reviewRecipient(
+                payingWallet = wallet,
+                selectedWalletId = selectedId,
+                chainRegistry = chainRegistry,
+                walletUiUseCase = walletUiUseCase,
+                resourceManager = resourceManager
+            )
+        }
+    }.shareInBackground()
+
+    internal val recipientCard = recipient.map { it.card }
+
+    val showSourceAccount = recipient.map { it == SwapReviewRecipientModel.Hidden }.distinctUntilChanged()
+
+    val confirmationMessage = combine(
+        regionUnavailable,
+        recipient
+    ) { refused, recipient ->
+        when {
+            refused -> resourceManager.getString(R.string.swap_region_unavailable)
+            recipient is SwapReviewRecipientModel.Unavailable -> recipient.reason
+            else -> null
+        }
     }.distinctUntilChanged()
 
     private val confirmationAction = combine(
@@ -227,16 +250,29 @@ class SwapConfirmationViewModel(
         agreedForReview,
         regionUnavailable
     ) { state, agreed, refused ->
-        state.swapQuote.confirmationAction(agreed, termsPreferences, regionUnavailable = refused)
+        state.swapQuote.confirmationAction(agreedForReview = agreed, preferences = termsPreferences, regionUnavailable = refused)
+    }
+
+    internal val terms = combine(
+        confirmationAction,
+        validationInProgress,
+        executionState
+    ) { action, busy, execution ->
+        action.termsModel(enabled = !busy && execution == ExecutionState.READY)
     }
 
     val confirmButtonState = combine(
         operationLoader.loading,
         confirmationAction,
         validationInProgress,
-        executionState
-    ) { loading, action, busy, execution ->
-        action.buttonState(loading = loading, busy = busy || execution == ExecutionState.STARTING, blocked = execution == ExecutionState.BLOCKED)
+        executionState,
+        recipient
+    ) { loading, action, busy, execution, recipient ->
+        action.buttonState(
+            loading = loading,
+            busy = busy || execution == ExecutionState.STARTING,
+            blocked = execution == ExecutionState.BLOCKED || recipient is SwapReviewRecipientModel.Unavailable
+        )
     }
 
     val swapDetails = confirmationStateFlow.map {
@@ -255,13 +291,6 @@ class SwapConfirmationViewModel(
     )
 
     val wallet: Flow<WalletModel> = walletUiUseCase.walletUiFlow(operationPayload.metaAccountId)
-
-    internal val recipient: Flow<SwapReviewRecipientModel> = combine(
-        confirmationStateFlow,
-        metaAccountFlow
-    ) { state, wallet ->
-        state.swapQuote.reviewRecipient(wallet, chainRegistry)
-    }.distinctUntilChanged()
 
     val addressFlow: Flow<AddressModel> = combine(
         chainIn,
@@ -313,30 +342,33 @@ class SwapConfirmationViewModel(
     }
 
     fun confirmButtonClicked() {
-        val quote = confirmationStateFlow.replayCache.lastOrNull()?.swapQuote ?: return
-        val action = quote.confirmationAction(agreedForReview.value, termsPreferences, regionUnavailable = regionUnavailable.value)
-        if (executionState.value != ExecutionState.READY) return
-        val busy = _validationInProgress.value || updatingQuote.value
-        if (action.buttonState(loading = operationLoader.loading.value, busy = busy) != ButtonState.NORMAL) return
-
-        when (action) {
-            SwapConfirmationAction.SHOW_TERMS -> showTermsEvent.sendEvent()
-            SwapConfirmationAction.EXECUTE -> validateSwap()
-            SwapConfirmationAction.UNAVAILABLE -> Unit
-        }
+        validateSwap()
     }
 
     internal fun termsClicked() {
         externalActions.showBrowser(appLinksProvider.changeNowTermsUrl)
     }
 
-    internal fun termsAccepted() {
-        agreedForReview.value = true
-        confirmButtonClicked()
+    internal fun termsChecked(checked: Boolean) {
+        agreedForReview.value = checked
+    }
+
+    private fun canConfirm(quote: SwapQuote): Boolean {
+        if (executionState.value != ExecutionState.READY || updatingQuote.value || operationLoader.loading.value) return false
+        if (quote.hasExternalStep && recipient.replayCache.lastOrNull() !is SwapReviewRecipientModel.Available) return false
+
+        val action = quote.confirmationAction(
+            agreedForReview = agreedForReview.value,
+            preferences = termsPreferences,
+            regionUnavailable = regionUnavailable.value
+        )
+        return action.canConfirm
     }
 
     private fun validateSwap(acknowledged: Set<SwapValidationFailure> = emptySet()) {
-        if (executionState.value != ExecutionState.READY || updatingQuote.value || _validationInProgress.value) return
+        val quote = confirmationStateFlow.replayCache.lastOrNull()?.swapQuote ?: return
+        if (_validationInProgress.value || !canConfirm(quote)) return
+
         _validationInProgress.value = true
 
         launch {
@@ -355,9 +387,19 @@ class SwapConfirmationViewModel(
                     }
                     formatValidationFailure(status, recheck)
                 },
-                block = ::startSwap
+                block = ::onValidated
             )
         }
+    }
+
+    private fun onValidated(validated: SwapPayload) {
+        val currentQuote = confirmationStateFlow.replayCache.lastOrNull()?.swapQuote
+        if (currentQuote !== validated.swapQuote || !canConfirm(validated.swapQuote)) {
+            _validationInProgress.value = false
+            return
+        }
+
+        startSwap(validated)
     }
 
     override fun onCleared() {

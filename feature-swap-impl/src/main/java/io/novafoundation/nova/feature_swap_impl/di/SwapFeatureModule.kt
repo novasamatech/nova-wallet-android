@@ -220,7 +220,8 @@ class SwapFeatureModule {
         swapRateFormatter: SwapRateFormatter,
         priceImpactFormatter: PriceImpactFormatter,
         executionTimeFormatter: SwapExecutionTimeFormatter,
-        amountFormatter: AmountFormatter
+        amountFormatter: AmountFormatter,
+        resourceManager: ResourceManager,
     ): SwapConfirmationDetailsFormatter {
         return RealSwapConfirmationDetailsFormatter(
             chainRegistry = chainRegistry,
@@ -230,7 +231,8 @@ class SwapFeatureModule {
             swapRateFormatter = swapRateFormatter,
             priceImpactFormatter = priceImpactFormatter,
             executionTimeFormatter = executionTimeFormatter,
-            amountFormatter = amountFormatter
+            amountFormatter = amountFormatter,
+            resourceManager = resourceManager
         )
     }
 

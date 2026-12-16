@@ -7,6 +7,8 @@ import android.util.Log
 import io.novafoundation.nova.common.di.scope.ScreenScope
 import io.novafoundation.nova.common.utils.inBackground
 import io.novafoundation.nova.common.utils.runCatchingCancellable
+import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
+import io.novafoundation.nova.feature_account_api.domain.model.requireAddressIn
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionObserver
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
@@ -33,6 +35,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapSession
 import io.novafoundation.nova.feature_swap_impl.domain.swap.reviewedSwapLimit
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.ShowReceivedAssetUseCase
+import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import javax.inject.Inject
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -57,6 +60,8 @@ class SwapExecutionInteractor @Inject internal constructor(
     private val executionJournalFactory: SwapExecutionJournalFactory,
     private val externalExecutionInteractor: ExternalSwapExecutionInteractor,
     private val showReceivedAssetUseCase: ShowReceivedAssetUseCase,
+    private val accountRepository: AccountRepository,
+    private val chainRegistry: ChainRegistry,
 ) {
 
     private val executionLock = Mutex()
@@ -125,7 +130,11 @@ class SwapExecutionInteractor @Inject internal constructor(
     }
 
     private suspend fun prepareRoute(payload: SwapPayload): Result<Route> = runCatchingCancellable {
-        if (payload.swapQuote.hasExternalStep) debugSettings.requireCurrentMode(payload.swapQuote)
+        if (payload.swapQuote.hasExternalStep) {
+            debugSettings.requireCurrentMode(payload.swapQuote)
+            requireExternalWallet(payload)
+        }
+
         val start = session.start
         val step = when (start) {
             SwapSession.Start.New -> {
@@ -150,6 +159,14 @@ class SwapExecutionInteractor @Inject internal constructor(
             is SwapSession.Start.Continue -> start.firstStep
         }
         Route.Mixed(step = step, firstStep = firstStep)
+    }
+
+    @Throws(IllegalStateException::class, NoSuchElementException::class)
+    private suspend fun requireExternalWallet(payload: SwapPayload) {
+        val wallet = accountRepository.getSelectedMetaAccount()
+        check(wallet.id == payload.metaAccountId) { "The selected wallet has changed. Review the swap again." }
+        val receiveChain = chainRegistry.getChain(payload.swapQuote.assetOut.chainId)
+        wallet.requireAddressIn(receiveChain)
     }
 
     @Throws(IllegalStateException::class)

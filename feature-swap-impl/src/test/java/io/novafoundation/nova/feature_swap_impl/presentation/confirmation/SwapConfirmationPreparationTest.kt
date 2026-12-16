@@ -14,12 +14,29 @@ import io.novafoundation.nova.analytics.DurationBucket
 import io.novafoundation.nova.analytics.SlippageBucket
 import io.novafoundation.nova.analytics.SwapFailureReason
 import io.novafoundation.nova.common.address.AddressIconGenerator
+import io.novafoundation.nova.common.utils.Fraction
+import io.novafoundation.nova.common.view.ButtonState
+import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
+import io.novafoundation.nova.feature_account_api.presenatation.account.wallet.WalletModel
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapRestrictionKind
+import io.novafoundation.nova.feature_swap_core_api.data.paths.model.PathRoughFeeEstimation
+import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedEdge
+import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedPath
+import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
+import io.novafoundation.nova.feature_wallet_api.domain.model.Asset
+import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetWithAmount
+import io.novafoundation.nova.feature_wallet_api.domain.model.Token
 import io.novafoundation.nova.common.base.errors.SigningCancelledException
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.Fraction.Companion.percents
 import io.novafoundation.nova.common.utils.TokenSymbol
 import io.novafoundation.nova.common.utils.asPrecision
+import io.novafoundation.nova.common.validation.Validation
 import io.novafoundation.nova.common.validation.ValidationExecutor
+import io.novafoundation.nova.common.validation.ValidationStatus
+import io.novafoundation.nova.common.validation.ValidationSystem
 import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_account_api.presenatation.account.wallet.WalletUiUseCase
@@ -40,6 +57,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgres
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmissionResult
 import io.novafoundation.nova.feature_account_api.data.signer.SubmissionHierarchy
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
+import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SlippageAlertMixin
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SlippageAlertMixinFactory
@@ -69,6 +87,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
@@ -111,7 +131,7 @@ class SwapConfirmationPreparationTest {
 
     private val addressIconGenerator = mock(AddressIconGenerator::class.java)
 
-    private val validationExecutor = mock(ValidationExecutor::class.java)
+    private val validationExecutor = ValidationExecutor()
 
     private val tokenRepository = mock(TokenRepository::class.java)
 
@@ -214,15 +234,159 @@ class SwapConfirmationPreparationTest {
     }
 
     @Test
-    fun `terms link opens the configured provider page without starting confirmation`() = runTest {
+    fun `inline agreement can be checked and cleared without starting confirmation`() = runTest {
+        prepareExternalReview()
+
+        withViewModel { viewModel ->
+            assertEquals(false, viewModel.terms.first()?.checked)
+            assertEquals(ButtonState.DISABLED, viewModel.confirmButtonState.first())
+            viewModel.confirmButtonClicked()
+            runCurrent()
+
+            viewModel.termsChecked(true)
+            assertEquals(true, viewModel.terms.first()?.checked)
+            assertEquals(ButtonState.NORMAL, viewModel.confirmButtonState.first())
+            runCurrent()
+            verifyNoInteractions(executionInteractor, swapRouter)
+            verify(termsPreferences, never()).markAccepted(any())
+
+            viewModel.termsChecked(false)
+            assertEquals(ButtonState.DISABLED, viewModel.confirmButtonState.first())
+            viewModel.confirmButtonClicked()
+            runCurrent()
+
+            verifyNoInteractions(executionInteractor, swapRouter)
+            verify(termsPreferences, never()).markAccepted(any())
+        }
+    }
+
+    @Test
+    fun `reading terms on loaded external review leaves confirm disabled`() = runTest {
+        prepareExternalReview()
         val termsUrl = "https://example.org/provider-terms"
         whenever(appLinksProvider.changeNowTermsUrl).thenReturn(termsUrl)
 
         withViewModel { viewModel ->
+            assertEquals(ButtonState.DISABLED, viewModel.confirmButtonState.first())
             viewModel.termsClicked()
+            viewModel.confirmButtonClicked()
+            runCurrent()
 
+            assertEquals(ButtonState.DISABLED, viewModel.confirmButtonState.first())
             verify(externalActions).showBrowser(termsUrl)
-            verifyNoInteractions(executionInteractor)
+            verifyNoInteractions(executionInteractor, swapRouter)
+            verify(termsPreferences, never()).markAccepted(any())
+        }
+    }
+
+    @Test
+    fun `saved device agreement enables loaded review without checking again`() = runTest {
+        prepareExternalReview()
+        whenever(termsPreferences.isAccepted(SwapExchangeType.EXCHANGER_A)).thenReturn(true)
+
+        withViewModel { viewModel ->
+            assertNull(viewModel.terms.first())
+            assertEquals(ButtonState.NORMAL, viewModel.confirmButtonState.first())
+
+            verifyNoInteractions(executionInteractor, swapRouter)
+            verify(termsPreferences, never()).markAccepted(any())
+        }
+    }
+
+    @Test
+    fun `a wallet change on an open review blocks confirmation even after agreement`() = runTest {
+        val selection = prepareExternalReview()
+        val otherWallet = mock(MetaAccount::class.java)
+        whenever(otherWallet.id).thenReturn(8)
+        whenever(resourceManager.getString(R.string.swap_review_wallet_changed)).thenReturn("Wallet changed")
+
+        withViewModel { viewModel ->
+            viewModel.termsChecked(true)
+            assertEquals(ButtonState.NORMAL, viewModel.confirmButtonState.first())
+
+            selection.value = otherWallet
+            assertEquals("Wallet changed", viewModel.confirmationMessage.first { it != null })
+            assertEquals(ButtonState.DISABLED, viewModel.confirmButtonState.first())
+            assertEquals(7L, viewModel.recipientCard.first()?.wallet?.metaId)
+            viewModel.confirmButtonClicked()
+            runCurrent()
+
+            verifyNoInteractions(executionInteractor, swapRouter)
+        }
+    }
+
+    @Test
+    fun `missing recipient blocks confirmation even with saved device agreement`() = runTest {
+        prepareExternalReview(hasReceiveAddress = false)
+        whenever(termsPreferences.isAccepted(SwapExchangeType.EXCHANGER_A)).thenReturn(true)
+        whenever(resourceManager.getString(R.string.account_chain_not_found, "Destination network")).thenReturn("No account")
+
+        withViewModel { viewModel ->
+            assertEquals("No account", viewModel.confirmationMessage.first())
+            assertEquals(ButtonState.DISABLED, viewModel.confirmButtonState.first())
+            viewModel.confirmButtonClicked()
+            runCurrent()
+
+            verifyNoInteractions(executionInteractor, swapRouter)
+        }
+    }
+
+    @Test
+    fun `confirm opens execution only once after successful validation with consent`() = runTest {
+        prepareExternalReview()
+        val validation = preparePendingValidation()
+        val opened = CompletableDeferred<SwapOperationPayload>()
+        whenever(executionInteractor.requiresTracking(any())).thenReturn(true)
+        whenever(operationMapper.toPayload(any(), eq(operation.metaAccountId), eq(operation.returnToTab))).thenReturn(operation)
+        whenever(swapRouter.openSwapExecution(any())).thenAnswer {
+            opened.complete(it.getArgument(0))
+            Unit
+        }
+
+        withViewModel { viewModel ->
+            viewModel.termsChecked(true)
+            assertEquals(ButtonState.NORMAL, viewModel.confirmButtonState.first())
+            viewModel.confirmButtonClicked()
+            val payload = validation.started.await()
+            assertEquals(ButtonState.PROGRESS, viewModel.confirmButtonState.first())
+            assertEquals(false, viewModel.terms.first()?.enabled)
+            viewModel.confirmButtonClicked()
+            verifyNoInteractions(swapRouter)
+
+            validation.proceed.complete(Unit)
+            assertEquals(operation, opened.await())
+            viewModel.confirmButtonClicked()
+            runCurrent()
+
+            verify(executionInteractor).validationSystem(operation.metaAccountId, emptySet())
+            verify(executionInteractor).requiresTracking(payload)
+            verify(swapRouter).openSwapExecution(operation)
+            verifyNoMoreInteractions(swapRouter)
+            verify(termsPreferences, never()).markAccepted(any())
+        }
+    }
+
+    @Test
+    fun `a wallet change during validation rejects the previously confirmed payload`() = runTest {
+        val selection = prepareExternalReview()
+        val validation = preparePendingValidation()
+        val otherWallet = mock(MetaAccount::class.java)
+        whenever(otherWallet.id).thenReturn(8)
+        whenever(resourceManager.getString(R.string.swap_review_wallet_changed)).thenReturn("Wallet changed")
+
+        withViewModel { viewModel ->
+            viewModel.termsChecked(true)
+            assertEquals(ButtonState.NORMAL, viewModel.confirmButtonState.first())
+            viewModel.confirmButtonClicked()
+            validation.started.await()
+            selection.value = otherWallet
+            assertEquals("Wallet changed", viewModel.confirmationMessage.first { it != null })
+
+            validation.proceed.complete(Unit)
+            viewModel.terms.first { it?.enabled == true }
+            assertEquals(ButtonState.DISABLED, viewModel.confirmButtonState.first())
+            verify(executionInteractor, never()).requiresTracking(any())
+            verifyNoInteractions(swapRouter, operationMapper)
         }
     }
 
@@ -392,6 +556,56 @@ class SwapConfirmationPreparationTest {
         }
     }
 
+    private fun preparePendingValidation(): PendingValidation {
+        val validation = PendingValidation()
+        val validationSystem = ValidationSystem(validation = validation)
+        whenever(executionInteractor.validationSystem(operation.metaAccountId, emptySet())).thenReturn(validationSystem)
+        return validation
+    }
+
+    private suspend fun prepareExternalReview(hasReceiveAddress: Boolean = true): MutableStateFlow<MetaAccount> {
+        val wallet = mock(MetaAccount::class.java)
+        val walletModel = WalletModel(metaId = 7, name = "Review wallet", icon = null)
+        val edge = mock(SwapGraphEdge::class.java)
+        val token = mock(Token::class.java)
+        val balance = mock(Asset::class.java)
+        val amountIn = BigInteger.valueOf(12_300)
+        val amountOut = BigInteger.valueOf(25_000)
+        val direction = SwapDirection.SPECIFIED_IN
+        val path = QuotedPath(
+            direction = direction,
+            path = listOf(QuotedEdge(quotedAmount = amountIn, quote = amountOut, edge = edge)),
+            roughFeeEstimation = PathRoughFeeEstimation.zero(),
+            netAmountOut = amountOut,
+        )
+        val externalQuote = SwapQuote(
+            amountIn = ChainAssetWithAmount(chainAsset = assetIn, amount = amountIn),
+            amountOut = ChainAssetWithAmount(chainAsset = assetOut, amount = amountOut),
+            priceImpact = Fraction.ZERO,
+            quotedPath = path,
+            executionEstimate = null,
+            direction = direction,
+            requestedAmount = amountIn,
+        )
+        val state = SwapState(quote = externalQuote, fee = fee, slippage = 2.percents)
+        whenever(wallet.id).thenReturn(7)
+        if (hasReceiveAddress) {
+            whenever(wallet.accountIdIn(chainOut)).thenReturn(ByteArray(32) { it.toByte() })
+        }
+        val selection = MutableStateFlow(wallet)
+        whenever(chainOut.addressPrefix).thenReturn(42)
+        whenever(edge.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
+        whenever(edge.restrictionKind).thenReturn(MutableStateFlow(SwapRestrictionKind.NONE))
+        whenever(tokenRepository.getToken(any())).thenReturn(token)
+        whenever(arbitraryAssetUseCase.assetFlow(eq(7L), any())).thenReturn(flowOf(balance))
+        whenever(accountRepository.metaAccountFlow(7)).thenReturn(MutableStateFlow(wallet))
+        whenever(accountRepository.selectedMetaAccountFlow()).thenReturn(selection)
+        whenever(walletUiUseCase.walletUiFor(wallet)).thenReturn(walletModel)
+        whenever(resourceManager.getString(R.string.swap_receive_on_network, "Destination network")).thenReturn("Receive on Destination network")
+        whenever(operationLoader.state(any())).thenReturn(MutableStateFlow(state))
+        return selection
+    }
+
     private fun confirmedEvent() = AnalyticsEvent.SwapConfirmed(
         amountBucket = AmountBucket.FROM_100_TO_1K,
         slippageBucket = SlippageBucket.HIGH,
@@ -469,6 +683,19 @@ class SwapConfirmationPreparationTest {
         source = Chain.Asset.Source.DEFAULT,
         name = symbol,
     )
+
+    private class PendingValidation : Validation<SwapPayload, SwapValidationFailure> {
+
+        val started = CompletableDeferred<SwapPayload>()
+
+        val proceed = CompletableDeferred<Unit>()
+
+        override suspend fun validate(value: SwapPayload): ValidationStatus<SwapValidationFailure> {
+            started.complete(value)
+            proceed.await()
+            return ValidationStatus.Valid()
+        }
+    }
 
     private class DeferredUsdRateRepository(private val rate: CompletableDeferred<BigDecimal?>) : UsdRateRepository {
 

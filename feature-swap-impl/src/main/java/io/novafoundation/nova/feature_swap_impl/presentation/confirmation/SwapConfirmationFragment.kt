@@ -1,6 +1,17 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.confirmation
 
 import android.os.Bundle
+import android.text.method.LinkMovementMethod
+import androidx.core.view.updateLayoutParams
+import io.novafoundation.nova.common.utils.clickableSpan
+import io.novafoundation.nova.common.utils.colorSpan
+import io.novafoundation.nova.common.utils.dp
+import io.novafoundation.nova.common.utils.formatting.spannable.SpannableFormatter
+import io.novafoundation.nova.common.utils.letOrHide
+import io.novafoundation.nova.common.utils.setFullSpan
+import io.novafoundation.nova.common.utils.toSpannable
+import io.novafoundation.nova.common.view.shape.getRoundedCornerDrawable
+import io.novafoundation.nova.feature_account_api.presenatation.chain.loadChainIcon
 import io.novafoundation.nova.common.utils.FragmentPayloadCreator
 import io.novafoundation.nova.common.utils.PayloadCreator
 import io.novafoundation.nova.common.utils.payload
@@ -52,6 +63,34 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
         binder.swapConfirmationRoute.setOnClickListener { viewModel.routeClicked() }
 
         binder.swapNovaFeeDisclaimer.text = viewModel.novaFeeDisclaimerText
+        setupRecipient()
+        setupTerms()
+    }
+
+    private fun setupRecipient() {
+        binder.swapConfirmationRecipientCard.background = requireContext().getRoundedCornerDrawable(
+            fillColorRes = R.color.block_background,
+            strokeColorRes = R.color.active_border,
+            cornerSizeInDp = 16
+        )
+        binder.swapConfirmationRecipient.image.updateLayoutParams {
+            width = 16.dp(requireContext())
+            height = 16.dp(requireContext())
+        }
+    }
+
+    private fun setupTerms() {
+        val link = getString(R.string.swap_route_external_terms)
+            .toSpannable(clickableSpan(viewModel::termsClicked))
+            .setFullSpan(colorSpan(requireContext().getColor(R.color.button_text_accent)))
+        val agreement = SpannableFormatter.format(getString(R.string.swap_changenow_terms_agreement), link)
+
+        binder.swapConfirmationTermsLabel.text = agreement
+        binder.swapConfirmationTermsLabel.movementMethod = LinkMovementMethod.getInstance()
+        binder.swapConfirmationTermsCheckbox.contentDescription = agreement.toString()
+        binder.swapConfirmationTermsCheckbox.setOnClickListener {
+            viewModel.termsChecked(binder.swapConfirmationTermsCheckbox.isChecked)
+        }
     }
 
     override fun inject() {
@@ -76,7 +115,7 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
         viewModel.swapDetails.observe {
             binder.swapConfirmationAssets.setModel(it.assets)
             binder.swapConfirmationRate.showValue(it.rate)
-            binder.swapConfirmationSlippage.showValue(it.slippage)
+            binder.swapConfirmationSlippage.showValueOrHide(it.slippage)
             binder.swapConfirmationRoute.setSwapRouteModel(it.swapRouteModel)
             binder.swapConfirmationExecutionTime.showValueOrHide(it.estimatedExecutionTime)
         }
@@ -84,16 +123,22 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
         viewModel.wallet.observe { binder.swapConfirmationWallet.showWallet(it) }
         viewModel.addressFlow.observe { binder.swapConfirmationAccount.showAddress(it) }
 
-        viewModel.recipient.observe { recipient ->
-            when (recipient) {
-                SwapReviewRecipientModel.Hidden -> binder.swapConfirmationRecipientAddress.setVisible(false)
-                is SwapReviewRecipientModel.Available -> showRecipient(recipient.networkName, recipient.address)
-                is SwapReviewRecipientModel.MissingAccount -> {
-                    val message = getString(R.string.account_chain_not_found, recipient.networkName)
-                    showRecipient(recipient.networkName, message)
-                }
-            }
+        viewModel.showSourceAccount.observe { visible ->
+            binder.swapConfirmationWallet.setVisible(visible)
+            binder.swapConfirmationAccount.setVisible(visible)
+            binder.swapConfirmationSourceAccount.invalidateChildrenVisibility()
+        }
+        viewModel.recipientCard.observe { card ->
+            binder.swapConfirmationRecipientHeader.setVisible(card != null)
+            binder.swapConfirmationRecipient.letOrHide(card, ::showRecipient)
             binder.swapConfirmationRecipientCard.invalidateChildrenVisibility()
+        }
+
+        viewModel.terms.observe { terms ->
+            binder.swapConfirmationTerms.letOrHide(terms) {
+                binder.swapConfirmationTermsCheckbox.isChecked = it.checked
+                binder.swapConfirmationTermsCheckbox.isEnabled = it.enabled
+            }
         }
 
         viewModel.slippageAlertMixin.slippageAlertMessage.observe { binder.swapConfirmationAlert.setMessageOrHide(it) }
@@ -103,14 +148,17 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
         viewModel.confirmButtonState.observe(binder.swapConfirmationButton::setState)
         viewModel.confirmationMessage.observe { binder.swapConfirmationOrderMessage.setTextOrHide(it) }
 
-        viewModel.showTermsEvent.observeEvent { SwapTermsBottomSheet.show(childFragmentManager) }
-
         viewModel.showNovaFeeDisclaimer.observe { binder.swapNovaFeeDisclaimer.setVisible(it) }
     }
 
-    private fun showRecipient(networkName: String, text: String) {
-        binder.swapConfirmationRecipientCard.setTitle(getString(R.string.swap_receive_on_network, networkName))
-        binder.swapConfirmationRecipientAddress.text = text
-        binder.swapConfirmationRecipientAddress.setVisible(true)
+    private fun showRecipient(card: SwapReviewRecipientModel.Card) {
+        binder.swapConfirmationReceiveIcon.loadChainIcon(card.networkIcon, binder.swapConfirmationRecipient.imageLoader)
+        binder.swapConfirmationReceiveTitle.text = card.networkTitle
+
+        with(binder.swapConfirmationRecipient) {
+            showValue(primary = card.wallet.name, secondary = card.addressLabel)
+            valueSecondary.contentDescription = card.address
+            image.letOrHide(card.wallet.icon) { setImage(it) }
+        }
     }
 }

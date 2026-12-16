@@ -233,10 +233,12 @@ class SwapFeeRefreshTest {
         `when`(external.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
         val direct = loadedQuote(route = listOf(external)).quote
         val firstVisit = direct.confirmationAction(agreedForReview = false, preferences = preferences)
-        assertEquals(SwapConfirmationAction.SHOW_TERMS, firstVisit)
-        assertEquals(ButtonState.NORMAL, firstVisit.buttonState(loading = false, busy = false))
-        assertEquals(SwapConfirmationAction.EXECUTE, direct.confirmationAction(agreedForReview = true, preferences = preferences))
-        assertEquals(SwapConfirmationAction.SHOW_TERMS, direct.confirmationAction(agreedForReview = false, preferences = preferences))
+        assertEquals(SwapConfirmationAction.TERMS_UNCHECKED, firstVisit)
+        assertEquals(ButtonState.DISABLED, firstVisit.buttonState(loading = false, busy = false))
+        val checked = direct.confirmationAction(agreedForReview = true, preferences = preferences)
+        assertEquals(SwapConfirmationAction.TERMS_CHECKED, checked)
+        assertEquals(ButtonState.NORMAL, checked.buttonState(loading = false, busy = false))
+        assertEquals(SwapConfirmationAction.TERMS_UNCHECKED, direct.confirmationAction(agreedForReview = false, preferences = preferences))
 
         `when`(preferences.isAccepted(SwapExchangeType.EXCHANGER_A)).thenReturn(true)
         assertEquals(SwapConfirmationAction.EXECUTE, direct.confirmationAction(agreedForReview = false, preferences = preferences))
@@ -263,8 +265,8 @@ class SwapFeeRefreshTest {
         `when`(external.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
 
         val mixed = loadedQuote(route = listOf(edge, external)).quote
-        assertEquals(SwapConfirmationAction.SHOW_TERMS, mixed.confirmationAction(agreedForReview = false, preferences = preferences))
-        assertEquals(SwapConfirmationAction.EXECUTE, mixed.confirmationAction(agreedForReview = true, preferences = preferences))
+        assertEquals(SwapConfirmationAction.TERMS_UNCHECKED, mixed.confirmationAction(agreedForReview = false, preferences = preferences))
+        assertEquals(SwapConfirmationAction.TERMS_CHECKED, mixed.confirmationAction(agreedForReview = true, preferences = preferences))
         assertEquals(SwapConfirmationAction.UNAVAILABLE, mixed.confirmationAction(true, preferences, regionUnavailable = true))
 
         for (route in listOf(listOf(external, edge), listOf(external, external))) {
@@ -274,7 +276,7 @@ class SwapFeeRefreshTest {
             assertEquals(ButtonState.DISABLED, action.buttonState(loading = false, busy = false))
             assertEquals(SwapConfirmationAction.UNAVAILABLE, quote.confirmationAction(agreedForReview = true, preferences = preferences))
         }
-        verify(preferences).isAccepted(SwapExchangeType.EXCHANGER_A)
+        verify(preferences, never()).markAccepted(any())
     }
 
     @Test
@@ -292,16 +294,16 @@ class SwapFeeRefreshTest {
     }
 
     @Test
-    fun `loading or validation in progress prevents showing terms or starting execution`() {
-        for (action in listOf(SwapConfirmationAction.SHOW_TERMS, SwapConfirmationAction.EXECUTE)) {
+    fun `loading or validation in progress prevents starting execution`() {
+        for (action in listOf(SwapConfirmationAction.TERMS_CHECKED, SwapConfirmationAction.EXECUTE)) {
             assertEquals(ButtonState.DISABLED, action.buttonState(loading = true, busy = false))
             assertEquals(ButtonState.PROGRESS, action.buttonState(loading = false, busy = true))
         }
     }
 
     @Test
-    fun `finished or unresolved execution disables confirm and terms`() {
-        for (action in listOf(SwapConfirmationAction.SHOW_TERMS, SwapConfirmationAction.EXECUTE)) {
+    fun `finished or unresolved execution disables confirm`() {
+        for (action in listOf(SwapConfirmationAction.TERMS_CHECKED, SwapConfirmationAction.EXECUTE)) {
             assertEquals(ButtonState.DISABLED, action.buttonState(loading = false, busy = false, blocked = true))
             assertEquals(ButtonState.DISABLED, action.buttonState(loading = false, busy = true, blocked = true))
         }
