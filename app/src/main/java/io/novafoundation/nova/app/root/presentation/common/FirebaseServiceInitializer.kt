@@ -5,9 +5,9 @@ import com.google.firebase.Firebase
 import com.google.firebase.appcheck.appCheck
 import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
 import com.google.firebase.initialize
-import io.novafoundation.nova.common.interfaces.ExternalServiceInitializer
+import io.novafoundation.nova.common.interfaces.AppInitializer
 
-class FirebaseServiceInitializer(private val context: Context) : ExternalServiceInitializer {
+class FirebaseServiceInitializer(private val context: Context) : AppInitializer {
 
     override fun initialize() {
         Firebase.initialize(context = context)

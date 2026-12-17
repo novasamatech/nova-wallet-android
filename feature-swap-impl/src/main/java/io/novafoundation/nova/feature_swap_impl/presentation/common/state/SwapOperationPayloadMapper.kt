@@ -10,6 +10,7 @@ import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationFeeDisplayData
 import io.novafoundation.nova.feature_swap_api.domain.model.FeeWithLabel
 import io.novafoundation.nova.feature_swap_api.domain.model.SubmissionFeeWithLabel
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionEstimate
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapMaxAdditionalAmountDeduction
@@ -21,6 +22,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.routeId
 import io.novafoundation.nova.feature_swap_api.domain.model.toExecuteArgs
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapService
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapDustCheckFeePayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapExecutionTimeRangePayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeAmountPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeComponentPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeePayload
@@ -50,6 +52,7 @@ class SwapOperationPayloadMapper @Inject constructor(
 
     fun toPayload(state: SwapState, metaAccountId: Long, returnToTab: Boolean): SwapOperationPayload {
         val quote = state.quote
+        val estimate = quote.executionEstimate
         return SwapOperationPayload(
             metaAccountId = metaAccountId,
             quote = SwapQuotePayload(
@@ -57,22 +60,29 @@ class SwapOperationPayloadMapper @Inject constructor(
                 assetOut = quote.assetOut.toAssetPayload(),
                 amountIn = quote.planksIn,
                 amountOut = quote.planksOut,
+                requestedAmount = quote.requestedAmount,
                 priceImpact = quote.priceImpact.inFraction,
                 direction = quote.direction.toParcel(),
                 route = quote.quotedPath.path.map {
                     SwapRouteEdgePayload(
                         assetIn = it.edge.from.toAssetPayload(),
                         assetOut = it.edge.to.toAssetPayload(),
-                        exchange = it.edge.exchangeId,
+                        exchangeType = it.edge.exchangeType,
                         pool = it.edge.poolId?.identifier,
                         quotedAmount = it.quotedAmount,
-                        quote = it.quote
+                        quote = it.quote,
+                        simulation = it.simulation,
+                        providerWarning = it.providerWarning,
+                        executionTime = it.executionTime?.let { time ->
+                            SwapExecutionTimeRangePayload(time.start.inWholeMilliseconds, time.endInclusive.inWholeMilliseconds)
+                        }
                     )
                 },
                 roughFeeIn = quote.quotedPath.roughFeeEstimation.inAssetIn,
                 roughFeeOut = quote.quotedPath.roughFeeEstimation.inAssetOut,
-                executionMillis = quote.executionEstimate.atomicOperationsEstimates.map { it.inWholeMilliseconds },
-                executionBufferMillis = quote.executionEstimate.additionalBuffer.inWholeMilliseconds
+                executionMillis = estimate?.atomicOperationsEstimates?.map { it.inWholeMilliseconds },
+                executionBufferMillis = estimate?.additionalBuffer?.inWholeMilliseconds ?: 0L,
+                depositMillis = (estimate as? SwapExecutionEstimate.External)?.depositTime?.inWholeMilliseconds
             ),
             slippage = state.slippage.inFraction,
             fee = state.fee.toPayload(),
@@ -83,24 +93,31 @@ class SwapOperationPayloadMapper @Inject constructor(
 
     suspend fun fromPayload(payload: SwapOperationPayload, scope: CoroutineScope): SwapState {
         val snapshot = payload.quote
-        val route = swapService.resolveRoute(
-            snapshot.route.map { SwapRouteEdgeId(it.assetIn.fullChainAssetId, it.assetOut.fullChainAssetId, it.exchange, it.pool) },
-            scope
-        )
+        val route = swapService.resolveRoute(snapshot.routeIds(), scope)
         val direction = snapshot.direction.mapFromModel()
+        val quotedEdges = route.zip(snapshot.route) { edge, saved ->
+            val time = saved.executionTime?.let { it.minMillis.milliseconds..it.maxMillis.milliseconds }
+            QuotedEdge(
+                quotedAmount = saved.quotedAmount,
+                quote = saved.quote,
+                edge = edge,
+                executionTime = time,
+                simulation = saved.simulation,
+                providerWarning = saved.providerWarning,
+            )
+        }
         val quote = SwapQuote(
             amountIn = chainRegistry.asset(snapshot.assetIn.fullChainAssetId).withAmount(snapshot.amountIn),
             amountOut = chainRegistry.asset(snapshot.assetOut.fullChainAssetId).withAmount(snapshot.amountOut),
+            requestedAmount = snapshot.requestedAmount,
             priceImpact = snapshot.priceImpact.fractions,
             quotedPath = QuotedPath(
                 direction = direction,
-                path = route.zip(snapshot.route) { edge, saved -> QuotedEdge(saved.quotedAmount, saved.quote, edge) },
+                path = quotedEdges,
+                netAmountOut = snapshot.amountOut,
                 roughFeeEstimation = PathRoughFeeEstimation(snapshot.roughFeeOut, snapshot.roughFeeIn)
             ),
-            executionEstimate = SwapExecutionEstimate(
-                snapshot.executionMillis.map { it.milliseconds },
-                snapshot.executionBufferMillis.milliseconds
-            ),
+            executionEstimate = snapshot.executionEstimate(),
             direction = direction
         )
         val feeAsset = chainRegistry.asset(payload.fee.segments.first().submissionFee.asset.fullChainAssetId)
@@ -217,4 +234,29 @@ private class RestoredOperationFee(
 ) : AtomicSwapOperationFee {
 
     override fun constructDisplayData(): AtomicOperationFeeDisplayData = displayData
+}
+
+internal fun SwapQuotePayload.routeIds(): List<SwapRouteEdgeId> = route.map { edge ->
+    SwapRouteEdgeId(
+        from = edge.assetIn.fullChainAssetId,
+        to = edge.assetOut.fullChainAssetId,
+        exchangeType = edge.exchangeType,
+        pool = edge.pool,
+    )
+}
+
+internal fun SwapQuotePayload.executionEstimate(): SwapExecutionEstimate? = executionMillis?.let { durations ->
+    val times = durations.map { it.milliseconds }
+    val buffer = executionBufferMillis.milliseconds
+    val terminal = route.lastOrNull()
+    if (terminal?.exchangeType == SwapExchangeType.EXCHANGER_A) {
+        SwapExecutionEstimate.External(
+            atomicOperationsEstimates = times,
+            additionalBuffer = buffer,
+            depositTime = depositMillis?.milliseconds,
+            providerTime = terminal.executionTime?.let { it.minMillis.milliseconds..it.maxMillis.milliseconds }
+        )
+    } else {
+        SwapExecutionEstimate.OnChain(atomicOperationsEstimates = times, additionalBuffer = buffer)
+    }
 }

@@ -9,6 +9,8 @@ They own project conventions; this role only selects the model and responsibilit
 Review the assigned high-risk slice independently. Read complete affected files,
 relevant callers, and tests. Trace the actual execution and state transitions rather
 than accepting the author's explanation or passing tests as proof.
+Apply the nullable-value check in docs/engineering/data-and-state.md#absence-and-state.
+For each nullable-value finding, identify the outcome encoded by null. A genuinely missing optional value is valid.
 
 Evaluate correctness, state ownership and cancellation, architecture and reuse,
 then concrete simplification opportunities under the project review workflow.

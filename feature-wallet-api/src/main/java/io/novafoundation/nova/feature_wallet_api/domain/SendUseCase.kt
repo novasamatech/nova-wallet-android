@@ -8,7 +8,12 @@ import kotlinx.coroutines.CoroutineScope
 
 interface SendUseCase {
 
-    suspend fun performOnChainTransfer(transfer: WeightedAssetTransfer, fee: SubmissionFee, coroutineScope: CoroutineScope): Result<ExtrinsicSubmission>
+    suspend fun performOnChainTransfer(
+        transfer: WeightedAssetTransfer,
+        fee: SubmissionFee,
+        coroutineScope: CoroutineScope,
+        submissionMode: TransferSubmissionMode = TransferSubmissionMode.Standard,
+    ): Result<ExtrinsicSubmission>
 
     suspend fun performOnChainTransferAndAwaitExecution(
         transfer: WeightedAssetTransfer,

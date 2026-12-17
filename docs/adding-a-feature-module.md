@@ -91,9 +91,8 @@ Per screen, inside `presentation/<screen>/`:
 - Expose the subcomponent factory on `<Name>FeatureComponent` and call it from `inject()` via
   `FeatureUtils.getFeature<...>(requireContext(), <Name>FeatureApi::class.java)`.
 
-Arguments: a `@Parcelize` `Payload` passed through `companion object fun getBundle(payload): Bundle`
-(see `SwapMainSettingsFragment`). Returning a result to a previous screen: `InterScreenCommunicator`
-(`common/navigation/InterScreenCommunicator.kt`), implemented in `app`'s navigation package.
+Use the [single screen payload and PayloadCreator contract](engineering/ui.md#navigation) for arguments and ViewModel injection.
+Return a result to the previous screen through `InterScreenCommunicator` (`common/navigation/InterScreenCommunicator.kt`), implemented in `app`'s navigation package.
 
 ## 6. Resources
 

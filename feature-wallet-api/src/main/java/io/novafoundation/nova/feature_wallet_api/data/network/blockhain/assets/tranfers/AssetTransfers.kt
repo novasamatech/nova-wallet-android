@@ -5,6 +5,7 @@ import io.novafoundation.nova.common.address.AccountIdKey
 import io.novafoundation.nova.common.address.intoKey
 import io.novafoundation.nova.common.utils.LOG_TAG
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency
 import io.novafoundation.nova.feature_account_api.data.model.Fee
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
@@ -162,6 +163,18 @@ interface AssetTransfers {
     suspend fun calculateFee(transfer: AssetTransfer, coroutineScope: CoroutineScope): Fee
 
     suspend fun performTransfer(transfer: WeightedAssetTransfer, coroutineScope: CoroutineScope): Result<ExtrinsicSubmission>
+
+    /** A guard must see the signed transaction before the asset source hands it to the network. */
+    suspend fun performTransfer(
+        transfer: WeightedAssetTransfer,
+        coroutineScope: CoroutineScope,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
+    ): Result<ExtrinsicSubmission> {
+        if (submissionCallbacks != null) {
+            return Result.failure(UnsupportedOperationException("This asset source cannot journal a signed transfer before broadcast"))
+        }
+        return performTransfer(transfer, coroutineScope)
+    }
 
     suspend fun performTransferAndAwaitExecution(transfer: WeightedAssetTransfer, coroutineScope: CoroutineScope): Result<TransactionExecution>
 

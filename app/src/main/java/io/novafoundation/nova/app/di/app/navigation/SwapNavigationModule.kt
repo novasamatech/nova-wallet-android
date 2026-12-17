@@ -12,6 +12,8 @@ import io.novafoundation.nova.app.root.navigation.navigators.swap.SwapTabNavigat
 import io.novafoundation.nova.common.di.scope.ApplicationScope
 import io.novafoundation.nova.feature_swap_api.presentation.navigation.SlippageSettingsCommunicator
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.history.filters.SwapHistoryFiltersCommunicator
+import io.novafoundation.nova.app.root.navigation.navigators.swap.SwapHistoryFiltersCommunicatorImpl
 
 @Module
 class SwapNavigationModule {
@@ -29,6 +31,12 @@ class SwapNavigationModule {
     @Provides
     fun provideSlippageSettingsCommunicator(registry: NavigationHoldersRegistry): SlippageSettingsCommunicator =
         SlippageSettingsCommunicatorImpl(registry)
+
+    @ApplicationScope
+    @Provides
+    fun provideSwapHistoryFiltersCommunicator(registry: NavigationHoldersRegistry): SwapHistoryFiltersCommunicator {
+        return SwapHistoryFiltersCommunicatorImpl(registry)
+    }
 
     @ApplicationScope
     @Provides

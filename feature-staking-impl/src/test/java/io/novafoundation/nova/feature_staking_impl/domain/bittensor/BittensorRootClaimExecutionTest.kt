@@ -4,6 +4,7 @@ import io.novafoundation.nova.feature_staking_impl.domain.bittensor.mev.Bittenso
 import io.novafoundation.nova.feature_staking_impl.data.bittensor.BittensorOperationHistorySource
 import io.novasama.substrate_sdk_android.wsrpc.logging.Logger
 import io.novafoundation.nova.common.address.AccountIdKey
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.extrinsic.FormExtrinsicWithOrigin
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.TransactionOrigin
@@ -232,6 +233,7 @@ class BittensorRootClaimExecutionTest {
                 chain: Chain,
                 origin: TransactionOrigin,
                 submissionOptions: ExtrinsicService.SubmissionOptions,
+                submissionCallbacks: ExtrinsicSubmissionCallbacks?,
                 formExtrinsic: FormExtrinsicWithOrigin
             ): Result<Flow<ExtrinsicWatchResult<ExtrinsicStatus>>> {
                 return Result.failure(cancellation)

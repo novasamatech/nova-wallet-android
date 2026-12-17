@@ -41,7 +41,7 @@ sealed interface SwapSettingsPayload : Parcelable {
         val direction: SwapDirectionParcel,
         override val source: SwapEntryPoint,
         val metaAccountId: Long? = null,
-        val slippage: Double? = null
+        val slippage: Double? = null,
     ) : SwapSettingsPayload
 }
 

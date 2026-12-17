@@ -7,6 +7,7 @@ android {
         buildConfigField "String", "WEBSITE_URL", "\"https://novawallet.io\""
         buildConfigField "String", "PRIVACY_URL", "\"https://novawallet.io/privacy\""
         buildConfigField "String", "TERMS_URL", "\"https://novawallet.io/terms\""
+        buildConfigField "String", "CHANGE_NOW_TERMS_URL", "\"https://changenow.io/terms-of-use/changenow-terms\""
         buildConfigField "String", "GITHUB_URL", "\"https://github.com/novasamatech\""
         buildConfigField "String", "TELEGRAM_URL", "\"https://t.me/novawallet\""
         buildConfigField "String", "TWITTER_URL", "\"https://twitter.com/novawalletapp\""
@@ -109,7 +110,7 @@ dependencies {
 
     implementation coroutinesDep
     api liveDataKtxDep
-    implementation lifeCycleKtxDep
+    implementation "androidx.lifecycle:lifecycle-runtime-ktx:2.4.1"
 
     implementation viewModelKtxDep
 
