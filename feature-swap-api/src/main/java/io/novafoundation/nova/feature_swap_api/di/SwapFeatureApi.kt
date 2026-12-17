@@ -6,7 +6,6 @@ import io.novafoundation.nova.feature_swap_api.domain.interactor.SwapAvailabilit
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapExecutionTracking
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapService
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
-import io.novafoundation.nova.feature_swap_api.presentation.history.SwapHistoryDetailsProvider
 import io.novafoundation.nova.feature_swap_api.presentation.navigation.SwapFlowScopeAggregator
 import io.novafoundation.nova.feature_swap_api.presentation.state.SwapSettingsStateProvider
 
@@ -21,8 +20,6 @@ interface SwapFeatureApi {
     val swapSettingsStateProvider: SwapSettingsStateProvider
 
     val swapAvailabilityInteractor: SwapAvailabilityInteractor
-
-    val swapHistoryDetailsProvider: SwapHistoryDetailsProvider
 
     val swapRateFormatter: SwapRateFormatter
 

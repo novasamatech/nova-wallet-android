@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
+import io.novafoundation.nova.common.data.storage.DebugSettings
 import kotlinx.coroutines.flow.onStart
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapAmountInputConstraints
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapFlowSession
@@ -9,7 +11,6 @@ import kotlinx.coroutines.plus
 import kotlinx.coroutines.cancel
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import io.novafoundation.nova.feature_swap_impl.domain.swap.QuoteProviderException
-import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.common.utils.formatting.toStripTrailingZerosString
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetWithAmount
 import io.novafoundation.nova.feature_swap_api.domain.model.SlippageConfig
@@ -47,6 +48,10 @@ import io.novafoundation.nova.analytics.AssetCategoryClassifier
 import io.novafoundation.nova.analytics.SwapSource
 import io.novafoundation.nova.common.base.BaseViewModel
 import io.novafoundation.nova.common.domain.ExtendedLoadingState
+import io.novafoundation.nova.common.domain.dataOrNull
+import io.novafoundation.nova.common.view.ExpandableViewState
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import io.novafoundation.nova.common.mixin.api.Validatable
 import io.novafoundation.nova.common.presentation.DescriptiveButtonState
 import io.novafoundation.nova.common.resources.ResourceManager
@@ -100,6 +105,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toSwapState
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.createForSwap
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.DepositLimitFieldValidator
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.LiquidityFieldValidatorFactory
@@ -109,7 +115,6 @@ import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapMaxA
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationPayloadMapper
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
-import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapConfirmationPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapAmountInputMixin
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapAmountInputMixinFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapInputMixinPriceImpactFiatFormatterFactory
@@ -174,6 +179,7 @@ class SwapMainSettingsViewModel(
     private val swapInteractor: SwapInteractor,
     swapHistoryInteractor: SwapHistoryInteractor,
     private val swapSettingsState: SwapSettingsState,
+    private val debugSettings: DebugSettings,
     private val selectionInteractor: SwapSelectionInteractor,
     chartMixinFactory: SwapChartMixinFactory,
     private val tokenSelectionCommunicator: SwapTokenSelectionCommunicator,
@@ -204,6 +210,7 @@ class SwapMainSettingsViewModel(
     private val usdRateRepository: UsdRateRepository,
     swapAmountInputMixinFactory: SwapAmountInputMixinFactory,
     feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
+    swapFeeFormatter: SwapFeeFormatter,
 ) : BaseViewModel(),
     DescriptionBottomSheetLauncher by descriptionBottomSheetLauncher,
     Validatable by validationExecutor {
@@ -246,7 +253,7 @@ class SwapMainSettingsViewModel(
 
     private var slippageRequestId: String? = null
 
-    val detailsExpanded = MutableStateFlow(true)
+    private val selectedDetailsExpansion = MutableStateFlow<ExpandableViewState?>(null)
 
     private val chainAssetIn = swapSettings
         .map { it.assetIn }
@@ -273,7 +280,7 @@ class SwapMainSettingsViewModel(
     val receiveAmountIsApproximate = quotingState.map { it.loadedOrNull()?.quote?.hasExternalStep == true }
         .distinctUntilChanged()
 
-    private val priceImpact = quotingState.map { it.loadedOrNull()?.quote?.priceImpact }
+    private val displayedPriceImpact = quotingState.map { it.priceImpactForDisplay() }
 
     val swapExecutionTime = quotingState
         .map { it.toExecutionEstimate() }
@@ -304,13 +311,14 @@ class SwapMainSettingsViewModel(
         }
     }
 
-    val priceImpactWarning = priceImpact.map { impact ->
+    val priceImpactWarning = quotingState.map { state ->
+        val impact = state.loadedOrNull()?.quote?.priceImpact
         impact?.takeIf { it >= priceImpactThresholds.highPriceImpact }?.let {
             resourceManager.getString(R.string.high_price_impact_detacted_title, it.formatPercents())
         }
     }
 
-    val priceImpactDetails = priceImpact.map { impact ->
+    val priceImpactDetails = displayedPriceImpact.map { impact ->
         impact?.let(priceImpactFormatter::format)
     }
 
@@ -330,7 +338,7 @@ class SwapMainSettingsViewModel(
 
     val feeMixin = feeLoaderMixinFactory.createForSwap(
         chainAssetIn = swapSettings.mapNotNull { it.assetIn },
-        interactor = swapInteractor,
+        feeFormatter = swapFeeFormatter,
         configuration = Configuration(
             initialState = Configuration.InitialState(
                 paymentCurrencySelectionMode = PaymentCurrencySelectionMode.AUTOMATIC_ONLY
@@ -376,7 +384,7 @@ class SwapMainSettingsViewModel(
         coroutineScope = viewModelScope,
         tokenFlow = assetOutFlow.token().nullOnStart(),
         emptyAssetTitle = R.string.swap_field_asset_to_title,
-        fiatFormatter = swapInputMixinPriceImpactFiatFormatterFactory.create(priceImpact),
+        fiatFormatter = swapInputMixinPriceImpactFiatFormatterFactory.create(displayedPriceImpact),
         fieldValidator = getAmountOutFieldValidator()
     )
 
@@ -390,6 +398,20 @@ class SwapMainSettingsViewModel(
 
     val formDetails = quotingState.formDetails()
         .shareInBackground()
+
+    val detailsExpansion = combine(
+        formDetails,
+        selectedDetailsExpansion
+    ) { details, selected ->
+        details.expansion(selected)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ExpandableViewState.COLLAPSED)
+
+    val collapsedRate = combine(
+        rateDetails,
+        detailsExpansion
+    ) { rate, expansion ->
+        rate.dataOrNull.takeIf { expansion == ExpandableViewState.COLLAPSED }
+    }.distinctUntilChanged()
 
     private val _validationProgress = MutableStateFlow(false)
 
@@ -547,8 +569,11 @@ class SwapMainSettingsViewModel(
         if (!isActive) quotingJob?.cancel()
     }
 
-    fun setDetailsExpanded(expanded: Boolean) {
-        detailsExpanded.value = expanded
+    fun toggleDetails() {
+        selectedDetailsExpansion.value = when (detailsExpansion.value) {
+            ExpandableViewState.EXPANDED -> ExpandableViewState.COLLAPSED
+            ExpandableViewState.COLLAPSED -> ExpandableViewState.EXPANDED
+        }
     }
 
     fun retryQuote() = launchUnit {
@@ -557,14 +582,14 @@ class SwapMainSettingsViewModel(
 
     fun routeClicked() = launchUnit {
         when (val state = currentFeeSnapshot()) {
-            is SwapFeeSnapshotState.Ready -> swapRouter.openSwapRoute(state.toOperationPayload())
+            is SwapFeeSnapshotState.Ready -> swapRouter.openSwapRoute(SwapBreakdownPayload.Operation(state.toOperationPayload()))
             SwapFeeSnapshotState.NotReady, SwapFeeSnapshotState.Stale -> Unit
         }
     }
 
     fun networkFeeClicked() = launchUnit {
         when (val state = currentFeeSnapshot()) {
-            is SwapFeeSnapshotState.Ready -> swapRouter.openSwapFee(state.toOperationPayload())
+            is SwapFeeSnapshotState.Ready -> swapRouter.openSwapFee(SwapBreakdownPayload.Operation(state.toOperationPayload()))
             SwapFeeSnapshotState.NotReady, SwapFeeSnapshotState.Stale -> Unit
         }
     }
@@ -678,7 +703,7 @@ class SwapMainSettingsViewModel(
             metaAccountId = validPayload.metaAccountId,
             returnToTab = isTab
         )
-        swapRouter.openSwapConfirmation(SwapConfirmationPayload(operation, orderAttemptId = OrderAttemptId.create().value))
+        swapRouter.openSwapConfirmation(operation)
     }
 
     private fun SwapFeeSnapshotState.Ready.toOperationPayload(): SwapOperationPayload {
@@ -873,6 +898,8 @@ class SwapMainSettingsViewModel(
                 DescriptiveButtonState.Disabled(resourceManager.getString(R.string.swap_main_settings_asset_out_not_selecting_button_state))
             }
 
+            quotingState is QuotingState.PayLimit -> DescriptiveButtonState.Disabled(resourceManager.getString(R.string.common_continue))
+
             inputs.all { it.value.isEmpty() } -> {
                 DescriptiveButtonState.Disabled(resourceManager.getString(R.string.swap_main_settings_enter_amount_disabled_button_state))
             }
@@ -904,7 +931,7 @@ class SwapMainSettingsViewModel(
 
     private fun setupPerSwapSettingQuoting() {
         var previousSettings: SwapSettings? = null
-        combine(swapSettings, active) { settings, isActive -> settings to isActive }
+        combine(swapSettings, active, debugSettings.observeChangeNowSimulation()) { settings, isActive, _ -> settings to isActive }
             .onEach { (settings, isActive) ->
                 if (settings != swapSettings.first()) return@onEach
 
@@ -968,7 +995,10 @@ class SwapMainSettingsViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (limit: QuoteProviderException.DepositLimit) {
-                QuotingState.PayLimit(limit)
+                QuotingState.PayLimit(
+                    limit = limit,
+                    isIntermediateDeposit = limit.asset.fullId != swapQuoteArgs.tokenIn.configuration.fullId
+                )
             } catch (error: Exception) {
                 QuotingState.Error(error)
             }
@@ -984,6 +1014,7 @@ class SwapMainSettingsViewModel(
             when (state) {
                 is QuotingState.Loaded -> updateQuotedInput(settings, state.quote.amountIn, state.quote.amountOut, exact = state.quote.hasExternalStep)
                 QuotingState.Default, QuotingState.Loading, is QuotingState.Error, is QuotingState.PayLimit -> {
+                    feeSnapshot.value = null
                     settings.swapDirection.clearCalculatedInput(amountInInput, amountOutInput)
                 }
             }
@@ -1011,7 +1042,6 @@ class SwapMainSettingsViewModel(
         val direction = swapDirection ?: return null
         val amount = amount?.takeIf { it.isPositive() } ?: return null
         val metaAccountId = initializedMetaAccountId
-
         return SwapQuoteArgs(
             tokenIn = tokenIn(assetIn),
             tokenOut = tokenOut(assetOut),

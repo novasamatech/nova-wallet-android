@@ -16,3 +16,11 @@ class SwapState(
 fun SwapPayload.toSwapState(): SwapState {
     return SwapState(swapQuote, fee, slippage, dustCheckFee)
 }
+
+fun SwapState.toSwapPayload(metaAccountId: Long) = SwapPayload(
+    fee = fee,
+    swapQuote = quote,
+    slippage = slippage,
+    metaAccountId = metaAccountId,
+    dustCheckFee = dustCheckFee
+)

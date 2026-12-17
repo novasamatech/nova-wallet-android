@@ -2,6 +2,7 @@ package io.novafoundation.nova.common.utils
 
 import android.net.Uri
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +11,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.runningFold
@@ -48,6 +51,18 @@ infix fun Int.floorMod(divisor: Int) = Math.floorMod(this, divisor)
 fun Double.ceil(): Double = kotlin.math.ceil(this)
 
 fun BigInteger.toDuration() = toLong().milliseconds
+
+/** Returns ordinary exceptions as failures. Cancellation and non-Exception throwables propagate to the caller. */
+suspend inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = runCatching(block).onFailure { error ->
+    error.rethrowIfCancelled()
+    if (error !is Exception) throw error
+}
+
+/** A cancelled request can surface as a transport error instead of a CancellationException. */
+suspend fun Throwable.rethrowIfCancelled() {
+    if (this is CancellationException) throw this
+    currentCoroutineContext().ensureActive()
+}
 
 @Suppress("UNCHECKED_CAST")
 inline fun <T, R> Result<T>.flatMap(transform: (T) -> Result<R>): Result<R> {

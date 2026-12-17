@@ -1,5 +1,11 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
+import io.novafoundation.nova.common.data.storage.DebugSettings
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.requireCurrentMode
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.isSimulatedOrderId
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepReference
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import android.util.Log
 import io.novafoundation.nova.common.base.errors.SigningCancelledException
 import io.novafoundation.nova.common.di.scope.FeatureScope
@@ -13,7 +19,6 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.domain.model.acceptsAmounts
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
-import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.feature_wallet_api.domain.model.decimalAmount
@@ -32,13 +37,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 @FeatureScope
@@ -49,13 +50,13 @@ class ExternalSwapOrderInteractor @Inject constructor(
     private val depositSender: ExternalSwapDepositSender,
     private val assetsValidationContextFactory: AssetsValidationContext.Factory,
     private val termsPreferences: SwapTermsPreferences,
+    private val orderSessions: SwapOrderSessions,
+    private val debugSettings: DebugSettings,
 ) {
-
-    private val activeReviews = MutableStateFlow<Map<OrderAttemptKey, String>>(emptyMap())
 
     fun observeState(metaAccountId: Long, attemptId: OrderAttemptId): Flow<ExternalSwapOrderState> {
         val attemptKey = OrderAttemptKey(metaAccountId, attemptId)
-        val signingOwner = activeReviews.map { it[attemptKey] }.distinctUntilChanged()
+        val signingOwner = orderSessions.observeOwner(attemptKey)
         return orderRepository.observe(attemptKey)
             .combine(signingOwner) { order, owner -> order?.recoverAbandonedSigning(owner).toOrderState() }
             .distinctUntilChanged()
@@ -72,16 +73,18 @@ class ExternalSwapOrderInteractor @Inject constructor(
     )
     suspend fun submitDeposit(
         metaAccountId: Long,
+        step: SwapStepReference,
         attemptId: OrderAttemptId,
         quote: SwapQuote,
         reviewedLimit: SwapLimit,
         fee: SubmissionFee,
     ): ExternalSwapOrderState {
         val edge = quote.quotedPath.path.singleOrNull()?.edge
-        require(edge?.exchangeId == ExchangerAAssetExchange.EXCHANGE_ID && edge.from == quote.assetIn.fullId && edge.to == quote.assetOut.fullId) {
+        require(edge?.exchangeType == SwapExchangeType.EXCHANGER_A && edge.from == quote.assetIn.fullId && edge.to == quote.assetOut.fullId) {
             "Expected a direct external exchange for the reviewed pair"
         }
 
+        debugSettings.requireCurrentMode(quote)
         val payChain = chainRegistry.getChain(quote.assetIn.chainId)
         val receiveChain = chainRegistry.getChain(quote.assetOut.chainId)
         val wallet = accountRepository.getMetaAccount(metaAccountId)
@@ -96,19 +99,25 @@ class ExternalSwapOrderInteractor @Inject constructor(
         val payoutAddress = wallet.requireAddressIn(receiveChain)
         val attemptKey = OrderAttemptKey(metaAccountId, attemptId)
         val signingOwner = UUID.randomUUID().toString()
-        val previous = activeReviews.getAndUpdate { if (attemptKey in it) it else it + (attemptKey to signingOwner) }
-        if (attemptKey in previous) return observeState(metaAccountId, attemptId).first()
+        if (!orderSessions.acquire(attemptKey, signingOwner)) return observeState(metaAccountId, attemptId).first()
         try {
-            val attempt = orderRepository.reserveAttempt(attemptKey, quote, refundAddress, payoutAddress)
+            val attempt = orderRepository.reserveAttempt(attemptKey, step, quote, refundAddress, payoutAddress)
             val order = when (val saved = attempt.recoverAbandonedSigning(signingOwner)) {
                 ExternalSwapOrder.CreationPending -> createOrder(attemptKey, quote, reviewedLimit, minimumReceive, payChain)
-                is ExternalSwapOrder.AwaitingDeposit -> refreshOrder(attemptKey, saved, quote, reviewedLimit, minimumReceive)
+                is ExternalSwapOrder.AwaitingDeposit -> {
+                    check(quote.simulation == ChangeNowSimulation.DISABLED)
+                    refreshOrder(attemptKey, quote, reviewedLimit, minimumReceive)
+                }
                 is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits, is ExternalSwapOrder.Signing,
-                ExternalSwapOrder.SubmissionUnknown, ExternalSwapOrder.Submitted, ExternalSwapOrder.Rejected -> return saved.toOrderState()
+                ExternalSwapOrder.Simulated, ExternalSwapOrder.SubmissionUnknown, ExternalSwapOrder.Submitted,
+                ExternalSwapOrder.Rejected -> return saved.toOrderState()
             }
             currentCoroutineContext().ensureActive()
             return when (order) {
                 is ExternalSwapOrder.AwaitingDeposit -> {
+                    if (isSimulatedOrderId(order.orderId)) return ExternalSwapOrderState.Simulated
+                    check(quote.simulation == ChangeNowSimulation.DISABLED)
+                    debugSettings.requireCurrentMode(quote)
                     val signingAddress = payChain.addressOf(fee.submissionOrigin.signingAccount)
                     orderRepository.markSigning(attemptKey, signingOwner, quote, reviewedLimit, fee, signingAddress)
                     signAndSubmitDeposit(attemptKey, order.depositAddress, wallet, payChain, quote, fee)
@@ -116,11 +125,11 @@ class ExternalSwapOrderInteractor @Inject constructor(
                 is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> order.toOrderState()
             }
         } finally {
-            activeReviews.update { it - attemptKey }
+            orderSessions.release(attemptKey, signingOwner)
         }
     }
 
-    @Throws(IllegalStateException::class)
+    @Throws(IllegalStateException::class, IOException::class)
     private suspend fun createOrder(
         key: OrderAttemptKey,
         quote: SwapQuote,
@@ -129,7 +138,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
         payChain: Chain,
     ): ExternalSwapOrder.Created {
         val order = try {
-            orderRepository.createOrder(key, payChain).checkAmounts(quote, limit, minimumReceive)
+            orderRepository.createOrder(key, payChain, quote.simulation).checkAmounts(quote, limit, minimumReceive)
         } catch (refused: SwapRegionUnavailableException) {
             withContext(NonCancellable) { orderRepository.deletePendingAttempt(key) }
             throw refused
@@ -137,7 +146,9 @@ class ExternalSwapOrderInteractor @Inject constructor(
         withContext(NonCancellable) {
             orderRepository.saveCreatedOrder(key, order)
             when (order) {
-                is ExternalSwapOrder.AwaitingDeposit -> termsPreferences.markAccepted(ExchangerAAssetExchange.EXCHANGE_ID)
+                is ExternalSwapOrder.AwaitingDeposit -> {
+                    if (!isSimulatedOrderId(order.orderId)) termsPreferences.markAccepted(SwapExchangeType.EXCHANGER_A)
+                }
                 is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> Unit
             }
         }
@@ -147,15 +158,12 @@ class ExternalSwapOrderInteractor @Inject constructor(
     @Throws(IllegalStateException::class, IOException::class)
     private suspend fun refreshOrder(
         key: OrderAttemptKey,
-        saved: ExternalSwapOrder.AwaitingDeposit,
         quote: SwapQuote,
         limit: SwapLimit,
         minimumReceive: Balance,
     ): ExternalSwapOrder.Created {
-        val checked = when (val order = saved.checkAmounts(quote, limit, minimumReceive)) {
-            is ExternalSwapOrder.AwaitingDeposit -> orderRepository.orderStatus(key, quote.assetIn).checkAmounts(quote, limit, minimumReceive)
-            is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> order
-        }
+        // The saved estimate may predate the user's latest review of this unpaid order.
+        val checked = orderRepository.orderStatus(key, quote.assetIn).checkAmounts(quote, limit, minimumReceive)
         when (checked) {
             is ExternalSwapOrder.AwaitingDeposit -> Unit
             is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> orderRepository.saveCreatedOrder(key, checked)
@@ -250,6 +258,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
     private fun ExternalSwapOrder?.toOrderState(): ExternalSwapOrderState = when (this) {
         null -> ExternalSwapOrderState.NotStarted
         ExternalSwapOrder.CreationPending -> ExternalSwapOrderState.CreationPending
+        ExternalSwapOrder.Simulated -> ExternalSwapOrderState.Simulated
         is ExternalSwapOrder.AwaitingDeposit -> ExternalSwapOrderState.Created
         is ExternalSwapOrder.Blocked -> ExternalSwapOrderState.DepositBlocked
         is ExternalSwapOrder.OutsideSwapLimits -> ExternalSwapOrderState.OutsideSwapLimits(payAmount, receiveAmount)

@@ -39,7 +39,7 @@ class NativeAssetHistory(
             add(TransferExtractor().asSource())
 
             if (chain.swap.assetConversionSupported()) {
-                Source.Known.Id.ASSET_CONVERSION_SWAP.asSource()
+                add(Source.Known.Id.ASSET_CONVERSION_SWAP.asSource())
             }
 
             if (chain.swap.hydraDxSupported()) {

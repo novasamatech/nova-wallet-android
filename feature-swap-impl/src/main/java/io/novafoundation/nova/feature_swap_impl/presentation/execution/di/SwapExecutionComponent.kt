@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution.di
 
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.SwapExecutionPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapSession
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
 import androidx.fragment.app.Fragment
 import dagger.BindsInstance
@@ -21,8 +22,9 @@ interface SwapExecutionComponent {
 
         fun create(
             @BindsInstance fragment: Fragment,
-            @BindsInstance payload: SwapExecutionPayload,
+            @BindsInstance payload: SwapOperationPayload,
             @BindsInstance savedState: SwapExecutionSavedState,
+            @BindsInstance session: SwapSession,
         ): SwapExecutionComponent
     }
 

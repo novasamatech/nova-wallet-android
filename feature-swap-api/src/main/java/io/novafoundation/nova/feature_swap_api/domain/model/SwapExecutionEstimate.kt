@@ -3,23 +3,35 @@ package io.novafoundation.nova.feature_swap_api.domain.model
 import io.novafoundation.nova.common.utils.sum
 import kotlin.time.Duration
 
-class SwapExecutionEstimate(
-    val atomicOperationsEstimates: List<Duration>,
-    val additionalBuffer: Duration,
-    internal val terminalTime: ClosedRange<Duration>? = null
-) {
-    fun totalTimeRange(): ClosedRange<Duration>? {
-        val terminal = terminalTime ?: return null
-        val prefix = atomicOperationsEstimates.sum() + additionalBuffer
-        return (prefix + terminal.start)..(prefix + terminal.endInclusive)
+sealed interface SwapExecutionEstimate {
+
+    val atomicOperationsEstimates: List<Duration>
+
+    val additionalBuffer: Duration
+
+    class OnChain(
+        override val atomicOperationsEstimates: List<Duration>,
+        override val additionalBuffer: Duration,
+    ) : SwapExecutionEstimate
+
+    class External(
+        override val atomicOperationsEstimates: List<Duration>,
+        override val additionalBuffer: Duration,
+        val depositTime: Duration?,
+        val providerTime: ClosedRange<Duration>?,
+    ) : SwapExecutionEstimate {
+
+        fun totalTimeRange(): ClosedRange<Duration>? {
+            val range = providerTime ?: return null
+            val prefix = onChainTime()
+            return (prefix + range.start)..(prefix + range.endInclusive)
+        }
     }
-}
 
-fun SwapExecutionEstimate.totalTime(): Duration {
-    return remainingTimeWhenExecuting(stepIndex = 0)
-}
+    fun onChainTime(stepIndex: Int = 0): Duration = atomicOperationsEstimates.drop(stepIndex).sum() + additionalBuffer
 
-fun SwapExecutionEstimate.remainingTimeWhenExecuting(stepIndex: Int): Duration {
-    val remainingTerminal = terminalTime?.endInclusive?.takeIf { stepIndex <= atomicOperationsEstimates.size } ?: Duration.ZERO
-    return atomicOperationsEstimates.drop(stepIndex).sum() + remainingTerminal + additionalBuffer
+    fun remainingTimeWhenExecuting(stepIndex: Int): Duration = when (this) {
+        is OnChain -> onChainTime(stepIndex)
+        is External -> onChainTime(stepIndex) + (depositTime ?: Duration.ZERO)
+    }
 }

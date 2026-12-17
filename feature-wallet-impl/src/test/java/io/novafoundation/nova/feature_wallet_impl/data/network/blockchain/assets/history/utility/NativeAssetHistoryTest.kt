@@ -1,6 +1,8 @@
 package io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.history.utility
 
 import android.util.Log
+import io.novafoundation.nova.common.utils.Modules
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.realtime.substrate.assetConversionSwapAmounts
 import io.novafoundation.nova.common.data.network.runtime.binding.MultiAddress
 import io.novafoundation.nova.common.data.network.runtime.binding.bindMultiAddress
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.realtime.RealtimeHistoryUpdate
@@ -32,7 +34,7 @@ import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockStatic
-import org.mockito.Mockito.`when`
+import io.novafoundation.nova.test_shared.whenever
 
 class NativeAssetHistoryTest {
 
@@ -48,28 +50,71 @@ class NativeAssetHistoryTest {
         MetadataFunction(name, emptyList(), emptyList(), 0 to 0)
     }
 
+    private lateinit var history: NativeAssetHistory
+
     private lateinit var extractor: SubstrateRealtimeOperationFetcher.Extractor
 
     @Before
     fun setUp() = runBlocking {
         val runtimeProvider = mock(RuntimeProvider::class.java)
         val runtime = mock(RuntimeSnapshot::class.java)
-        `when`(chain.id).thenReturn("hub")
-        `when`(chain.swap).thenReturn(emptyList())
-        `when`(chainRegistry.getRuntimeProvider("hub")).thenReturn(runtimeProvider)
-        `when`(runtimeProvider.get()).thenReturn(runtime)
-        `when`(runtime.metadata).thenReturn(metadata)
-        `when`(metadata.modules).thenReturn(mapOf("Balances" to balances))
-        `when`(balances.name).thenReturn("Balances")
-        `when`(balances.calls).thenReturn(calls)
+        whenever(chain.id).thenReturn("hub")
+        whenever(chain.swap).thenReturn(emptyList())
+        whenever(chainRegistry.getRuntimeProvider("hub")).thenReturn(runtimeProvider)
+        whenever(runtimeProvider.get()).thenReturn(runtime)
+        whenever(runtime.metadata).thenReturn(metadata)
+        whenever(metadata.modules).thenReturn(mapOf("Balances" to balances))
+        whenever(balances.name).thenReturn("Balances")
+        whenever(balances.calls).thenReturn(calls)
 
         val fetcherFactory = mock(SubstrateRealtimeOperationFetcher.Factory::class.java)
         val operationsApi = mock(SubQueryOperationsApi::class.java)
         val cursorStorage = mock(TransferCursorStorage::class.java)
         val priceRepository = mock(CoinPriceRepository::class.java)
-        val history = NativeAssetHistory(chainRegistry, fetcherFactory, operationsApi, cursorStorage, priceRepository)
+        history = NativeAssetHistory(
+            chainRegistry = chainRegistry,
+            realtimeOperationFetcherFactory = fetcherFactory,
+            walletOperationsApi = operationsApi,
+            cursorStorage = cursorStorage,
+            coinPriceRepository = priceRepository
+        )
         val source = history.realtimeFetcherSources(chain).single() as SubstrateRealtimeOperationFetcher.Factory.Source.FromExtractor
         extractor = source.extractor
+    }
+
+    @Test
+    fun `native input has an AssetConversion swap extractor when the chain supports it`() {
+        whenever(chain.swap).thenReturn(listOf(Chain.Swap.ASSET_CONVERSION))
+
+        val sources = history.realtimeFetcherSources(chain).filterIsInstance<SubstrateRealtimeOperationFetcher.Factory.Source.Known>()
+
+        assertEquals(SubstrateRealtimeOperationFetcher.Factory.Source.Known.Id.ASSET_CONVERSION_SWAP, sources.single().id)
+    }
+
+    @Test
+    fun `custom fee and refund exchanges are excluded from the actual swap amounts`() {
+        fun event(pallet: String, name: String, amounts: List<Any?>): GenericEvent.Instance {
+            val module = mock(Module::class.java)
+            whenever(module.name).thenReturn(pallet)
+            val event = Event(name = name, index = 0 to 0, arguments = emptyList(), documentation = emptyList())
+            return GenericEvent.Instance(module = module, event = event, arguments = amounts)
+        }
+
+        fun swap(input: Int, output: Int) = event(
+            Modules.ASSET_CONVERSION,
+            "SwapExecuted",
+            listOf(origin, recipient, input.toBigInteger(), output.toBigInteger())
+        )
+
+        val trade = swap(420, 77)
+        val fee = swap(4, 2)
+        val refund = swap(1, 2)
+        val payment = event(Modules.ASSET_TX_PAYMENT, "AssetTxFeePaid", emptyList())
+        val expected = 420.toBigInteger() to 77.toBigInteger()
+        assertEquals(expected, listOf(trade).assetConversionSwapAmounts())
+        assertEquals(expected, listOf(fee, trade, payment).assetConversionSwapAmounts())
+        assertEquals(expected, listOf(fee, trade, refund, payment).assetConversionSwapAmounts())
+        assertEquals(null, listOf(fee, payment).assetConversionSwapAmounts())
     }
 
     @Test
@@ -86,12 +131,12 @@ class NativeAssetHistoryTest {
     @Test
     fun `proxy succeeds but its failed transfer belongs to the proxied account`() = runBlocking {
         val proxy = mock(Module::class.java)
-        `when`(proxy.name).thenReturn("Proxy")
+        whenever(proxy.name).thenReturn("Proxy")
         val system = mock(Module::class.java)
-        `when`(system.name).thenReturn("System")
+        whenever(system.name).thenReturn("System")
         val proxyExecuted = Event("ProxyExecuted", 1 to 0, emptyList(), emptyList())
-        `when`(proxy.events).thenReturn(mapOf("ProxyExecuted" to proxyExecuted))
-        `when`(metadata.modules).thenReturn(mapOf("Balances" to balances, "Proxy" to proxy))
+        whenever(proxy.events).thenReturn(mapOf("ProxyExecuted" to proxyExecuted))
+        whenever(metadata.modules).thenReturn(mapOf("Balances" to balances, "Proxy" to proxy))
         val depositCall = GenericCall.Instance(balances, calls.getValue("transfer_keep_alive"), mapOf("dest" to recipient, "value" to signedAmount))
         val proxyCall = GenericCall.Instance(
             module = proxy,
@@ -125,7 +170,7 @@ class NativeAssetHistoryTest {
     fun `successful transfer uses the amount in its transfer event`() = runBlocking {
         assertNull(extract("transfer_keep_alive", success = true))
         val event = mock(Event::class.java)
-        `when`(event.name).thenReturn("Transfer")
+        whenever(event.name).thenReturn("Transfer")
         val transferredAmount = 80.toBigInteger()
         val transferEvent = GenericEvent.Instance(balances, event, listOf(origin, recipient, transferredAmount))
         val transfer = extract("transfer_keep_alive", success = true, events = listOf(transferEvent)) as RealtimeHistoryUpdate.Type.Transfer

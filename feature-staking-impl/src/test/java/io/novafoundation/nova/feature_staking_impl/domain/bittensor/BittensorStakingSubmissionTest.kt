@@ -7,6 +7,7 @@ import io.novafoundation.nova.feature_staking_impl.data.bittensor.BittensorPosit
 import io.novafoundation.nova.common.address.AccountIdKey
 import io.novafoundation.nova.common.data.network.runtime.binding.DispatchError
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.TransactionOrigin
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.extrinsic.FormExtrinsicWithOrigin
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicDispatch
@@ -543,6 +544,7 @@ class BittensorStakingSubmissionTest(private val stakingType: StakingType) {
             chain: Chain,
             origin: TransactionOrigin,
             submissionOptions: ExtrinsicService.SubmissionOptions,
+            submissionCallbacks: ExtrinsicSubmissionCallbacks?,
             formExtrinsic: FormExtrinsicWithOrigin
         ): Result<Flow<ExtrinsicWatchResult<ExtrinsicStatus>>> {
             submissions++

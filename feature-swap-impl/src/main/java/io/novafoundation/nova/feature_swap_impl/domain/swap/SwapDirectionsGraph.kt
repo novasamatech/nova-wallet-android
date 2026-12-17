@@ -2,7 +2,6 @@ package io.novafoundation.nova.feature_swap_impl.domain.swap
 
 import io.novafoundation.nova.feature_swap_api.domain.model.OnChainSwapEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
-import kotlinx.coroutines.flow.map
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.common.view.input.DecimalInputConstraints
@@ -161,33 +160,32 @@ internal fun combineSwapDirections(
         }
 }
 
-internal fun AssetExchange.External.inputConstraintsForPair(
+internal suspend fun AssetExchange.External.inputConstraintsForPair(
     pay: Chain.Asset?,
-    receive: Chain.Asset?,
-    load: suspend () -> List<SwapGraphEdge>,
-): Flow<SwapAmountInputConstraints> {
-    if (receive == null || !supportsDestination(receive.fullId)) return flowOf(SwapAmountInputConstraints())
+    receive: Chain.Asset,
+    graph: SwapGraph,
+    filter: EdgeVisitFilter<SwapGraphEdge>,
+): SwapAmountInputConstraints {
+    val incoming = graph.allEdges().filter { it.exchangeType == exchangeType && it.to == receive.fullId }
+    if (incoming.isEmpty()) return SwapAmountInputConstraints()
+    if (pay == null) return SwapAmountInputConstraints(receive = amountInputConstraints(receive))
 
-    val receiveLimit = amountInputConstraints(receive)
-    if (pay == null) return flowOf(SwapAmountInputConstraints(receive = receiveLimit))
+    // A stricter provider limit must not prevent the first quote for an on-chain alternative.
+    val onChain = graph.findAllPossibleDestinations(pay.fullId, filter.forRoutes(RouteScope.OnChain))
+    if (receive.fullId in onChain) return SwapAmountInputConstraints()
 
-    val directPayLimit = amountInputConstraints(pay)
-    return loadExternalDirections(load).map { directions ->
-        val payLimit = when (directions) {
-            is ExtendedLoadingState.Loaded -> {
-                val direct = directions.data.any { it.from == pay.fullId && it.to == receive.fullId }
-                if (direct) directPayLimit else DecimalInputConstraints.FractionOnly(pay.precision.value)
-            }
-            // Until the catalogue resolves, accept amounts valid for a direct deposit as well.
-            ExtendedLoadingState.Loading, is ExtendedLoadingState.Error -> directPayLimit
-        }
-        SwapAmountInputConstraints(payLimit, receiveLimit)
+    val payLimit = when {
+        incoming.any { it.from == pay.fullId } -> amountInputConstraints(pay)
+        incoming.any { it.from in onChain } -> DecimalInputConstraints.FractionOnly(pay.precision.value)
+        else -> return SwapAmountInputConstraints()
     }
+    return SwapAmountInputConstraints(pay = payLimit, receive = amountInputConstraints(receive))
 }
 
 internal fun SwapAmountInputConstraints.forQuotedRoute(quote: SwapQuote?): SwapAmountInputConstraints {
-    if (pay !is DecimalInputConstraints.Bounded || quote == null) return this
+    if (quote == null) return this
+    if (!quote.hasExternalStep) return SwapAmountInputConstraints()
 
     val first = quote.quotedPath.path.first().edge
-    return if (first is OnChainSwapEdge) copy(pay = DecimalInputConstraints.FractionOnly(quote.amountIn.chainAsset.precision.value)) else this
+    return if (first is OnChainSwapEdge) copy(pay = DecimalInputConstraints.FractionOnly(quote.assetIn.precision.value)) else this
 }

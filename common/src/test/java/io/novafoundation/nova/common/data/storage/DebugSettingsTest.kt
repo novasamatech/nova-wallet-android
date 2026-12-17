@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.RETURNS_DEFAULTS
@@ -13,6 +14,8 @@ class DebugSettingsTest {
 
     private val values = mutableMapOf<String, MutableStateFlow<Boolean>>()
 
+    private val stringValues = mutableMapOf<String, MutableStateFlow<String?>>()
+
     private val preferences = mock(Preferences::class.java) { invocation ->
         when (invocation.method.name) {
             "getBoolean" -> values.getOrPut(invocation.getArgument(0)) { MutableStateFlow(false) }.value
@@ -21,11 +24,43 @@ class DebugSettingsTest {
                 values.getOrPut(invocation.getArgument(0)) { MutableStateFlow(false) }.value = invocation.getArgument(1)
                 null
             }
+            "getString" -> stringValues.getOrPut(invocation.getArgument(0)) { MutableStateFlow(null) }.value
+            "stringFlow" -> stringValues.getOrPut(invocation.getArgument(0)) { MutableStateFlow(null) }
+            "putString" -> {
+                stringValues.getOrPut(invocation.getArgument(0)) { MutableStateFlow(null) }.value = invocation.getArgument(1)
+                null
+            }
             else -> RETURNS_DEFAULTS.answer(invocation)
         }
     }
 
     private val settings = DebugSettings(preferences)
+
+    @Test
+    fun `ChangeNOW simulation is opt in persistent and reversible`() = runBlocking {
+        assertEquals(ChangeNowSimulation.DISABLED, settings.changeNowSimulation())
+        assertEquals(ChangeNowSimulation.DISABLED, settings.observeChangeNowSimulation().first())
+
+        settings.setChangeNowSimulation(ChangeNowSimulation.REFUNDED)
+        val reopened = DebugSettings(preferences)
+        assertEquals(ChangeNowSimulation.REFUNDED, reopened.changeNowSimulation())
+        assertEquals(ChangeNowSimulation.REFUNDED, reopened.observeChangeNowSimulation().first())
+
+        reopened.setChangeNowSimulation(ChangeNowSimulation.DISABLED)
+        assertEquals(ChangeNowSimulation.DISABLED, settings.changeNowSimulation())
+        assertEquals(ChangeNowSimulation.DISABLED, settings.observeChangeNowSimulation().first())
+        assertFalse(settings.bittensorClaimEnabled())
+        assertFalse(settings.nodeLogsDisabled())
+    }
+
+    @Test
+    fun `unknown saved ChangeNOW scenario disables simulation`() = runBlocking {
+        settings.setChangeNowSimulation(ChangeNowSimulation.COMPLETED)
+        stringValues.values.single().value = "REMOVED_SCENARIO"
+
+        assertEquals(ChangeNowSimulation.DISABLED, settings.changeNowSimulation())
+        assertEquals(ChangeNowSimulation.DISABLED, settings.observeChangeNowSimulation().first())
+    }
 
     @Test
     fun `node logging toggle is persistent reversible and independent from claim`() {

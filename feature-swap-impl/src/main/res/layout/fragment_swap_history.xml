@@ -3,15 +3,52 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/secondary_screen_background">
+    android:background="@drawable/bg_swap_screen">
 
     <io.novafoundation.nova.common.view.Toolbar
         android:id="@+id/swapHistoryToolbar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         app:dividerVisible="false"
+        app:contentBackground="@android:color/transparent"
         app:layout_constraintTop_toTopOf="parent"
         app:titleText="@string/history_v1.9.0" />
+
+    <FrameLayout
+        android:id="@+id/swapHistoryFilters"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_marginEnd="16dp"
+        android:clickable="true"
+        android:contentDescription="@string/common_filters"
+        android:focusable="true"
+        app:layout_constraintBottom_toBottomOf="@id/swapHistoryToolbar"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="@id/swapHistoryToolbar">
+
+        <ImageView
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_gravity="end|center_vertical"
+            android:background="@drawable/bg_chip_circle_ripple"
+            android:duplicateParentState="true"
+            android:importantForAccessibility="no"
+            android:padding="11dp"
+            android:src="@drawable/ic_filter"
+            app:tint="@color/icon_primary" />
+
+        <View
+            android:id="@+id/swapHistoryFiltersDot"
+            android:layout_width="14dp"
+            android:layout_height="14dp"
+            android:layout_gravity="end|top"
+            android:layout_marginTop="3dp"
+            android:layout_marginEnd="1dp"
+            android:background="@drawable/bg_swap_history_dot"
+            android:importantForAccessibility="no"
+            android:visibility="gone" />
+
+    </FrameLayout>
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/swapHistoryList"
@@ -31,12 +68,14 @@
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="16dp"
         android:text="@string/swap_history_empty"
+        android:textAppearance="@style/TextAppearance.NovaFoundation.Regular.Footnote.Secondary"
         android:visibility="gone"
-        app:image="@drawable/ic_swap_history"
+        app:image="@drawable/ic_placeholder"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/swapHistoryToolbar"
+        app:layout_constraintVertical_bias="0.3"
         app:placeholderBackgroundStyle="no_background"
         app:showButton="false" />
 

@@ -6,6 +6,8 @@ sealed interface ExternalSwapOrder {
 
     data object CreationPending : ExternalSwapOrder
 
+    data object Simulated : ExternalSwapOrder
+
     sealed interface Created : ExternalSwapOrder {
 
         val orderId: String

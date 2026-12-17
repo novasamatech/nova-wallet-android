@@ -353,12 +353,8 @@ class Navigator(
     }
 
     override fun openSwapDetail(swap: OperationParcelizeModel.Swap) {
-        openSwapDetail(SwapDetailPayload.Indexed(swap))
-    }
-
-    fun openSwapDetail(payload: SwapDetailPayload) {
         navigationBuilder().action(R.id.open_swap_detail)
-            .setArgs(SwapDetailFragment.createPayload(payload))
+            .setArgs(SwapDetailFragment.createPayload(SwapDetailPayload(swap)))
             .navigateInFirstAttachedContext()
     }
 

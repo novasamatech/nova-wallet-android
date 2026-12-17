@@ -1,11 +1,65 @@
 package io.novafoundation.nova.common.utils
 
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KotlinExtTest {
+
+    @Test
+    fun `runCatchingCancellable preserves values and ordinary failures`() = runBlocking {
+        val failure = IOException()
+        val result = runCatchingCancellable {
+            yield()
+            "loaded"
+        }
+
+        assertEquals("loaded", result.getOrThrow())
+        assertSame(failure, runCatchingCancellable { throw failure }.exceptionOrNull())
+    }
+
+    @Test
+    fun `runCatchingCancellable propagates cancellation even in an active job`() = runBlocking {
+        val cancellation = CancellationException("Stopped")
+
+        val result = runCatching { runCatchingCancellable { throw cancellation } }
+
+        assertSame(cancellation, result.exceptionOrNull())
+    }
+
+    @Test
+    fun `cancelled transport cannot trigger failure recovery`() = runBlocking {
+        var recovered = false
+
+        val result = runCatching {
+            coroutineScope {
+                runCatchingCancellable {
+                    cancel()
+                    throw IOException()
+                }.onFailure { recovered = true }
+            }
+        }
+
+        assertTrue(result.exceptionOrNull() is CancellationException)
+        assertFalse(recovered)
+    }
+
+    @Test
+    fun `runCatchingCancellable does not swallow errors`() = runBlocking {
+        val failure = AssertionError()
+
+        val result = runCatching { runCatchingCancellable { throw failure } }
+
+        assertSame(failure, result.exceptionOrNull())
+    }
 
     @Test
     fun `integerDigits counts integer part regardless of sign scale or exponent`() {

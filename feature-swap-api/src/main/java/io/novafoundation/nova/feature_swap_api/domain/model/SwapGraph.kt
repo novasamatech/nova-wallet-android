@@ -14,8 +14,8 @@ interface SwapGraphEdge : QuotableEdge {
 
     val restrictionKind: StateFlow<SwapRestrictionKind> get() = unrestricted
 
-    /** Stable exchange identifier used to restore a reviewed route from navigation arguments. */
-    val exchangeId: String
+    /** Exchange implementation used to restore a reviewed route from navigation arguments. */
+    val exchangeType: SwapExchangeType
 
     suspend fun beginOperation(args: AtomicSwapOperationArgs): AtomicSwapOperation
 

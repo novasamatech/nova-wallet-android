@@ -10,25 +10,11 @@ import io.novafoundation.nova.common.utils.images.Icon
 import io.novafoundation.nova.common.utils.images.setIcon
 import io.novafoundation.nova.common.utils.inflater
 import io.novafoundation.nova.feature_swap_impl.databinding.ViewTokenAmountBinding
-import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.formatPlanks
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 
 class TokenAmountModel(
     val amount: String,
-    val tokenIcon: Icon
-) {
-
-    companion object {
-
-        fun from(chainAsset: Chain.Asset, assetIcon: Icon, amount: Balance): TokenAmountModel {
-            return TokenAmountModel(
-                amount = amount.formatPlanks(chainAsset),
-                tokenIcon = assetIcon
-            )
-        }
-    }
-}
+    val tokenIcon: Icon,
+)
 
 class TokenAmountView @JvmOverloads constructor(
     context: Context,

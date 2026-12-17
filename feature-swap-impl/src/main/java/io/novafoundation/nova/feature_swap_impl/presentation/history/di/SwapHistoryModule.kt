@@ -11,6 +11,8 @@ import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
 import io.novafoundation.nova.common.mixin.retry.RetryMixin
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryInteractor
+import io.novafoundation.nova.feature_swap_impl.data.SwapHistoryPriceSource
+import io.novafoundation.nova.feature_swap_impl.presentation.history.filters.SwapHistoryFiltersCommunicator
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.history.SwapHistoryFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.history.SwapHistoryViewModel
@@ -25,12 +27,23 @@ class SwapHistoryModule {
     fun provideViewModel(
         selectedAccountUseCase: SelectedAccountUseCase,
         router: SwapRouter,
-        interactor: SwapHistoryInteractor,
+        historyInteractor: SwapHistoryInteractor,
         chainRegistry: ChainRegistry,
-        formatter: SwapHistoryFormatter,
+        historyFormatter: SwapHistoryFormatter,
+        priceSource: SwapHistoryPriceSource,
+        filtersCommunicator: SwapHistoryFiltersCommunicator,
         retryMixinFactory: RetryMixin.Factory,
     ): ViewModel {
-        return SwapHistoryViewModel(selectedAccountUseCase, router, retryMixinFactory, interactor, chainRegistry, formatter)
+        return SwapHistoryViewModel(
+            selectedAccountUseCase = selectedAccountUseCase,
+            router = router,
+            retryMixinFactory = retryMixinFactory,
+            historyInteractor = historyInteractor,
+            chainRegistry = chainRegistry,
+            historyFormatter = historyFormatter,
+            priceSource = priceSource,
+            filtersCommunicator = filtersCommunicator,
+        )
     }
 
     @Provides

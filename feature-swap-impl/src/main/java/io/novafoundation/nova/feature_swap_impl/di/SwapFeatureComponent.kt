@@ -17,7 +17,10 @@ import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.di.SwapConfirmationComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.di.SwapExecutionComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.fee.di.SwapFeeComponent
+import io.novafoundation.nova.feature_swap_impl.presentation.history.filters.SwapHistoryFiltersCommunicator
+import io.novafoundation.nova.feature_swap_impl.presentation.history.filters.di.SwapHistoryFiltersComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.history.di.SwapHistoryComponent
+import io.novafoundation.nova.feature_swap_impl.presentation.history.details.di.SwapHistoryDetailsComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.main.di.SwapMainSettingsComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.options.di.SwapOptionsComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.route.di.SwapRouteComponent
@@ -48,7 +51,11 @@ interface SwapFeatureComponent : SwapFeatureApi {
 
     fun swapFee(): SwapFeeComponent.Factory
 
+    fun swapHistoryFilters(): SwapHistoryFiltersComponent.Factory
+
     fun swapHistory(): SwapHistoryComponent.Factory
+
+    fun swapHistoryDetails(): SwapHistoryDetailsComponent.Factory
 
     fun swapExecution(): SwapExecutionComponent.Factory
 
@@ -58,6 +65,7 @@ interface SwapFeatureComponent : SwapFeatureApi {
         fun create(
             deps: SwapFeatureDependencies,
             @BindsInstance router: SwapRouter,
+            @BindsInstance swapHistoryFiltersCommunicator: SwapHistoryFiltersCommunicator,
             @BindsInstance slippageSettingsCommunicator: SlippageSettingsCommunicator,
             @BindsInstance swapTokenSelectionCommunicator: SwapTokenSelectionCommunicator,
         ): SwapFeatureComponent

@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmissionResult
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionCorrection
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperationSubmissionArgs
@@ -18,7 +19,7 @@ import io.novafoundation.nova.common.utils.graph.Path
 import io.novafoundation.nova.common.utils.graph.WeightedEdge
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerASwapPair
-import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerATaoCatalogue
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerACatalogue
 import io.novafoundation.nova.feature_swap_api.domain.model.ReQuoteTrigger
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.QuotableEdge
@@ -41,7 +42,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import javax.inject.Inject
 
 class ExchangerAAssetExchange @Inject internal constructor(
-    private val catalogue: ExchangerATaoCatalogue,
+    private val catalogue: ExchangerACatalogue,
     private val quotes: ExchangerAQuoteRepository,
     private val constraints: ExchangerAAmountConstraints,
     private val source: ExchangerASource,
@@ -49,13 +50,10 @@ class ExchangerAAssetExchange @Inject internal constructor(
 ) : AssetExchange.External {
 
     companion object {
-        internal const val EXCHANGE_ID = "exchanger-a"
         internal const val DISPLAY_NAME = "ChangeNOW"
     }
 
-    override val exchangeId = EXCHANGE_ID
-
-    override fun supportsDestination(asset: FullChainAssetId) = asset == ExchangerATaoCatalogue.receiveAsset
+    override val exchangeType = SwapExchangeType.EXCHANGER_A
 
     override fun amountInputConstraints(asset: Chain.Asset) = constraints.forAsset(asset)
 
@@ -95,7 +93,7 @@ class ExchangerAAssetExchange @Inject internal constructor(
 
         override val restrictionKind: StateFlow<SwapRestrictionKind> = restriction
 
-        override val exchangeId = this@ExchangerAAssetExchange.exchangeId
+        override val exchangeType = this@ExchangerAAssetExchange.exchangeType
         override val from = pair.assetIn.fullId
         override val to = pair.assetOut.fullId
         override val isTerminal = true
@@ -116,11 +114,10 @@ class ExchangerAAssetExchange @Inject internal constructor(
 
             override suspend fun requiredAmountInToGetAmountOut(extraOutAmount: Balance) = quote(extraOutAmount, SwapDirection.SPECIFIED_OUT)
 
-            // TODO(NW-2529): Submit a mixed route deposit once this operation receives its confirmed order attempt.
+            // Quotes and fees use the graph. Only ExternalSwapOrderInteractor can submit a confirmed deposit.
             override suspend fun submit(args: AtomicSwapOperationSubmissionArgs): Result<SwapSubmissionResult> =
                 Result.failure(UnsupportedOperationException("Deposit submission requires a confirmed order"))
 
-            // TODO(NW-2529): Track the confirmed deposit when mixed routes use the shared executor.
             override suspend fun execute(args: AtomicSwapOperationSubmissionArgs): Result<SwapExecutionCorrection> =
                 Result.failure(UnsupportedOperationException("Deposit execution requires a confirmed order"))
 
@@ -169,8 +166,20 @@ class ExchangerAAssetExchange @Inject internal constructor(
                     ExchangerAQuoteResult.OutOfRange.Reason.ABOVE_MAXIMUM -> QuoteProviderException.DepositLimit.AboveMaximum(pair.assetIn, result.limits.max)
                 }
                 is ExchangerAQuoteResult.Quote -> when (direction) {
-                    SwapDirection.SPECIFIED_IN -> QuotedAmounts(result.amountIn.amount, result.amountOut.amount, result.executionTime)
-                    SwapDirection.SPECIFIED_OUT -> QuotedAmounts(result.amountOut.amount, result.amountIn.amount, result.executionTime)
+                    SwapDirection.SPECIFIED_IN -> QuotedAmounts(
+                        specified = result.amountIn.amount,
+                        counterpart = result.amountOut.amount,
+                        executionTime = result.executionTime,
+                        simulation = result.simulation,
+                        providerWarning = result.warning,
+                    )
+                    SwapDirection.SPECIFIED_OUT -> QuotedAmounts(
+                        specified = result.amountOut.amount,
+                        counterpart = result.amountIn.amount,
+                        executionTime = result.executionTime,
+                        simulation = result.simulation,
+                        providerWarning = result.warning,
+                    )
                 }
             }
         }

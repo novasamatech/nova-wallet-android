@@ -1,41 +1,39 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
-import io.novafoundation.nova.common.presentation.AssetIconProvider
-import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStagesFormatter
+import io.novafoundation.nova.common.utils.isPositive
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.AmountFormatter
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatAmountToAmountModel
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.TokenConfig
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.AmountConfig
-import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountSign
 import io.novafoundation.nova.common.resources.ResourceManager
-import io.novafoundation.nova.feature_account_api.data.mappers.mapChainToUi
-import io.novafoundation.nova.feature_account_api.presenatation.chain.getAssetIconOrFallback
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionEstimate
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.executionEstimate
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapStartPayload
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
+import io.novafoundation.nova.feature_swap_impl.domain.history.repeatParams
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.Status
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SwapExecutionTimeFormatter
-import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteModel
-import io.novafoundation.nova.feature_swap_impl.presentation.common.route.toRouteStop
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Content
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Stage
-import io.novafoundation.nova.feature_wallet_api.domain.model.amountFromPlanks
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
+import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatToken
-import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountModel
-import io.novafoundation.nova.feature_wallet_api.presentation.model.fullChainAssetId
-import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetView
-import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetsView
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
-import io.novafoundation.nova.runtime.multiNetwork.asset
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
-import io.novafoundation.nova.runtime.multiNetwork.chainWithAsset
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapProgressModel
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryPay
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryReceive
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
+import io.novafoundation.nova.feature_swap_impl.domain.history.route
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.route.toRouteModel
+import io.novafoundation.nova.runtime.multiNetwork.chainsById
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionOutcome
+import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountSign
 import java.math.BigDecimal
 import java.math.MathContext
 import javax.inject.Inject
@@ -43,76 +41,115 @@ import kotlin.time.Duration.Companion.milliseconds
 
 internal class ExternalSwapExecutionFormatter @Inject constructor(
     private val chainRegistry: ChainRegistry,
-    private val assetIconProvider: AssetIconProvider,
+    private val assetsFormatter: SwapRecordAssetsFormatter,
+    private val completedOperationsFormatter: SwapCompletedOperationsFormatter,
+    private val stagesFormatter: SwapStagesFormatter,
     private val tokenRepository: TokenRepository,
-    private val amountFormatter: AmountFormatter,
     private val tokenFormatter: TokenFormatter,
     private val swapRateFormatter: SwapRateFormatter,
     private val executionTimeFormatter: SwapExecutionTimeFormatter,
     private val resourceManager: ResourceManager,
+    private val recipientFormatter: SwapExecutionRecipientFormatter,
+    private val feeFormatter: SwapFeeFormatter,
 ) {
 
-    suspend fun format(execution: ExternalSwapExecution, operation: SwapOperationPayload, depositMillisRemaining: Long?): ExternalSwapExecutionModel {
-        val (payChain, payAsset) = chainRegistry.chainWithAsset(execution.payAsset)
-        val (receiveChain, receiveAsset) = chainRegistry.chainWithAsset(execution.receiveAsset)
-        val paid = execution.actualPayAmount ?: execution.payAmount
-        val paidOut = when (execution.status) {
-            Status.COMPLETED, Status.FAILED, Status.REFUNDED, Status.EXPIRED, Status.DEPOSIT_FAILED, Status.DEPOSIT_BLOCKED -> execution.actualReceiveAmount
-            Status.CONFIRMING, Status.EXCHANGING, Status.AWAITING_DEPOSIT, Status.ON_HOLD, Status.UNKNOWN -> execution.expectedReceiveAmount
-        }
-        val fee = operation.fee.segments.first().submissionFee
-        val feeAsset = chainRegistry.asset(fee.asset.fullChainAssetId)
+    suspend fun format(
+        progress: SwapExecutionProgress.Order,
+        operation: SwapOperationPayload,
+        depositMillisRemaining: Long?,
+    ): ExternalSwapExecutionModel {
+        val record = progress.record
+        val execution = progress.execution
+        val chains = chainRegistry.chainsById()
+        val input = record.steps.first().assetIn.chainAsset
+        val output = record.steps.last().assetOut.chainAsset
+        val deposit = record.steps.last().assetIn.chainAsset
         val quote = operation.quote
-        val range = quote.route.lastOrNull()?.executionTime
-        val estimate = quote.executionMillis?.let { durations ->
-            SwapExecutionEstimate(
-                atomicOperationsEstimates = durations.map { it.milliseconds },
-                additionalBuffer = quote.executionBufferMillis.milliseconds,
-                terminalTime = range?.let { it.minMillis.milliseconds..it.maxMillis.milliseconds },
-            )
+        val executionTime = executionTimeFormatter.format(quote.executionEstimate())
+        val pay = record.pay
+        val receive = record.receive
+        val executedRate = if (pay is SwapHistoryPay.Paid && receive is SwapHistoryReceive.Received) {
+            rate(pay.amount, receive.amount, input, output, isEstimate = false)
+        } else {
+            null
         }
-        val executionTime = executionTimeFormatter.format(estimate)
-        val quotedRate = receiveAsset.amountFromPlanks(quote.amountOut).divide(payAsset.amountFromPlanks(quote.amountIn), MathContext.DECIMAL128)
-        val executedRate = execution.actualReceiveAmount?.takeIf { execution.status == Status.COMPLETED && paid.signum() > 0 }?.let {
-            swapRateFormatter.format(it.divide(paid, MathContext.DECIMAL128), payAsset, receiveAsset)
+        val estimatedRate = if (receive is SwapHistoryReceive.Estimated) {
+            rate(pay.amount, receive.amount, input, output, isEstimate = true)
+        } else {
+            rate(record.amountIn, record.estimatedAmountOut, input, output, isEstimate = true)
+        }
+        val depositSymbol = deposit?.symbol
+        val unknown = resourceManager.getString(R.string.swap_history_unknown_token)
+        fun depositAmount(amount: BigDecimal): String {
+            return depositSymbol?.let { tokenFormatter.formatToken(amount, it).toString() } ?: unknown
+        }
+
+        val content = formatContent(
+            order = execution,
+            pay = depositAmount(execution.payAmount),
+            receiveSymbol = output?.symbol?.value ?: unknown,
+            refund = execution.refundAmount?.takeIf { it.isPositive }?.let(::depositAmount),
+            executionTime = executionTime,
+            depositMillis = depositMillisRemaining,
+            recoveryAction = progress.recoveryAction(),
+            showResultStages = record.steps.any { it is SwapHistoryStep.OnChain },
+        )
+        val recipient = if (content is Content.Running) {
+            recipientFormatter.format(
+                metaAccountId = record.id.metaAccountId,
+                address = execution.payoutAddress,
+                chain = chains[execution.receiveAsset.chainId],
+            )
+        } else {
+            null
+        }
+
+        val start = operation.start
+        val feeSubtitle = if (start is SwapStartPayload.Continue && start.firstStep > 0) {
+            resourceManager.getString(R.string.swap_execution_resumed_fees)
+        } else {
+            null
         }
 
         return ExternalSwapExecutionModel(
-            assets = SwapAssetsView.Model(
-                assetCard(payChain, payAsset, paid),
-                assetCard(receiveChain, receiveAsset, paidOut, completed = execution.status == Status.COMPLETED)
+            assets = assetsFormatter.format(
+                record = record,
+                chains = chains,
+                payToken = input?.let { tokenRepository.getTokenOrNull(it) },
+                receiveToken = output?.let { tokenRepository.getTokenOrNull(it) },
+                receivedSign = AmountSign.NONE,
             ),
-            rate = swapRateFormatter.format(quotedRate, payAsset, receiveAsset),
+            rate = estimatedRate ?: "—",
             executedRate = executedRate,
-            route = SwapRouteModel(listOf(payChain.toRouteStop(), SwapRouteModel.Stop(ExchangerAAssetExchange.DISPLAY_NAME), receiveChain.toRouteStop())),
-            fee = tokenFormatter.formatToken(fee.amount, feeAsset),
-            recipient = execution.payoutAddress,
+            route = record.steps.route().toRouteModel(chains),
+            fee = FeeDisplay(
+                title = feeFormatter.formatConfirmedFee(operation.fee, chains),
+                subtitle = feeSubtitle,
+            ),
+            recipient = recipient,
             executionTime = executionTime,
             exchangeId = execution.orderId,
-            content = formatContent(
-                order = execution,
-                pay = tokenFormatter.formatToken(execution.payAmount, payAsset.symbol).toString(),
-                receiveSymbol = receiveAsset.symbol.value,
-                refund = execution.refundAmount?.let { tokenFormatter.formatToken(it, payAsset.symbol).toString() },
-                executionTime = executionTime,
-                depositMillis = depositMillisRemaining,
-            ),
+            content = content,
+            depositTransaction = if (execution.isSimulated) null else execution.signedHash ?: execution.depositTxHash,
+            providerDepositTransaction = execution.depositTxHash?.takeIf {
+                !execution.isSimulated && execution.signedHash != null && it != execution.signedHash
+            },
+            repeat = record.repeatParams(),
+            completedOperations = completedOperationsFormatter.format(record, chains),
+            trackingUnavailable = record.isTrackingUnavailable,
+            isSimulated = execution.isSimulated,
         )
     }
 
-    private suspend fun assetCard(chain: Chain, asset: Chain.Asset, amount: BigDecimal?, completed: Boolean = false): SwapAssetView.Model {
-        val amountModel = if (amount == null) {
-            AmountModel("— ${asset.symbol.value}", null)
-        } else {
-            val token = tokenRepository.getTokenOrNull(asset)
-            val sign = if (completed) AmountSign.POSITIVE else AmountSign.NONE
-            if (token == null) {
-                AmountModel(tokenFormatter.formatToken(amount, asset.symbol, TokenConfig(tokenAmountSign = sign)), null)
-            } else {
-                amountFormatter.formatAmountToAmountModel(amount, token, AmountConfig(includeZeroFiat = false, tokenAmountSign = sign, estimatedFiat = true))
-            }
-        }
-        return SwapAssetView.Model(assetIconProvider.getAssetIconOrFallback(asset), amountModel, mapChainToUi(chain))
+    private fun SwapExecutionProgress.Order.recoveryAction(): Action.ShowHistory? {
+        val expiredWithUnknownDeposit = execution.status == Status.EXPIRED && execution.signedHash != null && !execution.hasProviderDeposit
+        val lostTracking = execution.hasProviderDeposit && (record.isTrackingUnavailable || execution.status == Status.UNKNOWN)
+        return if (record.needsTrackingRecovery || expiredWithUnknownDeposit || lostTracking) Action.ShowHistory(record.id) else null
+    }
+
+    private fun rate(pay: BigDecimal, receive: BigDecimal, input: Chain.Asset?, output: Chain.Asset?, isEstimate: Boolean): String? {
+        if (input == null || output == null || !pay.isPositive) return null
+        return swapRateFormatter.format(receive.divide(pay, MathContext.DECIMAL128), input, output, isEstimate = isEstimate)
     }
 
     internal fun formatContent(
@@ -122,61 +159,99 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
         refund: String?,
         executionTime: String?,
         depositMillis: Long?,
+        recoveryAction: Action.ShowHistory? = null,
+        showResultStages: Boolean = false,
     ): Content {
         val date = order.updatedAt?.let { resourceManager.formatDateTime(it.time) }
-        fun result(title: Int, message: String?, action: Action, transaction: String? = null): Content.Result =
-            Content.Result(resourceManager.getString(title), date, message, action, transaction)
+        fun result(outcome: SwapExecutionOutcome, message: String?, action: Action, transaction: String? = null): Content.Result {
+            val resultMessage = if (order.isSimulated) {
+                listOfNotNull(message, resourceManager.getString(R.string.swap_simulation_repeat_notice)).joinToString("\n\n")
+            } else {
+                message
+            }
+            val resultAction = if (order.isSimulated && action == Action.ContactSupport) Action.Close else action
+            return Content.Result(
+                outcome = outcome,
+                date = date,
+                message = resultMessage,
+                action = resultAction,
+                transaction = transaction.takeUnless { order.isSimulated },
+                historyAction = recoveryAction.takeIf { outcome == SwapExecutionOutcome.ON_HOLD },
+                stages = if (showResultStages) stagesFormatter.format(order, refund) else emptyList(),
+            )
+        }
 
-        return when (order.status) {
+        return when (order.progressStatus) {
             Status.AWAITING_DEPOSIT -> Content.Running(
-                Stage.DEPOSIT,
-                resourceManager.getString(R.string.swap_execution_operations_progress, 1, 3),
-                resourceManager.getString(R.string.swap_execution_progress_transfer_label, pay, ExchangerAAssetExchange.DISPLAY_NAME),
-                depositMillis?.milliseconds,
-                stages(0),
+                stage = Stage.DEPOSIT,
+                progress = resourceManager.getString(R.string.swap_execution_operations_progress, 1, 3),
+                message = stagesFormatter.depositMessage(order, pay),
+                countdown = depositMillis?.takeIf { it > 0 && !order.isSimulated }?.milliseconds,
+                stages = stagesFormatter.format(order),
+                canClose = order.isSimulated,
+                action = recoveryAction,
             )
             Status.CONFIRMING, Status.EXCHANGING -> {
-                val confirming = order.status == Status.CONFIRMING
-                val stage = if (confirming) Stage.CONFIRMATION else Stage.PAYOUT
+                val confirming = order.progressStatus == Status.CONFIRMING
+                val activeStage = if (confirming) Stage.CONFIRMATION else Stage.PAYOUT
                 val progress = resourceManager.getString(R.string.swap_execution_operations_progress, if (confirming) 2 else 3, 3)
                 val label = if (!confirming && executionTime != null) "$progress · $executionTime" else progress
                 val stageLabel = if (confirming) R.string.swap_external_confirmation_stage else R.string.swap_external_payout_stage
-                Content.Running(stage, label, resourceManager.getString(stageLabel), null, stages(if (confirming) 1 else 2))
+                Content.Running(
+                    stage = activeStage,
+                    progress = label,
+                    message = resourceManager.getString(stageLabel),
+                    countdown = null,
+                    stages = stagesFormatter.format(order),
+                    action = recoveryAction,
+                )
             }
             Status.UNKNOWN -> Content.Running(
-                Stage.UNKNOWN,
-                resourceManager.getString(R.string.swap_execution_unknown_title),
-                resourceManager.getString(R.string.swap_order_deposit_unknown),
-                null,
-                emptyList()
+                stage = Stage.UNKNOWN,
+                progress = resourceManager.getString(R.string.swap_execution_unknown_title),
+                message = resourceManager.getString(
+                    if (order.hasProviderDeposit) R.string.swap_order_deposit_submitted else R.string.swap_order_deposit_unknown
+                ),
+                countdown = null,
+                stages = stagesFormatter.format(order),
+                canClose = order.hasProviderDeposit,
+                action = recoveryAction,
             )
             Status.COMPLETED -> result(
-                R.string.common_completed,
+                SwapExecutionOutcome.COMPLETED,
                 null,
                 Action.ViewToken(resourceManager.getString(R.string.swap_external_view_token, receiveSymbol))
             )
-            Status.DEPOSIT_BLOCKED -> result(R.string.swap_history_deposit_blocked, null, Action.ContactSupport)
-            Status.DEPOSIT_FAILED -> result(
-                R.string.common_failed,
-                resourceManager.getString(R.string.swap_external_deposit_failed, pay),
-                Action.Retry,
-                order.signedHash
+            Status.DEPOSIT_BLOCKED -> result(
+                SwapExecutionOutcome.DEPOSIT_BLOCKED,
+                resourceManager.getString(R.string.swap_order_deposit_blocked),
+                Action.ContactSupport
             )
+            Status.DEPOSIT_FAILED -> {
+                val reason = if (order.signedHash == null) R.string.swap_external_deposit_failed else R.string.swap_external_deposit_rejected
+                result(SwapExecutionOutcome.FAILED, resourceManager.getString(reason, pay), Action.Retry, order.signedHash)
+            }
             Status.REFUNDED -> {
                 val message = refund?.let { resourceManager.getString(R.string.swap_external_refunded_amount, it) }
-                result(R.string.swap_external_refunded, message, Action.Retry, order.refundTxHash)
+                    ?: resourceManager.getString(R.string.swap_external_refund_pending_amount)
+                result(SwapExecutionOutcome.REFUNDED, message, Action.Retry, order.refundTxHash)
             }
-            Status.EXPIRED -> result(R.string.common_expired, resourceManager.getString(R.string.swap_external_expired_message), Action.Retry)
-            Status.FAILED -> result(R.string.common_failed, resourceManager.getString(R.string.swap_external_failed_message), Action.ContactSupport)
-            Status.ON_HOLD -> result(R.string.common_failed, resourceManager.getString(R.string.swap_external_hold_message), Action.ContactSupport)
-        }
-    }
-
-    private fun stages(current: Int): List<SwapProgressModel.Step> {
-        val labels = listOf(R.string.swap_external_deposit_stage, R.string.swap_external_confirmation_stage, R.string.swap_external_payout_stage)
-        return labels.mapIndexed { index, label ->
-            val status = if (index < current) SwapProgressModel.StepStatus.COMPLETED else SwapProgressModel.StepStatus.PENDING
-            SwapProgressModel.Step(resourceManager.getString(label), status, hasTransaction = false)
+            Status.EXPIRED -> when {
+                order.hasProviderDeposit -> result(
+                    SwapExecutionOutcome.EXPIRED,
+                    resourceManager.getString(R.string.swap_external_failed_message),
+                    Action.ContactSupport
+                )
+                order.signedHash != null -> result(
+                    SwapExecutionOutcome.EXPIRED,
+                    resourceManager.getString(R.string.swap_external_expired_unknown),
+                    recoveryAction ?: Action.ContactSupport
+                )
+                else -> result(SwapExecutionOutcome.EXPIRED, resourceManager.getString(R.string.swap_external_expired_message), Action.Retry)
+            }
+            Status.FAILED -> result(SwapExecutionOutcome.FAILED, resourceManager.getString(R.string.swap_external_failed_message), Action.ContactSupport)
+            // The hold uses the outcome layout while the order continues to be observed.
+            Status.ON_HOLD -> result(SwapExecutionOutcome.ON_HOLD, resourceManager.getString(R.string.swap_external_hold_message), Action.ContactSupport)
         }
     }
 }

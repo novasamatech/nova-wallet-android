@@ -5,7 +5,8 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
 
-    android:background="@color/secondary_screen_background">
+    android:orientation="vertical"
+    tools:background="@color/secondary_screen_background">
 
     <io.novafoundation.nova.common.view.Toolbar
         android:id="@+id/swapDetailToolbar"
@@ -14,15 +15,15 @@
         app:dividerVisible="false"
         app:homeButtonIcon="@drawable/ic_close"
         app:layout_constraintTop_toTopOf="parent"
-        app:titleText="@string/fragment_swap_main_settings_details_title"
+        tools:titleText="Apr 10, 2022, 22:36"
         app:titleTextAppearance="@style/TextAppearance.NovaFoundation.TransactionDetailToolbar" />
 
     <ScrollView
         android:id="@+id/scrollView2"
         android:layout_width="match_parent"
         android:layout_height="0dp"
+        android:layout_weight="1"
         android:clipToPadding="false"
-        android:visibility="gone"
         android:paddingBottom="84dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/swapDetailToolbar">
@@ -61,17 +62,6 @@
                 tools:text="completed"
                 tools:textColor="@color/text_positive" />
 
-            <TextView
-                android:id="@+id/swapDetailMessage"
-                style="@style/TextAppearance.NovaFoundation.Regular.SubHeadline"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="16dp"
-                android:layout_marginTop="8dp"
-                android:gravity="center"
-                android:textColor="@color/text_secondary"
-                android:visibility="gone" />
-
             <io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetsView
                 android:id="@+id/swapDetailAssets"
                 android:layout_width="match_parent"
@@ -80,7 +70,6 @@
                 android:layout_marginTop="24dp" />
 
             <io.novafoundation.nova.common.view.TableView
-                android:id="@+id/swapDetailRateSection"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="16dp"
@@ -103,7 +92,6 @@
             </io.novafoundation.nova.common.view.TableView>
 
             <io.novafoundation.nova.common.view.TableView
-                android:id="@+id/swapDetailWalletSection"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="16dp"
@@ -139,51 +127,17 @@
                     app:primaryValueEndIcon="@drawable/ic_info"
                     app:title="@string/common_transaction_id" />
             </io.novafoundation.nova.common.view.TableView>
-
-            <io.novafoundation.nova.common.view.TableView
-                android:id="@+id/swapDetailRows"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="16dp"
-                android:layout_marginTop="12dp"
-                android:visibility="gone" />
         </LinearLayout>
 
     </ScrollView>
 
-    <ProgressBar
-        android:id="@+id/swapDetailLoading"
-        style="@style/Widget.Nova.ProgressBar.Indeterminate"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:visibility="gone"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/swapDetailToolbar" />
-
-    <TextView
-        android:id="@+id/swapDetailMissing"
-        style="@style/TextAppearance.NovaFoundation.Regular.Body"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="32dp"
-        android:gravity="center"
-        android:text="@string/swap_history_order_missing"
-        android:textColor="@color/text_secondary"
-        android:visibility="gone"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/swapDetailToolbar" />
-
     <io.novafoundation.nova.common.view.PrimaryButton
-        android:id="@+id/swapDetailButton"
+        android:id="@+id/swapDetailsRepeatOperation"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="16dp"
         android:layout_marginBottom="16dp"
-        android:visibility="gone"
+        android:text="@string/swap_repeat_operation"
         app:layout_constraintBottom_toBottomOf="parent" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

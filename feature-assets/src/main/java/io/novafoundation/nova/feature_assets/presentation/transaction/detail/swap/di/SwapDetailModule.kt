@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap.di
 
+import io.novafoundation.nova.common.mixin.retry.RetryMixin
+import io.novafoundation.nova.common.utils.CopyValueMixin
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -10,15 +12,12 @@ import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
 import io.novafoundation.nova.common.presentation.AssetIconProvider
-import io.novafoundation.nova.common.mixin.retry.RetryMixin
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
 import io.novafoundation.nova.feature_account_api.presenatation.account.wallet.WalletUiUseCase
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
 import io.novafoundation.nova.feature_assets.presentation.AssetsRouter
-import io.novafoundation.nova.common.utils.CopyValueMixin
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap.SwapDetailPayload
-import io.novafoundation.nova.feature_swap_api.presentation.history.SwapHistoryDetailsProvider
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap.SwapDetailViewModel
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_wallet_api.domain.ArbitraryTokenUseCase
@@ -44,7 +43,6 @@ class SwapDetailModule {
         descriptionBottomSheetLauncher: DescriptionBottomSheetLauncher,
         resourceManager: ResourceManager,
         amountFormatter: AmountFormatter,
-        detailsProvider: SwapHistoryDetailsProvider,
         copyValueMixin: CopyValueMixin,
         retryMixinFactory: RetryMixin.Factory,
     ): ViewModel {
@@ -61,7 +59,6 @@ class SwapDetailModule {
             resourceManager = resourceManager,
             assetIconProvider = assetIconProvider,
             amountFormatter = amountFormatter,
-            detailsProvider = detailsProvider,
             copyValueMixin = copyValueMixin,
             retryMixinFactory = retryMixinFactory,
         )

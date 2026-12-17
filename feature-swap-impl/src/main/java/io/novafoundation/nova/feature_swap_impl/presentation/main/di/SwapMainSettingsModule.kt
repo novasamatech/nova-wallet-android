@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main.di
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
+import io.novafoundation.nova.common.data.storage.DebugSettings
 import io.novafoundation.nova.feature_swap_impl.presentation.main.chart.SwapChartMixinFactory
 import androidx.lifecycle.ViewModelStoreOwner
 import io.novafoundation.nova.feature_swap_api.presentation.state.SwapSettingsState
@@ -67,12 +69,6 @@ class SwapMainSettingsModule {
 
     @Provides
     @ScreenScope
-    fun provideSwapInputMixinPriceImpactFiatFormatterFactory(
-        priceImpactFormatter: PriceImpactFormatter
-    ) = SwapInputMixinPriceImpactFiatFormatterFactory(priceImpactFormatter)
-
-    @Provides
-    @ScreenScope
     fun provideLiquidityFieldValidatorFactory(resourceManager: ResourceManager): LiquidityFieldValidatorFactory {
         return LiquidityFieldValidatorFactory(resourceManager)
     }
@@ -96,6 +92,7 @@ class SwapMainSettingsModule {
         swapHistoryInteractor: SwapHistoryInteractor,
         resourceManager: ResourceManager,
         swapSettingsState: SwapSettingsState,
+        debugSettings: DebugSettings,
         selectionInteractor: SwapSelectionInteractor,
         chartMixinFactory: SwapChartMixinFactory,
         tokenSelectionCommunicator: SwapTokenSelectionCommunicator,
@@ -105,6 +102,7 @@ class SwapMainSettingsModule {
         chainRegistry: ChainRegistry,
         assetUseCase: ArbitraryAssetUseCase,
         feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
+        swapFeeFormatter: SwapFeeFormatter,
         depositLimitFieldValidatorFactory: DepositLimitFieldValidator.Factory,
         liquidityFieldValidatorFactory: LiquidityFieldValidatorFactory,
         swapReceiveAmountAboveEDFieldValidatorFactory: SwapReceiveAmountAboveEDFieldValidatorFactory,
@@ -131,6 +129,7 @@ class SwapMainSettingsModule {
             swapInteractor = swapInteractor,
             swapHistoryInteractor = swapHistoryInteractor,
             swapSettingsState = swapSettingsState,
+            debugSettings = debugSettings,
             selectionInteractor = selectionInteractor,
             chartMixinFactory = chartMixinFactory,
             tokenSelectionCommunicator = tokenSelectionCommunicator,
@@ -141,6 +140,7 @@ class SwapMainSettingsModule {
             chainRegistry = chainRegistry,
             assetUseCase = assetUseCase,
             feeLoaderMixinFactory = feeLoaderMixinFactory,
+            swapFeeFormatter = swapFeeFormatter,
             payload = payload,
             swapInputMixinPriceImpactFiatFormatterFactory = swapInputMixinPriceImpactFiatFormatterFactory,
             validationExecutor = validationExecutor,

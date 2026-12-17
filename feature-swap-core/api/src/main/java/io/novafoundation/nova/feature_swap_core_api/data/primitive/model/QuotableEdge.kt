@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_core_api.data.primitive.model
 
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.utils.graph.WeightedEdge
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import java.math.BigInteger
@@ -25,5 +26,7 @@ interface QuotableEdge : WeightedEdge<FullChainAssetId> {
 data class QuotedAmounts(
     val specified: BigInteger,
     val counterpart: BigInteger,
-    val executionTime: ClosedRange<Duration>? = null
+    val executionTime: ClosedRange<Duration>? = null,
+    val simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
+    val providerWarning: String? = null,
 )

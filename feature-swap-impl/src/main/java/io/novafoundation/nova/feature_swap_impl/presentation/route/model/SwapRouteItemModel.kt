@@ -9,9 +9,10 @@ sealed class SwapRouteItemModel {
     data class Transfer(
         override val id: Int,
         val amount: TokenAmountModel,
-        val fee: String,
+        val detail: String?,
         val originChainName: String,
         val destinationChainName: String,
+        val fullRecipient: String? = null,
     ) : SwapRouteItemModel()
 
     data class Swap(
@@ -19,7 +20,7 @@ sealed class SwapRouteItemModel {
         val title: String,
         val amountFrom: TokenAmountModel,
         val amountTo: TokenAmountModel,
-        val fee: String,
+        val detail: String?,
         val chain: String
     ) : SwapRouteItemModel()
 }

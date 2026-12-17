@@ -2,6 +2,8 @@ package io.novafoundation.nova.feature_swap_impl.presentation.main
 
 import io.novafoundation.nova.feature_swap_impl.domain.swap.QuoteProviderException
 import io.novafoundation.nova.common.domain.ExtendedLoadingState
+import io.novafoundation.nova.common.utils.Fraction
+import io.novafoundation.nova.common.view.ExpandableViewState
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
@@ -20,7 +22,10 @@ sealed class QuotingState {
 
     data class Error(val error: Throwable) : QuotingState()
 
-    class PayLimit(val limit: QuoteProviderException.DepositLimit) : QuotingState()
+    class PayLimit(
+        val limit: QuoteProviderException.DepositLimit,
+        val isIntermediateDeposit: Boolean,
+    ) : QuotingState()
 
     data class Loaded(
         val quote: SwapQuote,
@@ -35,7 +40,28 @@ internal fun QuotingState.loadedOrNull(): QuotingState.Loaded? = when (this) {
     is QuotingState.PayLimit, is QuotingState.Error, QuotingState.Default, QuotingState.Loading -> null
 }
 
-enum class SwapFormDetails { HIDDEN, ON_CHAIN, EXTERNAL }
+internal fun QuotingState.priceImpactForDisplay(): Fraction? {
+    return loadedOrNull()?.quote?.takeUnless { it.hasExternalStep }?.priceImpact
+}
+
+enum class SwapFormDetails {
+    HIDDEN,
+    ON_CHAIN,
+    EXTERNAL;
+
+    val isVisible: Boolean
+        get() = this != HIDDEN
+
+    val showOnChainSettings: Boolean
+        get() = this == ON_CHAIN
+
+    fun expansion(selected: ExpandableViewState?): ExpandableViewState {
+        return selected ?: when (this) {
+            HIDDEN, ON_CHAIN -> ExpandableViewState.COLLAPSED
+            EXTERNAL -> ExpandableViewState.EXPANDED
+        }
+    }
+}
 
 internal fun Flow<QuotingState>.formDetails(): Flow<SwapFormDetails> = transform { state ->
     when (state) {

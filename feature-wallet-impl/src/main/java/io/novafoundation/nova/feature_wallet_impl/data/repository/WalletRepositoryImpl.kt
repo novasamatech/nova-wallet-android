@@ -200,7 +200,7 @@ class WalletRepositoryImpl(
             fee = fee,
         )
 
-        operationDao.insert(operation)
+        operationDao.insertPending(operation)
     }
 
     override suspend fun clearAssets(assetIds: List<FullChainAssetId>) {

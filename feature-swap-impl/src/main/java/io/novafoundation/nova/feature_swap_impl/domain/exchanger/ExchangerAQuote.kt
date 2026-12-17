@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain.exchanger
 
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetWithAmount
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
@@ -28,7 +29,8 @@ sealed class ExchangerAQuoteResult {
         val depositFee: ChainAssetWithAmount?,
         val withdrawalFee: ChainAssetWithAmount?,
         val executionTime: ClosedRange<Duration>?,
-        val warning: String?
+        val warning: String?,
+        val simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
     ) : ExchangerAQuoteResult()
 
     class OutOfRange(

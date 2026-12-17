@@ -1,8 +1,10 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+import io.novafoundation.nova.runtime.ext.Ids
+import io.novafoundation.nova.test_shared.whenever
 import com.google.gson.Gson
 import io.novafoundation.nova.common.utils.TokenSymbol
-import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.RealExchangerATaoCatalogue
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.RealExchangerACatalogue
 import io.novafoundation.nova.runtime.ext.Geneses
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
@@ -30,7 +32,7 @@ class ExchangerACatalogueTest {
 
     private val repository = ExchangerAAssetsRepository(source, registry)
 
-    private val catalogue = RealExchangerATaoCatalogue(repository)
+    private val catalogue = RealExchangerACatalogue(repository)
 
     private val dot = asset(Chain.Geneses.POLKADOT_ASSET_HUB, 0)
 
@@ -40,7 +42,7 @@ class ExchangerACatalogueTest {
 
     private val tao = asset(Chain.Geneses.BITTENSOR, 0)
 
-    private val eth = asset("eip155:1", 0)
+    private val eth = asset(Chain.Ids.ETHEREUM, 0, Chain.Asset.Type.EvmNative)
 
     private val assetHub = chain(dot.chainId, listOf(dot, usdt, usdc))
 
@@ -70,42 +72,50 @@ class ExchangerACatalogueTest {
     }
 
     @Test
-    fun `all send-enabled Asset Hub assets can be inputs into TAO without an asset allowlist`() = runBlocking {
+    fun `TAO and DOT are available in both directions when both flags are enabled`() = runBlocking {
+        respond(remote(dot), remote(tao))
+
+        assertEquals(listOf(dot to tao, tao to dot), directions())
+    }
+
+    @Test
+    fun `each send-enabled asset pairs with every other receive-enabled asset without requiring TAO`() = runBlocking {
         val newAsset = asset(dot.chainId, 42)
-        val receiveOnlyAsset = asset(dot.chainId, 43)
-        chains.value = listOf(chain(dot.chainId, listOf(dot, usdt, usdc, newAsset, receiveOnlyAsset)), bittensor, ethereum)
-        respond(remote(eth), remote(tao), remote(usdc), remote(dot), remote(usdt), remote(newAsset), remote(receiveOnlyAsset, send = false))
+        chains.value = listOf(chain(dot.chainId, listOf(dot, usdt, usdc, newAsset)))
+        respond(remote(dot), remote(usdt, send = false), remote(usdc, receive = false), remote(newAsset, send = false))
 
-        val pairs = catalogue.availablePairs()
-
-        assertEquals(listOf(usdc, dot, usdt, newAsset), pairs.map { it.assetIn })
-        assertTrue(pairs.all { it.assetOut === tao })
+        assertEquals(
+            listOf(dot to usdt, dot to newAsset, usdc to dot, usdc to usdt, usdc to newAsset),
+            directions()
+        )
     }
 
     @Test
-    fun `pair check uses current send and receive flags and rejects the reverse direction`() = runBlocking {
-        respond(remote(usdt), remote(tao))
-        assertEquals(listOf(usdt to tao), catalogue.availablePairs().map { it.assetIn to it.assetOut })
-        respond(remote(usdt, send = false), remote(tao))
-        assertTrue(catalogue.availablePairs().isEmpty())
+    fun `a disabled direction does not disable the reverse direction`() = runBlocking {
+        respond(remote(tao, receive = false), remote(dot))
+        assertEquals(listOf(tao to dot), directions())
+
+        respond(remote(tao), remote(dot, send = false))
+        assertEquals(listOf(tao to dot), directions())
+
+        respond(remote(tao, send = false), remote(dot, receive = false))
+        assertEquals(listOf(dot to tao), directions())
     }
 
     @Test
-    fun `receive-only input is excluded and send-only input remains usable`() = runBlocking {
-        respond(remote(dot, send = false), remote(usdt, receive = false), remote(tao, send = false))
-
-        val pairs = catalogue.availablePairs()
-
-        assertEquals(listOf(usdt), pairs.map { it.assetIn })
-    }
-
-    @Test
-    fun `absent or receive-disabled TAO leaves no candidate pairs`() = runBlocking {
+    fun `a single asset cannot swap with itself`() = runBlocking {
         respond(remote(dot))
-        assertTrue(catalogue.availablePairs().isEmpty())
+        assertTrue(directions().isEmpty())
 
-        respond(remote(dot), remote(tao, receive = false))
-        assertTrue(catalogue.availablePairs().isEmpty())
+        respond(remote(dot, send = false), remote(tao, send = false))
+        assertTrue(directions().isEmpty())
+    }
+
+    @Test
+    fun `Ethereum supports payouts but cannot fund deposits until its transfers can record the signed hash`() = runBlocking {
+        respond(remote(eth), remote(tao), remote(dot))
+
+        assertEquals(listOf(tao to eth, tao to dot, dot to eth, dot to tao), directions())
     }
 
     @Test
@@ -126,7 +136,7 @@ class ExchangerACatalogueTest {
         )
 
         assertEquals(listOf(dot, tao), repository.assets().map { it.chainAsset })
-        assertEquals(listOf(dot), catalogue.availablePairs().map { it.assetIn })
+        assertEquals(listOf(dot to tao, tao to dot), directions())
     }
 
     @Test
@@ -140,23 +150,23 @@ class ExchangerACatalogueTest {
     }
 
     @Test
-    fun `asset identity determines release scope even with the same symbol`() = runBlocking {
+    fun `the same symbol on different chains identifies distinct assets`() = runBlocking {
         val anotherDot = asset("another-chain", 0)
         `when`(anotherDot.symbol).thenReturn(TokenSymbol("DOT"))
         `when`(dot.symbol).thenReturn(TokenSymbol("DOT"))
         chains.value = chains.value + chain(anotherDot.chainId, listOf(anotherDot))
-        respond(remote(anotherDot), remote(dot), remote(tao))
+        respond(remote(anotherDot), remote(dot))
 
-        assertEquals(listOf(dot), catalogue.availablePairs().map { it.assetIn })
+        assertEquals(listOf(anotherDot to dot, dot to anotherDot), directions())
     }
 
     @Test
     fun `subsequent loads use current backend availability and chain configuration`() = runBlocking {
         respond(remote(dot), remote(tao))
-        assertEquals(1, catalogue.availablePairs().size)
+        assertEquals(listOf(dot to tao, tao to dot), directions())
 
         respond(remote(dot, send = false), remote(tao))
-        assertTrue(catalogue.availablePairs().isEmpty())
+        assertEquals(listOf(tao to dot), directions())
 
         respond(remote(dot), remote(tao))
         chains.value = listOf(bittensor)
@@ -189,6 +199,8 @@ class ExchangerACatalogueTest {
         }
     }
 
+    private suspend fun directions() = catalogue.availablePairs().map { it.assetIn to it.assetOut }
+
     private suspend fun respond(vararg assets: ExchangerAAssetRemote) {
         `when`(source.assets()).thenReturn(assets.toList())
     }
@@ -196,10 +208,11 @@ class ExchangerACatalogueTest {
     private fun remote(asset: Chain.Asset, send: Boolean = true, receive: Boolean = true) =
         ExchangerAAssetRemote(asset.chainId, asset.id, send, receive)
 
-    private fun asset(chainId: String, id: Int): Chain.Asset {
+    private fun asset(chainId: String, id: Int, type: Chain.Asset.Type = Chain.Asset.Type.Native): Chain.Asset {
         val asset = mock(Chain.Asset::class.java)
         `when`(asset.chainId).thenReturn(chainId)
         `when`(asset.id).thenReturn(id)
+        whenever(asset.type).thenReturn(type)
         return asset
     }
 
