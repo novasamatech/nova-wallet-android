@@ -147,7 +147,16 @@ class RealTransactionHistoryRepository(
         val hashes = page.items.mapNotNull { it.extrinsicHash?.lowercase() }.distinct()
         if (hashes.isEmpty()) return page
 
-        val outcomes = hashes.chunked(500).flatMap { operationDao.getResolvedEvmTransfers(asset.chainId, it) }.associateBy { it.hash }
+        val confirmedFees = mutableMapOf<String, BigInteger?>()
+        for (operation in page) {
+            if (operation.status != Operation.Status.COMPLETED) continue
+            val transfer = operation.type as? Operation.Type.Transfer ?: continue
+            val hash = operation.extrinsicHash?.lowercase() ?: continue
+            if (confirmedFees[hash] == null) confirmedFees[hash] = transfer.fee
+        }
+        val outcomes = hashes.chunked(500).flatMap { chunk ->
+            operationDao.reconcileIndexedPage(chainId = asset.chainId, hashes = chunk, confirmedFees = confirmedFees)
+        }.associateBy { it.hash }
         val adjusted = page.items.map { operation ->
             val resolution = outcomes[operation.extrinsicHash?.lowercase()]
             if (resolution == null) operation else operation.withTrackedOutcome(resolution)
@@ -157,7 +166,7 @@ class RealTransactionHistoryRepository(
 
     private fun Operation.withTrackedOutcome(outcome: EvmTransferTrackingLocal): Operation {
         val transfer = type as? Operation.Type.Transfer ?: return this
-        if (status == Operation.Status.COMPLETED && outcome.status == OperationBaseLocal.Status.FAILED) return this
+        if (status == Operation.Status.COMPLETED && outcome.dropped) return this
 
         return copy(
             status = Operation.Status.fromSuccess(outcome.status == OperationBaseLocal.Status.COMPLETED),

@@ -24,13 +24,33 @@ import java.math.BigInteger
 typealias FormExtrinsicWithOrigin = suspend ExtrinsicBuilder.(context: ExtrinsicBuildingContext) -> Unit
 typealias FormMultiExtrinsicWithOrigin = suspend CallBuilder.(context: ExtrinsicBuildingContext) -> Unit
 
-class ExtrinsicSubmission(
-    val hash: String,
-    val submissionOrigin: SubmissionOrigin,
-    val callExecutionType: CallExecutionType,
-    val submissionHierarchy: SubmissionHierarchy,
-    val evmNonce: BigInteger? = null
-)
+sealed interface ExtrinsicSubmission {
+
+    val hash: String
+
+    val submissionOrigin: SubmissionOrigin
+
+    val callExecutionType: CallExecutionType
+
+    val submissionHierarchy: SubmissionHierarchy
+
+    class Substrate(
+        override val hash: String,
+        override val submissionOrigin: SubmissionOrigin,
+        override val callExecutionType: CallExecutionType,
+        override val submissionHierarchy: SubmissionHierarchy
+    ) : ExtrinsicSubmission
+
+    class Evm(
+        override val hash: String,
+        override val submissionOrigin: SubmissionOrigin,
+        override val submissionHierarchy: SubmissionHierarchy,
+        val nonce: BigInteger
+    ) : ExtrinsicSubmission {
+
+        override val callExecutionType = CallExecutionType.IMMEDIATE
+    }
+}
 
 class ExtrinsicBuildingContext(
     val submissionOrigin: SubmissionOrigin,

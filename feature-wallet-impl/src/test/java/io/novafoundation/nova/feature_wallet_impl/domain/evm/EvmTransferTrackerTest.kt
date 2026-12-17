@@ -1,5 +1,8 @@
 package io.novafoundation.nova.feature_wallet_impl.domain.evm
 
+import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.times
+import io.novafoundation.nova.feature_wallet_impl.data.source.EvmTrackingSource
 import io.novafoundation.nova.common.utils.coroutines.RootScope
 import io.novafoundation.nova.common.utils.sequrity.AutomaticInteractionGate
 import io.novafoundation.nova.core_db.dao.OperationDao
@@ -53,13 +56,26 @@ class EvmTransferTrackerTest {
 
     private val gate = mock(AutomaticInteractionGate::class.java).apply { `when`(isInteractionAllowedFlow).thenReturn(allowed) }
 
+    private val source = EvmTrackingSource(operations = dao, chainRegistry = registry)
+
+    private val serviceDelegate = mock(EvmTransactionService::class.java)
+
     private val rootScope = mock(RootScope::class.java)
+
+    private fun tracker(service: EvmTransactionService, fresh: FreshEvmSubmissions) = EvmTransferTracker(
+        trackingSource = source,
+        chainRegistry = registry,
+        transactionService = service,
+        interactionGate = gate,
+        rootScope = rootScope,
+        freshSubmissions = fresh
+    )
 
     @Test
     fun `starts once when unlocked and the chain becomes available`() = runTest {
-        val service = RecordingTransactionService(mock(EvmTransactionService::class.java))
+        val service = RecordingTransactionService(serviceDelegate)
         val fresh = FreshEvmSubmissions(testScheduler.timeSource)
-        val tracker = EvmTransferTracker(dao, registry, service, gate, rootScope, fresh)
+        val tracker = tracker(service, fresh)
         backgroundScope.launch { tracker.run() }
         runCurrent()
         assertTrue(service.nonces.isEmpty())
@@ -78,11 +94,33 @@ class EvmTransferTrackerTest {
     }
 
     @Test
+    fun `transient persistence failure retries the same receipt without restarting the watch`() = runTest {
+        chains.value = mapOf(row.chainId to ethereum)
+        val service = RecordingTransactionService(serviceDelegate)
+        val fresh = FreshEvmSubmissions(testScheduler.timeSource)
+        val tracker = tracker(service, fresh)
+        val status = OperationBaseLocal.Status.COMPLETED
+        val fee = 50.toBigInteger()
+        val block = 17.toBigInteger()
+        `when`(dao.resolveEvmTransfer(row.chainId, row.hash, status, fee, "block", block))
+            .thenThrow(IllegalStateException("database busy"))
+            .thenReturn(Unit)
+
+        backgroundScope.launch { tracker.run() }
+        allowed.value = true
+        advanceTimeBy(1_001)
+        runCurrent()
+
+        verify(dao, times(2)).resolveEvmTransfer(row.chainId, row.hash, status, fee, "block", block)
+        assertEquals(listOf(row.nonce), service.nonces)
+    }
+
+    @Test
     fun `checks remaining pending records again on foreground unlock`() = runTest {
         chains.value = mapOf(row.chainId to ethereum)
-        val service = RecordingTransactionService(mock(EvmTransactionService::class.java), outcome = null)
+        val service = RecordingTransactionService(serviceDelegate, outcome = null)
         val fresh = FreshEvmSubmissions(testScheduler.timeSource)
-        val tracker = EvmTransferTracker(dao, registry, service, gate, rootScope, fresh)
+        val tracker = tracker(service, fresh)
         backgroundScope.launch { tracker.run() }
 
         allowed.value = true
@@ -114,7 +152,7 @@ class EvmTransferTrackerTest {
             }
         })
         val fresh = FreshEvmSubmissions(testScheduler.timeSource)
-        val tracker = EvmTransferTracker(dao, registry, service, gate, rootScope, fresh)
+        val tracker = tracker(service, fresh)
         backgroundScope.launch { tracker.run() }
         runCurrent()
         advanceTimeBy(40_000)
@@ -124,14 +162,14 @@ class EvmTransferTrackerTest {
         runCurrent()
         assertEquals(setOf(old.hash, restored.hash, row.hash), active)
 
-        fresh.register(EvmTransferKey(row.chainId, row.hash), 120.seconds)
+        fresh.register(EvmTransferKey(chainId = row.chainId, hash = row.hash), 120.seconds)
         allowed.value = false
         runCurrent()
         assertEquals(setOf(row.hash), active)
         advanceTimeBy(29_000)
         val broadcast = row.copy(hash = "0xf00d")
         tracked.value += broadcast
-        val duringGrace = EvmTransferKey(broadcast.chainId, broadcast.hash)
+        val duringGrace = EvmTransferKey(chainId = broadcast.chainId, hash = broadcast.hash)
         fresh.register(duringGrace, 120.seconds)
         runCurrent()
         assertEquals(setOf(row.hash, broadcast.hash), active)
@@ -152,7 +190,7 @@ class EvmTransferTrackerTest {
 
         val later = row.copy(hash = "0xcafe")
         tracked.value += later
-        fresh.register(EvmTransferKey(later.chainId, later.hash), 120.seconds)
+        fresh.register(EvmTransferKey(chainId = later.chainId, hash = later.hash), 120.seconds)
         runCurrent()
         assertEquals(setOf(later.hash), active)
 
@@ -176,17 +214,17 @@ class EvmTransferTrackerTest {
         val otherConnection = mock(ChainConnection::class.java)
         `when`(registry.getConnectionOrNull(row.chainId)).thenReturn(activeConnection)
         listOf(http, old, disabled).forEach { `when`(registry.getConnectionOrNull(it.chainId)).thenReturn(otherConnection) }
-        val service = RecordingTransactionService(mock(EvmTransactionService::class.java), onWatch = { awaitCancellation() })
+        val service = RecordingTransactionService(serviceDelegate, onWatch = { awaitCancellation() })
         val fresh = FreshEvmSubmissions(testScheduler.timeSource)
-        val tracker = EvmTransferTracker(dao, registry, service, gate, rootScope, fresh)
+        val tracker = tracker(service, fresh)
         backgroundScope.launch { tracker.run() }
         runCurrent()
         allowed.value = true
         runCurrent()
         verify(activeConnection, never()).keepActiveInBackground()
 
-        fresh.register(EvmTransferKey(row.chainId, row.hash), 120.seconds)
-        fresh.register(EvmTransferKey(http.chainId, http.hash), 120.seconds)
+        fresh.register(EvmTransferKey(chainId = row.chainId, hash = row.hash), 120.seconds)
+        fresh.register(EvmTransferKey(chainId = http.chainId, hash = http.hash), 120.seconds)
         allowed.value = false
         runCurrent()
         verify(activeConnection).keepActiveInBackground()
@@ -204,9 +242,37 @@ class EvmTransferTrackerTest {
         }
     }
 
+    @Test
+    fun `on restart all transfer types only resume observation of the stored hash`() = runTest {
+        val funding = row.copy(hash = "funding", purpose = EvmTransferTrackingLocal.Purpose.GIFT_FUNDING)
+        val spend = row.copy(hash = "spend", purpose = EvmTransferTrackingLocal.Purpose.GIFT_SPEND)
+        tracked.value = listOf(row, funding, spend)
+        chains.value = mapOf(row.chainId to ethereum)
+        val fresh = FreshEvmSubmissions(testScheduler.timeSource)
+        val watched = mutableListOf<String>()
+        val service = RecordingTransactionService(
+            unusedMethods = serviceDelegate,
+            outcome = null,
+            onWatch = { watched.add(it) }
+        )
+        val tracker = tracker(service, fresh)
+
+        allowed.value = true
+        backgroundScope.launch { tracker.run() }
+        runCurrent()
+
+        assertEquals(listOf(row.hash, funding.hash, spend.hash), watched)
+        verifyNoInteractions(serviceDelegate)
+    }
+
     private class RecordingTransactionService(
         unusedMethods: EvmTransactionService,
-        private val outcome: EvmTransferOutcome? = EvmTransferOutcome.Included(true, 50.toBigInteger(), "block", 17.toBigInteger()),
+        private val outcome: EvmTransferOutcome? = EvmTransferOutcome.Included(
+            successful = true,
+            fee = 50.toBigInteger(),
+            blockHash = "block",
+            blockNumber = 17.toBigInteger()
+        ),
         private val onWatch: suspend (String) -> Unit = {}
     ) : EvmTransactionService by unusedMethods {
 

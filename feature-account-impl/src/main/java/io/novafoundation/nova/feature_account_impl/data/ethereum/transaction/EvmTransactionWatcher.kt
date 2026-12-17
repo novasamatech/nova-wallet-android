@@ -3,8 +3,8 @@ package io.novafoundation.nova.feature_account_impl.data.ethereum.transaction
 import io.novafoundation.nova.core.ethereum.Web3Api
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
-import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.evmExecutionWaitBudget
-import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.evmExpectedBlockTime
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.evmWatchTiming
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmWatchTiming
 import io.novafoundation.nova.runtime.ethereum.requireRpcResult
 import io.novafoundation.nova.runtime.ethereum.sendSuspend
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
@@ -30,7 +30,6 @@ import org.web3j.protocol.core.methods.response.TransactionReceipt
 import org.web3j.utils.Numeric
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -61,16 +60,16 @@ internal class EvmTransactionWatcher(
         }
 
         val startedAt = timeSource.markNow()
-        val timing = EvmWatchTiming(chain.evmExpectedBlockTime)
+        val timing = chain.evmWatchTiming
         val nonceMonitor = nonce?.let { EvmNonceMonitor(it, timing.droppedWindow) }
 
-        val remainingWatch = if (stale) chain.evmExecutionWaitBudget else TRANSFER_WATCH_LIMIT - age
+        val remainingWatch = if (stale) timing.waitBudget else TRANSFER_WATCH_LIMIT - age
         val pollingAge = if (stale) Duration.ZERO else age
         var lastCheck = -HEAD_CHECK_SPACING
 
         return try {
             withTimeoutOrNull(remainingWatch) {
-                checkTriggers(chain, timing, chain.evmExecutionWaitBudget - age, pollingAge, startedAt)
+                checkTriggers(chain, timing, timing.waitBudget - age, pollingAge, startedAt)
                     .map { trigger ->
                         val elapsed = startedAt.elapsedNow()
                         if (trigger == Trigger.HEAD && elapsed - lastCheck < HEAD_CHECK_SPACING) return@map null
@@ -115,10 +114,9 @@ internal class EvmTransactionWatcher(
     private suspend fun Web3Api.receipt(hash: String): TransactionReceipt? {
         val receipt = ethGetTransactionReceipt(hash).sendSuspend().requireRpcResult().transactionReceipt.orElse(null) ?: return null
         check(receipt.transactionHash.equals(hash, ignoreCase = true) && !receipt.blockHash.isNullOrEmpty())
-        receipt.status?.let { rawStatus ->
-            val status = Numeric.decodeQuantity(rawStatus)
-            check(status == BigInteger.ZERO || status == BigInteger.ONE)
-        }
+        // Web3j treats absent pre-Byzantium status as success. An incomplete modern receipt must be retried.
+        val status = Numeric.decodeQuantity(checkNotNull(receipt.status))
+        check(status == BigInteger.ZERO || status == BigInteger.ONE)
         return receipt
     }
 
@@ -126,7 +124,12 @@ internal class EvmTransactionWatcher(
         val actualFee = runCatching { gasUsed * Numeric.decodeQuantity(effectiveGasPrice) }.getOrNull()
         val includedBlockNumber = runCatching { blockNumber }.getOrNull()
 
-        return EvmTransferOutcome.Included(isStatusOK, actualFee, blockHash, includedBlockNumber)
+        return EvmTransferOutcome.Included(
+            successful = isStatusOK,
+            fee = actualFee,
+            blockHash = blockHash,
+            blockNumber = includedBlockNumber
+        )
     }
 
     private enum class Trigger { POLL, HEAD }
@@ -163,19 +166,5 @@ internal class EvmTransactionWatcher(
         runCatching { query() }.onFailure { failure ->
             if (failure is CancellationException || failure is Error) throw failure
         }
-    }
-}
-
-private class EvmWatchTiming(blockTime: Duration) {
-
-    private val pollInterval = blockTime.coerceIn(1.seconds, 4.seconds)
-
-    val droppedWindow = maxOf(12.seconds, blockTime * 3)
-
-    fun pollIntervalForAge(age: Duration): Duration = when {
-        age >= 1.hours -> 1.minutes
-        age >= 5.minutes -> 30.seconds
-        age >= 1.minutes -> 12.seconds
-        else -> pollInterval
     }
 }

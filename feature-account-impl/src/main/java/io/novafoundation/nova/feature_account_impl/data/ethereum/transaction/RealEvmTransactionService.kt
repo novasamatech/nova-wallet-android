@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_account_impl.data.ethereum.transaction
 
+import io.novafoundation.nova.runtime.ethereum.requireRpcResult
 import io.novafoundation.nova.common.utils.castOrNull
 import io.novafoundation.nova.core.ethereum.Web3Api
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionBuilding
@@ -62,10 +63,10 @@ internal class RealEvmTransactionService(
         val gasLimit = web3Api.gasLimitOrDefault(txForFee, fallbackGasLimit)
 
         return EvmFee(
-            gasLimit,
-            gasPricing,
-            SubmissionOrigin.singleOrigin(submittingMetaAccount.requireAccountIdIn(chain)),
-            chain.commissionAsset
+            gasLimit = gasLimit,
+            gasPricing = gasPricing,
+            submissionOrigin = SubmissionOrigin.singleOrigin(submittingMetaAccount.requireAccountIdIn(chain)),
+            asset = chain.commissionAsset
         )
     }
 
@@ -88,7 +89,12 @@ internal class RealEvmTransactionService(
             val pricing = gasPriceProviderFactory.createKnown(chainId).getGasPricing()
             val gasLimit = api.gasLimitOrDefault(builder.buildForFee(senderAddress), fallbackGasLimit)
 
-            EvmFee(gasLimit, pricing, submissionOrigin, chain.commissionAsset)
+            EvmFee(
+                gasLimit = gasLimit,
+                gasPricing = pricing,
+                submissionOrigin = submissionOrigin,
+                asset = chain.commissionAsset
+            )
         }
 
         val nonce = api.getNonce(senderAddress)
@@ -97,16 +103,26 @@ internal class RealEvmTransactionService(
         val signer = signerProvider.rootSignerFor(wallet)
         val signedBytes = transaction.signEvmTransaction(signer, accountId, ethereumChainId)
 
-        val submission = ExtrinsicSubmission(
+        val submission = ExtrinsicSubmission.Evm(
             hash = Hash.sha3(signedBytes),
             submissionOrigin = submissionOrigin,
-            callExecutionType = CallExecutionType.IMMEDIATE,
             submissionHierarchy = SubmissionHierarchy(wallet, CallExecutionType.IMMEDIATE),
-            evmNonce = nonce
+            nonce = nonce
         )
-        SignedEvmTransaction(submission) { api.broadcast(signedBytes, submission.hash) }
+        SignedEvmTransaction(
+            submission = submission,
+            broadcast = { api.broadcast(signedBytes, submission.hash) }
+        )
     }.onFailure { failure ->
         if (failure is CancellationException || failure is Error) throw failure
+    }
+
+    override suspend fun confirmedNonce(chainId: ChainId, sender: String): BigInteger {
+        val api = chainRegistry.getCallEthereumApiOrThrow(chainId)
+        return api.ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST)
+            .sendSuspend()
+            .requireRpcResult()
+            .transactionCount
     }
 
     override suspend fun trackTransfer(
@@ -123,6 +139,7 @@ internal class RealEvmTransactionService(
     private suspend fun Web3Api.getNonce(address: String): BigInteger {
         return ethGetTransactionCount(address, DefaultBlockParameterName.PENDING)
             .sendSuspend()
+            .requireRpcResult()
             .transactionCount
     }
 

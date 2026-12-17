@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_account_impl.data.ethereum.transaction
 
+import org.mockito.Mockito.never
 import io.novafoundation.nova.core.ethereum.Web3Api
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -28,7 +29,8 @@ class EvmTransactionBroadcastTest {
     fun `uses the local hash when an acknowledged transaction was already known to the node`() = runTest {
         stubSubmission(CompletableFuture.completedFuture(EthSendTransaction().apply { error = Response.Error(-32000, "already known") }))
 
-        api.broadcast(signedBytes, Hash.sha3(signedBytes))
+        val outcome = runCatching { api.broadcast(signedBytes, Hash.sha3(signedBytes)) }
+        assertTrue(outcome.exceptionOrNull() is EvmSubmissionException.Pending)
         verify(api).ethSendRawTransaction(signedBytes)
     }
 
@@ -37,7 +39,8 @@ class EvmTransactionBroadcastTest {
         val sendResponse = CompletableFuture<EthSendTransaction>()
         stubSubmission(sendResponse)
 
-        api.broadcast(signedBytes, Hash.sha3(signedBytes))
+        val outcome = runCatching { api.broadcast(signedBytes, Hash.sha3(signedBytes)) }
+        assertTrue(outcome.exceptionOrNull() is EvmSubmissionException.Pending)
         assertEquals(15_000L, testScheduler.currentTime)
         assertTrue(sendResponse.isCancelled)
         verify(api).ethSendRawTransaction(signedBytes)
@@ -51,6 +54,35 @@ class EvmTransactionBroadcastTest {
 
         assertEquals(Hash.sha3(signedBytes), (result.exceptionOrNull() as EvmSubmissionException.Rejected).hash)
         verify(api).ethSendRawTransaction(signedBytes)
+    }
+
+    @Test
+    fun `insufficient funds is a failed send and never an acknowledgement`() = runTest {
+        val error = Response.Error(-32000, "insufficient funds for gas * price + value")
+        stubSubmission(CompletableFuture.completedFuture(EthSendTransaction().apply { this.error = error }))
+
+        val outcome = runCatching { api.broadcast(signedBytes, Hash.sha3(signedBytes)) }
+
+        assertTrue(outcome.exceptionOrNull() is EvmSubmissionException.Rejected)
+    }
+
+    @Test
+    fun `only the hash of the signed payload acknowledges its submission`() = runTest {
+        val hash = Hash.sha3(signedBytes)
+        stubSubmission(CompletableFuture.completedFuture(EthSendTransaction().apply { result = "0xwrong" }))
+        val mismatch = runCatching { api.broadcast(signedBytes, hash) }
+        assertTrue(mismatch.exceptionOrNull() is EvmSubmissionException.Pending)
+
+        stubSubmission(CompletableFuture.completedFuture(EthSendTransaction().apply { result = hash }))
+        api.broadcast(signedBytes, hash)
+    }
+
+    @Test
+    fun `rejects a mismatched local hash before contacting the node`() = runTest {
+        val outcome = runCatching { api.broadcast(signedBytes, Hash.sha3("0x0011")) }
+
+        assertTrue(outcome.exceptionOrNull() is IllegalArgumentException)
+        verify(api, never()).ethSendRawTransaction(signedBytes)
     }
 
     @Suppress("UNCHECKED_CAST")

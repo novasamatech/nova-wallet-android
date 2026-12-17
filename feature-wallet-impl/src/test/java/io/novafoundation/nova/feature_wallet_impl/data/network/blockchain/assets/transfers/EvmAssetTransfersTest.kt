@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.transfers
 
+import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import io.novafoundation.nova.common.utils.Precision
 import io.novafoundation.nova.common.utils.TokenSymbol
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionBuilding
@@ -103,9 +104,17 @@ class EvmAssetTransfersTest(private val erc20: Boolean) {
 
     private val hierarchy = SubmissionHierarchy(sender, CallExecutionType.IMMEDIATE)
 
-    private val submission = ExtrinsicSubmission("0x1234", origin, CallExecutionType.IMMEDIATE, hierarchy, evmNonce = BigInteger.ONE)
+    private val submission = ExtrinsicSubmission.Evm(
+        hash = "0x1234",
+        submissionOrigin = origin,
+        submissionHierarchy = hierarchy,
+        nonce = BigInteger.ONE
+    )
 
-    private val signed = SignedEvmTransaction(submission) { error("Unexpected broadcast") }
+    private val signed = SignedEvmTransaction(
+        submission = submission,
+        broadcast = { error("Only the submission coordinator can broadcast") }
+    )
 
     private val unusedServiceMethods = mock(EvmTransactionService::class.java)
 
@@ -153,33 +162,33 @@ class EvmAssetTransfersTest(private val erc20: Boolean) {
 
     @Test
     fun `ordinary send records history and returns the hash immediately`() = runBlocking {
-        `when`(tracked.submit(signed, transfer, true)).thenReturn(Result.success(submission))
+        `when`(tracked.submit(signed, transfer, TransferPurpose.STANDARD)).thenReturn(Result.success(submission))
 
         assertSame(submission, transfers.performTransfer(transfer, this).getOrThrow())
-        verify(tracked).submit(signed, transfer, true)
+        verify(tracked).submit(signed, transfer, TransferPurpose.STANDARD)
         verifyNoMoreInteractions(tracked)
     }
 
     @Test
     fun `gift creation records history and waits for inclusion`() = runBlocking {
-        assertGiftSubmission(recordHistory = true)
+        assertGiftSubmission(purpose = TransferPurpose.GIFT_FUNDING)
     }
 
     @Test
     fun `claim and reclaim wait without adding an outgoing history row`() = runBlocking {
-        assertGiftSubmission(recordHistory = false)
+        assertGiftSubmission(purpose = TransferPurpose.GIFT_SPEND)
     }
 
-    private suspend fun CoroutineScope.assertGiftSubmission(recordHistory: Boolean) {
-        val inclusion = EvmTransferOutcome.Included(true, BigInteger.TEN, "0xba", BigInteger.ONE)
-        `when`(tracked.submit(signed, transfer, recordHistory)).thenReturn(Result.success(submission))
+    private suspend fun CoroutineScope.assertGiftSubmission(purpose: TransferPurpose) {
+        val inclusion = EvmTransferOutcome.Included(successful = true, fee = BigInteger.TEN, blockHash = "0xba", blockNumber = BigInteger.ONE)
+        `when`(tracked.submit(signed, transfer, purpose)).thenReturn(Result.success(submission))
         `when`(tracked.awaitInclusion(chain, submission.hash)).thenReturn(Result.success(inclusion))
 
-        val result = transfers.performTransferAndAwaitExecution(transfer, this, recordHistory).getOrThrow() as TransactionExecution.Ethereum
+        val result = transfers.performTransferAndAwaitExecution(transfer, this, purpose).getOrThrow() as TransactionExecution.Ethereum
         assertEquals(submission.hash, result.ethereumTransactionExecution.extrinsicHash)
         assertEquals(inclusion.blockHash, result.ethereumTransactionExecution.blockHash)
         assertSame(hierarchy, result.ethereumTransactionExecution.submissionHierarchy)
-        verify(tracked).submit(signed, transfer, recordHistory)
+        verify(tracked).submit(signed, transfer, purpose)
         verify(tracked).awaitInclusion(chain, submission.hash)
         verifyNoMoreInteractions(tracked)
     }

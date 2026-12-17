@@ -7,6 +7,12 @@ import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.t
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.WeightedAssetTransfer
 import kotlinx.coroutines.CoroutineScope
 
+enum class TransferPurpose {
+    STANDARD,
+    GIFT_FUNDING,
+    GIFT_SPEND
+}
+
 interface SendUseCase {
 
     suspend fun performOnChainTransfer(transfer: WeightedAssetTransfer, fee: SubmissionFee, coroutineScope: CoroutineScope): Result<ExtrinsicSubmission>
@@ -15,7 +21,7 @@ interface SendUseCase {
         transfer: WeightedAssetTransfer,
         fee: SubmissionFee,
         coroutineScope: CoroutineScope,
-        recordEvmHistory: Boolean = false
+        purpose: TransferPurpose = TransferPurpose.STANDARD
     ): Result<TransactionExecution>
 
     suspend fun awaitEvmSubmission(chain: Chain, hash: String): Result<Unit>

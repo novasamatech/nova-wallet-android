@@ -23,7 +23,6 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.launch
 
 class GiftsViewModel(
     private val router: GiftRouter,
@@ -49,10 +48,8 @@ class GiftsViewModel(
         gifts.mapNotNull { mapGift(it, chains) }
     }
 
-    init {
-        launch {
-            giftsInteractor.syncGiftsState()
-        }
+    suspend fun syncGiftsState() {
+        giftsInteractor.syncGiftsState()
     }
 
     fun back() {

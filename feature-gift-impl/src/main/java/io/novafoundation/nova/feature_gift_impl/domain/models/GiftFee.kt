@@ -6,6 +6,7 @@ import io.novafoundation.nova.feature_account_api.data.model.FeeBase
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
 import io.novafoundation.nova.feature_account_api.data.model.getAmount
 import io.novafoundation.nova.feature_account_api.presenatation.mixin.addressInput.maxAction.MaxAvailableDeduction
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import java.math.BigInteger
 
@@ -27,6 +28,8 @@ data class GiftFee(
 
     override val amount: BigInteger = createGiftFee.amount + claimGiftFee.amount
 
+    override val displayAmount: BigInteger = createGiftFee.displayAmount + claimGiftFee.amount
+
     override val asset: Chain.Asset = createGiftFee.asset
 }
 
@@ -41,4 +44,11 @@ internal fun SubmissionFee.withGiftClaimBuffer(): FeeBase {
 
         override val asset = this@withGiftClaimBuffer.asset
     }
+}
+
+internal fun SubmissionFee.forGiftSpend(asset: Chain.Asset): SubmissionFee {
+    if (this !is EvmFee || asset.type != Chain.Asset.Type.EvmNative || gasPricing is GasPricing.Legacy) return this
+
+    // A native sweep reserves exactly the quoted price per gas, so a lower base fee cannot leave a refund on the gift account.
+    return copy(gasPricing = GasPricing.Legacy(gasPricing.expectedFeePerGas))
 }

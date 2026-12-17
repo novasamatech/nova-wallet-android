@@ -40,9 +40,12 @@ class ResumeEvmGiftClaimTest {
 
     private val recipientAccount = ByteArray(20) { 2 }
 
+    private val asset = mock(Chain.Asset::class.java).apply { `when`(type).thenReturn(Chain.Asset.Type.EvmNative) }
+
     private val gift = mock(ClaimableGift::class.java).apply {
         `when`(chain).thenReturn(this@ResumeEvmGiftClaimTest.chain)
         `when`(accountId).thenReturn(giftAccount)
+        `when`(chainAsset).thenReturn(asset)
     }
 
     private val recipient = mock(MetaAccount::class.java).apply {
@@ -53,7 +56,7 @@ class ResumeEvmGiftClaimTest {
 
     private val fee = mock(EvmFee::class.java)
 
-    private val quote = GiftAmountWithFee(BigDecimal.ZERO, fee)
+    private val quote = GiftAmountWithFee(amount = BigDecimal.ZERO, fee = fee)
 
     private val repository = mock(WalletRepository::class.java)
 
@@ -74,7 +77,7 @@ class ResumeEvmGiftClaimTest {
     private val hash = "0x1234"
 
     private suspend fun storePendingClaim(destination: ByteArray) {
-        val saved = PendingEvmSubmission(hash, chain.addressOf(destination))
+        val saved = PendingEvmSubmission(hash = hash, recipient = chain.addressOf(destination))
         `when`(repository.pendingEvmSubmission(chain.id, chain.addressOf(giftAccount))).thenReturn(saved)
     }
 
@@ -86,7 +89,16 @@ class ResumeEvmGiftClaimTest {
                 return await()
             }
         }
-        return RealClaimGiftInteractor(giftSecrets, chainRegistry, assetSources, send, repository, createWallet, secretStore, accounts)
+        return RealClaimGiftInteractor(
+            giftSecretsUseCase = giftSecrets,
+            chainRegistry = chainRegistry,
+            assetSourceRegistry = assetSources,
+            sendUseCase = send,
+            walletRepository = repository,
+            createGiftMetaAccountUseCase = createWallet,
+            secretStoreV2 = secretStore,
+            accountRepository = accounts
+        )
     }
 
     @Test
@@ -100,12 +112,12 @@ class ResumeEvmGiftClaimTest {
     }
 
     @Test
-    fun `reopened screen waits for durable claim and cannot attribute it to a different recipient`() = runBlocking {
+    fun `reopening a pending claim cannot attribute it to a different recipient`() = runBlocking {
         val otherRecipient = ByteArray(20) { 3 }
         storePendingClaim(otherRecipient)
-        val interactor = interactor { Result.success(Unit) }
+        val interactor = interactor { error("The selected wallet does not match the original recipient") }
 
-        assertTrue(claim(interactor).exceptionOrNull() is GiftAlreadyClaimed)
+        assertTrue(claim(interactor).exceptionOrNull() is EvmSubmissionException.Pending)
         verifyNoInteractions(unusedSend, secretStore, assetSources)
     }
 
@@ -139,7 +151,42 @@ class ResumeEvmGiftClaimTest {
         verifyNoInteractions(unusedSend, secretStore, assetSources)
     }
 
+    @Test
+    fun `a spend discovered after a fresh quote only waits for the original receipt`() = runBlocking {
+        storePendingClaim(recipientAccount)
+        val interactor = interactor { Result.success(Unit) }
+        val prepared = PreparedGiftClaim.Quoted(amountWithFee = quote, giftMetaAccount = temporaryWallet)
+
+        val result = interactor.claimGift(gift, prepared, recipient, this)
+
+        assertTrue(result.isSuccess)
+        verifyNoInteractions(unusedSend, secretStore, assetSources)
+    }
+
+    @Test
+    fun `a recorded failure never triggers a fresh submission from a pending claim`() = runBlocking {
+        storePendingClaim(recipientAccount)
+        val failure = EvmSubmissionException.Reverted(hash)
+        val interactor = interactor { Result.failure(failure) }
+
+        assertEquals(failure, claim(interactor).exceptionOrNull())
+        verifyNoInteractions(unusedSend, secretStore, assetSources, createWallet)
+    }
+
+    @Test
+    fun `a deep link with a pending spend opens without a new balance or fee query`() = runBlocking {
+        storePendingClaim(recipientAccount)
+        val interactor = interactor { error("Opening the screen should not broadcast") }
+
+        assertTrue(!interactor.isGiftAlreadyClaimed(gift))
+        assertTrue(interactor.prepareClaim(gift, this) is PreparedGiftClaim.Pending)
+
+        verifyNoInteractions(unusedSend, secretStore, assetSources, createWallet)
+    }
+
     private suspend fun CoroutineScope.claim(interactor: RealClaimGiftInteractor): Result<Unit> {
-        return interactor.claimGift(gift, quote, temporaryWallet, recipient, this)
+        val prepared = interactor.prepareClaim(gift, this)
+        assertTrue(prepared is PreparedGiftClaim.Pending)
+        return interactor.claimGift(gift, prepared, recipient, this)
     }
 }

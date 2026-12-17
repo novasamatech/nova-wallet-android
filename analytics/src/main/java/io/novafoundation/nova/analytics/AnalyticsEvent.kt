@@ -276,6 +276,11 @@ sealed class AnalyticsEvent(
         }
     )
 
+    object SendPending : AnalyticsEvent(
+        name = "send_pending",
+        properties = mapOf()
+    )
+
     class SendFailed(asset: String, network: String, reason: String, destinationNetwork: String? = null) : AnalyticsEvent(
         name = "send_failed",
         properties = buildMap {
@@ -420,26 +425,6 @@ sealed class AnalyticsEvent(
         properties = mapOf(
             "nft_count_bucket" to nftCountBucket.value
         )
-    )
-
-    object GiftClaimBlockedByFee : AnalyticsEvent(
-        name = "gift_claim_blocked_by_fee",
-        properties = mapOf()
-    )
-
-    object GiftFundingPending : AnalyticsEvent(
-        name = "gift_funding_pending",
-        properties = mapOf()
-    )
-
-    object GiftFundingFailed : AnalyticsEvent(
-        name = "gift_funding_failed",
-        properties = mapOf()
-    )
-
-    object GiftClaimPending : AnalyticsEvent(
-        name = "gift_claim_pending",
-        properties = mapOf()
     )
 
     // Signing

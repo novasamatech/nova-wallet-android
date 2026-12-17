@@ -1,16 +1,15 @@
 package io.novafoundation.nova.feature_wallet_impl.domain.evm
 
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
+import io.novafoundation.nova.feature_wallet_impl.data.source.TrackedEvmTransfer
+import io.novafoundation.nova.feature_wallet_impl.data.source.EvmTrackingSource
 import android.util.Log
 import io.novafoundation.nova.common.di.scope.FeatureScope
 import io.novafoundation.nova.common.utils.coroutines.RootScope
 import io.novafoundation.nova.common.utils.sequrity.AutomaticInteractionGate
-import io.novafoundation.nova.core_db.dao.OperationDao
-import io.novafoundation.nova.core_db.model.operation.EvmTransferTrackingLocal
-import io.novafoundation.nova.core_db.model.operation.OperationBaseLocal
-import io.novafoundation.nova.core_db.model.operation.OperationLocal
-import io.novafoundation.nova.core_db.model.operation.TransferOperationJoin
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionService
-import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
 import io.novafoundation.nova.runtime.ext.hasHttpNodes
 import io.novafoundation.nova.runtime.ext.isEnabled
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
@@ -32,13 +31,12 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.math.BigInteger
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.milliseconds
 
 @FeatureScope
 internal class EvmTransferTracker @Inject constructor(
-    private val operations: OperationDao,
+    private val trackingSource: EvmTrackingSource,
     private val chainRegistry: ChainRegistry,
     private val transactionService: EvmTransactionService,
     private val interactionGate: AutomaticInteractionGate,
@@ -70,10 +68,14 @@ internal class EvmTransferTracker @Inject constructor(
         }
 
     private suspend fun trackPendingTransfers(windows: Flow<Window>) = coroutineScope {
+        launch { trackingSource.adoptLegacyTransfers() }
         val jobs = mutableMapOf<EvmTransferKey, Job>()
         var wasForeground = false
 
-        combine(pendingTransfers(), windows) { candidates, window -> candidates to window }.collect { (candidates, window) ->
+        combine(
+            pendingTransfers(),
+            windows
+        ) { candidates, window -> candidates to window }.collect { (candidates, window) ->
             val eligible = candidates.filter { candidate ->
                 window.foreground || candidate.key in window.backgroundKeys
             }.associateBy(Candidate::key)
@@ -82,7 +84,7 @@ internal class EvmTransferTracker @Inject constructor(
                 jobs.remove(key)?.cancelAndJoin()
             }
             if (window.foreground && !wasForeground) {
-                // Recheck undecided, one-shot recovery reads when the wallet returns to the foreground.
+                // Recheck unresolved transfers when the wallet returns to the foreground.
                 jobs.entries.removeAll { it.value.isCompleted }
             }
             wasForeground = window.foreground
@@ -95,16 +97,13 @@ internal class EvmTransferTracker @Inject constructor(
 
     private fun pendingTransfers(): Flow<List<Candidate>> {
         return combine(
-            operations.observePendingEvmTransfers(),
-            operations.observeLegacyPendingTransfers(),
+            trackingSource.pendingTransfers(),
             chainRegistry.chainsById
-        ) { tracked, legacy, chains ->
-            val migrated = legacy.mapNotNull { it.toCandidate(chains) }
-            val submitted = tracked.mapNotNull { tracking ->
+        ) { tracked, chains ->
+            tracked.mapNotNull { tracking ->
                 val chain = chains[tracking.chainId]?.takeIf { it.isEthereumBased && it.isEnabled } ?: return@mapNotNull null
-                Candidate(tracking, chain)
+                Candidate(tracking = tracking, chain = chain)
             }
-            migrated + submitted
         }
     }
 
@@ -113,17 +112,16 @@ internal class EvmTransferTracker @Inject constructor(
         val connection = launch { keepSocketDuringBackgroundChecks(candidate, windows) }
 
         try {
-            candidate.previous?.let { adoptPendingTransfer(it, tracking) }
             val outcome = transactionService.trackTransfer(
-                candidate.chain,
-                tracking.hash,
-                tracking.sender,
-                tracking.nonce,
-                candidate.age,
-                recheckStaleNonce = tracking.recipient != null && tracking.nonce != null
+                chain = candidate.chain,
+                hash = tracking.hash,
+                senderAddress = tracking.sender,
+                nonce = tracking.nonce,
+                age = candidate.age,
+                recheckStaleNonce = tracking.isGiftSpend && tracking.nonce != null
             )
             if (outcome != null) {
-                writeOutcome(tracking, outcome)
+                persistOutcome(tracking, outcome)
                 freshSubmissions.remove(candidate.key)
             }
         } catch (failure: Throwable) {
@@ -131,6 +129,19 @@ internal class EvmTransferTracker @Inject constructor(
             Log.w("EvmTransferTracker", "Could not track an EVM transfer")
         } finally {
             connection.cancel()
+        }
+    }
+
+    private suspend fun persistOutcome(tracking: TrackedEvmTransfer, outcome: EvmTransferOutcome) {
+        // A transient storage failure must not cause a second network submission or lose the receipt.
+        try {
+            trackingSource.resolve(tracking, outcome)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w("EvmTransferTracker", "Retrying EVM receipt persistence", failure)
+            delay(1.seconds)
+            trackingSource.resolve(tracking, outcome)
         }
     }
 
@@ -143,45 +154,9 @@ internal class EvmTransferTracker @Inject constructor(
         }
     }
 
-    private suspend fun adoptPendingTransfer(previous: TransferOperationJoin, tracking: EvmTransferTrackingLocal) {
-        val operation = OperationLocal.manualTransfer(
-            hash = tracking.hash,
-            address = previous.base.address,
-            chainId = tracking.chainId,
-            chainAssetId = previous.base.assetId.assetId,
-            amount = previous.transfer.amount,
-            senderAddress = tracking.sender,
-            receiverAddress = previous.transfer.receiver,
-            fee = previous.transfer.fee,
-            status = OperationBaseLocal.Status.PENDING,
-            source = OperationBaseLocal.Source.APP,
-            operationId = "evm:${tracking.hash}",
-            submittedAt = tracking.submittedAt
-        )
-        operations.adoptLegacyEvmTransfer(previous, operation, tracking)
-    }
+    private class Candidate(val tracking: TrackedEvmTransfer, val chain: Chain) {
 
-    private suspend fun writeOutcome(tracking: EvmTransferTrackingLocal, outcome: EvmTransferOutcome) {
-        val included = outcome as? EvmTransferOutcome.Included
-        val status = if (included?.successful == true) OperationBaseLocal.Status.COMPLETED else OperationBaseLocal.Status.FAILED
-        val fee = if (outcome == EvmTransferOutcome.Dropped) BigInteger.ZERO else included?.fee
-
-        operations.resolveEvmTransfer(tracking.chainId, tracking.hash, status, fee, included?.blockHash, included?.blockNumber)
-    }
-
-    private fun TransferOperationJoin.toCandidate(chains: Map<String, Chain>): Candidate? {
-        val chain = chains[base.assetId.chainId] ?: return null
-        val type = chain.assetsById[base.assetId.assetId]?.type
-        if (!chain.isEnabled || !chain.isEthereumBased || (type != Chain.Asset.Type.EvmNative && type !is Chain.Asset.Type.EvmErc20)) return null
-
-        val hash = base.hash?.lowercase() ?: return null
-        val tracking = EvmTransferTrackingLocal(chain.id, hash, transfer.sender, nonce = null, submittedAt = base.time)
-        return Candidate(tracking, chain, previous = this)
-    }
-
-    private class Candidate(val tracking: EvmTransferTrackingLocal, val chain: Chain, val previous: TransferOperationJoin? = null) {
-
-        val key = EvmTransferKey(tracking.chainId, tracking.hash)
+        val key = EvmTransferKey(chainId = tracking.chainId, hash = tracking.hash)
 
         val age get() = (System.currentTimeMillis() - tracking.submittedAt).coerceAtLeast(0).milliseconds
     }

@@ -2,8 +2,6 @@ package io.novafoundation.nova.feature_gift_impl.presentation.confirm
 
 import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.common.address.AddressIconGenerator
-import io.novafoundation.nova.analytics.AnalyticsEvent
-import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.common.base.BaseViewModel
 import io.novafoundation.nova.common.mixin.api.CustomDialogDisplayer
 import io.novafoundation.nova.common.domain.asLoaded
@@ -66,7 +64,6 @@ class CreateGiftConfirmViewModel(
     private val addressIconGenerator: AddressIconGenerator,
     private val selectedAccountUseCase: SelectedAccountUseCase,
     feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
-    private val analyticsService: AnalyticsService,
     private val customDialogDisplayer: CustomDialogDisplayer.Presentation
 ) : BaseViewModel(),
     ExternalActions by externalActions,
@@ -74,6 +71,7 @@ class CreateGiftConfirmViewModel(
     Validatable by validationExecutor {
 
     private val chainFlow = chainRegistry.chainFlow(payload.assetPayload.chainId)
+
     private val chainAssetFlow = chainFlow.map { it.assetsById.getValue(payload.assetPayload.chainAssetId) }
 
     private val metaAccountFlow = selectedAccountUseCase.selectedMetaAccountFlow()
@@ -90,7 +88,10 @@ class CreateGiftConfirmViewModel(
         .inBackground()
         .share()
 
-    val senderGiftAccount = combine(metaAccountFlow, chainFlow) { metaAccount, chain ->
+    val senderGiftAccount = combine(
+        metaAccountFlow,
+        chainFlow
+    ) { metaAccount, chain ->
         createAddressModel(
             address = metaAccount.requireAddressIn(chain),
             chain = chain
@@ -100,6 +101,7 @@ class CreateGiftConfirmViewModel(
         .share()
 
     private val feeFormatter = GiftFeeDisplayFormatter(amountFormatter)
+
     val feeMixin = feeLoaderMixinFactory.createForGiftsWithGiftFeeDisplay(
         chainAssetFlow,
         feeFormatter
@@ -120,7 +122,11 @@ class CreateGiftConfirmViewModel(
 
     private val submissionInProgress = MutableStateFlow(false)
 
-    val confirmButtonStateLiveData = combine(validationInProgressFlow, submissionInProgress, pendingFunding) { validating, submitting, pending ->
+    val confirmButtonStateLiveData = combine(
+        validationInProgressFlow,
+        submissionInProgress,
+        pendingFunding
+    ) { validating, submitting, pending ->
         val confirmLabel = resourceManager.getString(R.string.common_confirm)
         when {
             validating || submitting -> DescriptiveButtonState.Loading
@@ -204,7 +210,6 @@ class CreateGiftConfirmViewModel(
         when (error) {
             is EvmSubmissionException.Pending -> presentPendingFunding()
             is EvmSubmissionException -> {
-                analyticsService.track(AnalyticsEvent.GiftFundingFailed)
                 showError(
                     resourceManager.getString(R.string.gift_funding_failed_title),
                     resourceManager.getString(R.string.gift_funding_failed_message)
@@ -217,7 +222,6 @@ class CreateGiftConfirmViewModel(
 
     private fun presentPendingFunding() {
         pendingFunding.value = true
-        analyticsService.track(AnalyticsEvent.GiftFundingPending)
 
         customDialogDisplayer.displayDialog(
             CustomDialogDisplayer.Payload(

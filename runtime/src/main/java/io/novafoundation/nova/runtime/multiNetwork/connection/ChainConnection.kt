@@ -112,7 +112,10 @@ class ChainConnection internal constructor(
 
         observeCurrentNode()
 
-        combine(externalRequirementFlow, backgroundRequests) { requirement, requests ->
+        combine(
+            externalRequirementFlow,
+            backgroundRequests
+        ) { requirement, requests ->
             requirement == ExternalRequirement.ALLOWED || requests > 0
         }
             .distinctUntilChanged()

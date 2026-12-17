@@ -100,7 +100,12 @@ class RealExtrinsicService(
         val (extrinsic, submissionOrigin, _, callExecutionType, signingHierarchy) = buildSubmissionExtrinsic(chain, origin, formExtrinsic, submissionOptions)
         val hash = rpcCalls.submitExtrinsic(chain.id, extrinsic)
 
-        ExtrinsicSubmission(hash, submissionOrigin, callExecutionType, signingHierarchy)
+        ExtrinsicSubmission.Substrate(
+            hash = hash,
+            submissionOrigin = submissionOrigin,
+            callExecutionType = callExecutionType,
+            submissionHierarchy = signingHierarchy
+        )
     }
 
     override suspend fun submitMultiExtrinsicAwaitingInclusion(

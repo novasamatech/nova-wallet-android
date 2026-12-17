@@ -38,6 +38,8 @@ import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.Ev
 import io.novafoundation.nova.feature_external_sign_impl.data.evmApi.EvmApi
 import io.novafoundation.nova.feature_external_sign_impl.data.evmApi.EvmApiFactory
 import io.novafoundation.nova.feature_external_sign_impl.data.evmApi.FormedEvmTransaction
+import io.novafoundation.nova.feature_external_sign_impl.data.evmApi.requestedPricing
+import io.novafoundation.nova.feature_external_sign_impl.data.evmApi.requireSupported
 import io.novafoundation.nova.feature_external_sign_impl.domain.sign.BaseExternalSignInteractor
 import io.novafoundation.nova.feature_external_sign_impl.domain.sign.ConfirmDAppOperationValidationFailure
 import io.novafoundation.nova.feature_external_sign_impl.domain.sign.ConfirmDAppOperationValidationSystem
@@ -138,7 +140,11 @@ class EvmSignInteractor(
     override suspend fun chainUi(): Result<ChainUi?> = withContext(Dispatchers.Default) {
         runCatching {
             if (payload is ConfirmTx) {
-                chainRegistry.findEvmChain(payload.chainSource.evmChainId)?.let(::mapChainToUi)
+                val chain = chainRegistry.findEvmChain(payload.chainSource.evmChainId)
+                (payload.transaction as? EvmTransaction.Struct)?.requestedPricing()?.requireSupported(
+                    forceLegacy = chain?.forcesLegacyEvmTransactions == true
+                )
+                chain?.let(::mapChainToUi)
                     ?: payload.chainSource.fallbackChain?.let(::mapEvmChainToUi)
                     ?: throw ExternalSignInteractor.Error.UnsupportedChain(payload.chainSource.evmChainId.toString())
             } else {
@@ -289,7 +295,7 @@ class EvmSignInteractor(
                     nonce = basedOn.nonce?.decodeEvmQuantity(),
                     gasLimit = evmFee?.gasLimit ?: basedOn.gas?.decodeEvmQuantity(),
                     gasPricing = evmFee?.gasPricing,
-                    requestedGasPrice = basedOn.gasPrice?.decodeEvmQuantity()
+                    requestedPricing = basedOn.requestedPricing()
                 )
             }
         }

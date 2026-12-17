@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_assets.presentation.send.confirm
 
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
 import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.analytics.AmountBucket
 import io.novafoundation.nova.analytics.AnalyticsEvent
@@ -32,7 +33,7 @@ import io.novafoundation.nova.feature_assets.domain.WalletInteractor
 import io.novafoundation.nova.feature_assets.domain.send.SendInteractor
 import io.novafoundation.nova.feature_assets.domain.send.model.TransferFee
 import io.novafoundation.nova.feature_assets.presentation.AssetsRouter
-import io.novafoundation.nova.feature_assets.presentation.common.analytics.toSendFailureReason
+import io.novafoundation.nova.feature_assets.presentation.common.analytics.trackSendIssue
 import io.novafoundation.nova.feature_assets.presentation.send.TransferDraft
 import io.novafoundation.nova.feature_wallet_api.presentation.validation.transfers.autoFixSendValidationPayload
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.buildAssetTransfer
@@ -266,10 +267,20 @@ class ConfirmSendViewModel(
                 showToast(resourceManager.getString(R.string.common_transaction_submitted))
 
                 startNavigation(it.submissionHierarchy) { finishSendFlow() }
-            }.onFailure {
-                trackSendFailed(it)
-
-                showError(it)
+            }
+            .onFailure { failure ->
+                analyticsService.trackSendIssue(
+                    error = failure,
+                    asset = transfer.originChainAsset.symbol.value,
+                    network = transfer.originChain.name,
+                    destinationNetwork = transfer.destinationChain.name.takeIf { isCrossChain }
+                )
+                if (failure is EvmSubmissionException.Pending) {
+                    showToast(resourceManager.getString(R.string.evm_send_pending_message))
+                    finishSendFlow()
+                } else {
+                    showError(failure)
+                }
             }
 
         _transferSubmittingLiveData.value = false
@@ -283,17 +294,6 @@ class ConfirmSendViewModel(
                 asset = asset.token.configuration.symbol.value,
                 network = originChain().name,
                 amountBucket = AmountBucket.fromOrUnknown(usdRateRepository.amountToUsd(asset.token.configuration, transferDraft.amount)),
-                destinationNetwork = destinationChain().name.takeIf { isCrossChain }
-            )
-        )
-    }
-
-    private suspend fun trackSendFailed(error: Throwable) {
-        analyticsService.track(
-            AnalyticsEvent.SendFailed(
-                asset = originAsset().symbol.value,
-                network = originChain().name,
-                reason = error.toSendFailureReason(),
                 destinationNetwork = destinationChain().name.takeIf { isCrossChain }
             )
         )

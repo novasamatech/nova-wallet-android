@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_wallet_impl.di
 
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionService
+import io.novafoundation.nova.feature_wallet_impl.data.source.EvmTrackingSource
 import io.novafoundation.nova.feature_wallet_impl.domain.evm.EvmTransferSubmission
 import com.google.gson.Gson
 import dagger.Module
@@ -208,6 +210,8 @@ class WalletFeatureModule {
     @FeatureScope
     fun provideWalletRepository(
         operationsDao: OperationDao,
+        evmTracking: EvmTrackingSource,
+        evmTransactions: EvmTransactionService,
         phishingApi: PhishingApi,
         phishingAddressDao: PhishingAddressDao,
         assetCache: AssetCache,
@@ -216,14 +220,16 @@ class WalletFeatureModule {
         coinPriceRemoteDataSource: CoinPriceRemoteDataSource,
         currencyRepository: CurrencyRepository
     ): WalletRepository = WalletRepositoryImpl(
-        operationsDao,
-        phishingApi,
-        accountRepository,
-        assetCache,
-        phishingAddressDao,
-        coinPriceRemoteDataSource,
-        chainRegistry,
-        currencyRepository,
+        operationDao = operationsDao,
+        evmTracking = evmTracking,
+        evmTransactions = evmTransactions,
+        phishingApi = phishingApi,
+        accountRepository = accountRepository,
+        assetCache = assetCache,
+        phishingAddressDao = phishingAddressDao,
+        coinPriceRemoteDataSource = coinPriceRemoteDataSource,
+        chainRegistry = chainRegistry,
+        currencyRepository = currencyRepository,
     )
 
     @Provides
@@ -571,9 +577,9 @@ class WalletFeatureModule {
         assetSourceRegistry: AssetSourceRegistry
     ): SendUseCase {
         return RealSendUseCase(
-            walletRepository,
-            assetSourceRegistry,
-            evmTransferSubmission
+            walletRepository = walletRepository,
+            assetSourceRegistry = assetSourceRegistry,
+            evmTransferSubmission = evmTransferSubmission
         )
     }
 }

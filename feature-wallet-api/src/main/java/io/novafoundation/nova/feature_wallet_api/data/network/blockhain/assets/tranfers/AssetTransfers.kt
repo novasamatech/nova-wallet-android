@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers
 
+import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import android.util.Log
 import io.novafoundation.nova.common.address.AccountIdKey
 import io.novafoundation.nova.common.address.intoKey
@@ -166,7 +167,7 @@ interface AssetTransfers {
     suspend fun performTransferAndAwaitExecution(
         transfer: WeightedAssetTransfer,
         coroutineScope: CoroutineScope,
-        recordEvmHistory: Boolean = false
+        purpose: TransferPurpose = TransferPurpose.STANDARD
     ): Result<TransactionExecution>
 
     suspend fun totalCanDropBelowMinimumBalance(chainAsset: Chain.Asset): Boolean {

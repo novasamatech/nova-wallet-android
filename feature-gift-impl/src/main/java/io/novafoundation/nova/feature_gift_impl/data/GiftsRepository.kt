@@ -26,7 +26,8 @@ interface GiftsRepository {
         amount: BigInteger,
         creatorMetaId: Long,
         fullChainAssetId: FullChainAssetId,
-        status: Gift.Status = Gift.Status.PENDING
+        status: Gift.Status = Gift.Status.PENDING,
+        expectedFundingAmount: BigInteger? = null
     ): Long
 
     suspend fun setGiftState(id: Long, status: Gift.Status)
@@ -63,11 +64,13 @@ class RealGiftsRepository(
         amount: BigInteger,
         creatorMetaId: Long,
         fullChainAssetId: FullChainAssetId,
-        status: Gift.Status
+        status: Gift.Status,
+        expectedFundingAmount: BigInteger?
     ): Long {
         return giftsDao.createNewGift(
             GiftLocal(
                 amount = amount,
+                expectedFundingAmount = expectedFundingAmount,
                 giftAccountId = accountIdKey.value,
                 creatorMetaId = creatorMetaId,
                 chainId = fullChainAssetId.chainId,
@@ -97,6 +100,7 @@ class RealGiftsRepository(
         giftAccountId = giftAccountId,
         assetId = assetId,
         amount = amount,
+        expectedFundingAmount = expectedFundingAmount ?: amount,
         status = when (status) {
             GiftLocal.Status.PENDING -> Gift.Status.PENDING
             GiftLocal.Status.CLAIMED -> Gift.Status.CLAIMED

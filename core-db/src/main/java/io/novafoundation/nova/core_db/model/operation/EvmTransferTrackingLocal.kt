@@ -1,5 +1,6 @@
 package io.novafoundation.nova.core_db.model.operation
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import java.math.BigInteger
@@ -19,5 +20,10 @@ data class EvmTransferTrackingLocal(
     val fee: BigInteger? = null,
     val blockHash: String? = null,
     val blockNumber: BigInteger? = null,
-    val recipient: String? = null
-)
+    val recipient: String? = null,
+    @ColumnInfo(defaultValue = "'NORMAL'") val purpose: Purpose = Purpose.NORMAL,
+    @ColumnInfo(defaultValue = "0") val dropped: Boolean = false
+) {
+
+    enum class Purpose { NORMAL, GIFT_FUNDING, GIFT_SPEND }
+}

@@ -40,7 +40,6 @@ class EvmNonceMonitorTest {
             "nonce too low",
             "REPLACEMENT_TRANSACTION_UNDERPRICED",
             "gas price too low to replace",
-            "insufficient funds for gas * price + value",
             "node temporarily unavailable"
         )
 
@@ -49,6 +48,7 @@ class EvmNonceMonitorTest {
         }
 
         assertTrue(EvmRpcException(-32000, "max fee per gas less than block base fee").isDefinitiveSendRejection())
+        assertTrue(EvmRpcException(-32000, "insufficient funds for gas * price + value").isDefinitiveSendRejection())
         assertTrue(EvmRpcException(-32000, "INVALID_SENDER").isDefinitiveSendRejection())
     }
 }

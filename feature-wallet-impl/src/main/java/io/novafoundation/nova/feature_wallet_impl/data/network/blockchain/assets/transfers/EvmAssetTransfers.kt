@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.transfers
 
+import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EthereumTransactionExecution
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionService
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.intoOrigin
@@ -23,27 +24,31 @@ abstract class EvmAssetTransfers(
     protected abstract fun EvmTransactionBuilder.buildTransfer(transfer: AssetTransfer)
 
     override suspend fun calculateFee(transfer: AssetTransfer, coroutineScope: CoroutineScope): Fee {
-        return evmTransactionService.calculateFee(transfer.originChain.id, transfer.sender.intoOrigin(), fallbackGasLimit) {
+        return evmTransactionService.calculateFee(
+            chainId = transfer.originChain.id,
+            origin = transfer.sender.intoOrigin(),
+            fallbackGasLimit = fallbackGasLimit
+        ) {
             buildTransfer(transfer)
         }
     }
 
     override suspend fun performTransfer(transfer: WeightedAssetTransfer, coroutineScope: CoroutineScope): Result<ExtrinsicSubmission> {
-        return submit(transfer, recordHistory = true)
+        return submit(transfer, purpose = TransferPurpose.STANDARD)
     }
 
     override suspend fun performTransferAndAwaitExecution(
         transfer: WeightedAssetTransfer,
         coroutineScope: CoroutineScope,
-        recordEvmHistory: Boolean
+        purpose: TransferPurpose
     ): Result<TransactionExecution> {
-        val submission = submit(transfer, recordEvmHistory).getOrElse { return Result.failure(it) }
+        val submission = submit(transfer, purpose).getOrElse { return Result.failure(it) }
         return trackedSubmission.awaitInclusion(transfer.originChain, submission.hash).map { inclusion ->
             TransactionExecution.Ethereum(EthereumTransactionExecution(submission.hash, inclusion.blockHash, submission.submissionHierarchy))
         }
     }
 
-    private suspend fun submit(transfer: WeightedAssetTransfer, recordHistory: Boolean): Result<ExtrinsicSubmission> {
+    private suspend fun submit(transfer: WeightedAssetTransfer, purpose: TransferPurpose): Result<ExtrinsicSubmission> {
         val signed = evmTransactionService.signTransaction(
             chainId = transfer.originChain.id,
             presetFee = transfer.fee.submissionFee,
@@ -53,6 +58,6 @@ abstract class EvmAssetTransfers(
             buildTransfer(transfer)
         }.getOrElse { return Result.failure(it) }
 
-        return trackedSubmission.submit(signed, transfer, recordHistory)
+        return trackedSubmission.submit(signed, transfer, purpose)
     }
 }

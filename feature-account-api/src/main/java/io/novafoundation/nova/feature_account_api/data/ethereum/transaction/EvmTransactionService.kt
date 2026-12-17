@@ -12,7 +12,7 @@ import kotlin.time.Duration
 typealias EvmTransactionBuilding = EvmTransactionBuilder.() -> Unit
 
 class SignedEvmTransaction(
-    val submission: ExtrinsicSubmission,
+    val submission: ExtrinsicSubmission.Evm,
     val broadcast: suspend () -> Unit
 )
 
@@ -32,6 +32,8 @@ interface EvmTransactionService {
         fallbackGasLimit: BigInteger = DefaultGasProvider.GAS_LIMIT,
         building: EvmTransactionBuilding,
     ): Result<SignedEvmTransaction>
+
+    suspend fun confirmedNonce(chainId: ChainId, sender: String): BigInteger
 
     suspend fun trackTransfer(
         chain: Chain,

@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.transfers
 
+import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import io.novafoundation.nova.common.validation.ValidationSystem
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.intoOrigin
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
@@ -63,7 +64,7 @@ abstract class BaseAssetTransfers(
     override suspend fun performTransferAndAwaitExecution(
         transfer: WeightedAssetTransfer,
         coroutineScope: CoroutineScope,
-        recordEvmHistory: Boolean
+        purpose: TransferPurpose
     ): Result<TransactionExecution> {
         val submissionOptions = ExtrinsicService.SubmissionOptions(transfer.feePaymentCurrency)
 

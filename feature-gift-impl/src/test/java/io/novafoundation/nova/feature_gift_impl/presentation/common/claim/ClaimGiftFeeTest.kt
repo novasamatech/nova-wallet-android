@@ -1,18 +1,21 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.common.claim
 
-import io.novafoundation.nova.analytics.AnalyticsEvent
-import io.novafoundation.nova.analytics.AnalyticsService
+import io.novafoundation.nova.feature_wallet_api.domain.model.PendingEvmSubmission
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
 import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_gift_impl.domain.ClaimGiftInteractor
+import io.novafoundation.nova.feature_gift_impl.domain.PreparedGiftClaim
 import io.novafoundation.nova.feature_gift_impl.domain.GiftBalanceCannotCoverFee
 import io.novafoundation.nova.feature_gift_impl.domain.models.ClaimableGift
 import io.novafoundation.nova.feature_gift_impl.domain.models.GiftAmountWithFee
 import io.novafoundation.nova.feature_gift_impl.domain.models.withGiftClaimBuffer
+import io.novafoundation.nova.feature_gift_impl.domain.models.GiftFee
+import io.novafoundation.nova.feature_gift_impl.domain.models.forGiftSpend
 import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,7 +23,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
-import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.times
 import org.mockito.Mockito.`when`
 import java.math.BigDecimal
@@ -31,21 +33,45 @@ class ClaimGiftFeeTest {
     private val asset = mock(Chain.Asset::class.java)
 
     private val fee = EvmFee(
-        21_000.toBigInteger(),
-        GasPricing.Eip1559.fromBaseFee(106_500_000.toBigInteger(), BigInteger.ZERO),
-        SubmissionOrigin.singleOrigin(ByteArray(20)),
-        asset
+        gasLimit = 21_000.toBigInteger(),
+        gasPricing = GasPricing.Eip1559.fromBaseFee(106_500_000.toBigInteger(), BigInteger.ZERO),
+        submissionOrigin = SubmissionOrigin.singleOrigin(ByteArray(20)),
+        asset = asset
     )
 
     private val claimInteractor = mock(ClaimGiftInteractor::class.java)
-
-    private val analyticsService = mock(AnalyticsService::class.java)
 
     private val gift = mock(ClaimableGift::class.java)
 
     private val giftMetaAccount = mock(MetaAccount::class.java)
 
     private val giftRecipient = mock(MetaAccount::class.java)
+
+    @Test
+    fun `native gift sends reserve the exact quoted fixed gas price for the sweep`() {
+        `when`(asset.type).thenReturn(Chain.Asset.Type.EvmNative)
+
+        val sweep = fee.forGiftSpend(asset) as EvmFee
+
+        assertEquals(GasPricing.Legacy(fee.gasPricing.expectedFeePerGas), sweep.gasPricing)
+        assertEquals(fee.displayAmount, sweep.amount)
+        assertEquals(fee.gasLimit, sweep.gasLimit)
+    }
+
+    @Test
+    fun `ERC20 transfers preserve the selected fee model`() {
+        `when`(asset.type).thenReturn(Chain.Asset.Type.EvmErc20("0x01"))
+        assertEquals(fee, fee.forGiftSpend(asset))
+    }
+
+    @Test
+    fun `total gift fee displays expected creation gas and the actual claim funding`() {
+        val funding = fee.withGiftClaimBuffer()
+        val giftFee = GiftFee(createGiftFee = fee, claimGiftFee = funding)
+
+        assertEquals(fee.displayAmount + funding.amount, giftFee.displayAmount)
+        assertEquals(fee.amount + funding.amount, giftFee.amount)
+    }
 
     @Test
     fun `funds the future claim with twice the expected fee`() {
@@ -57,9 +83,9 @@ class ClaimGiftFeeTest {
 
     @Test
     fun `blocks a gift at or below the reserve and shows zero claimable amount`() {
-        val below = GiftAmountWithFee(BigDecimal.ONE.negate(), fee)
-        val at = GiftAmountWithFee(BigDecimal.ZERO, fee)
-        val above = GiftAmountWithFee(BigDecimal.ONE, fee)
+        val below = GiftAmountWithFee(amount = BigDecimal.ONE.negate(), fee = fee)
+        val at = GiftAmountWithFee(amount = BigDecimal.ZERO, fee = fee)
+        val above = GiftAmountWithFee(amount = BigDecimal.ONE, fee = fee)
 
         assertTrue(below.feeLeavesNoClaimableBalance)
         assertEquals(BigDecimal.ZERO, below.amount)
@@ -69,63 +95,117 @@ class ClaimGiftFeeTest {
     }
 
     @Test
-    fun `maps insufficient fee balance to a distinct error and tracks it`() = runBlocking {
-        val amountWithFee = GiftAmountWithFee(BigDecimal.ZERO, fee)
-        `when`(claimInteractor.claimGift(gift, amountWithFee, giftMetaAccount, giftRecipient, this))
+    fun `maps insufficient fee balance to a distinct error`() = runBlocking {
+        val amountWithFee = GiftAmountWithFee(amount = BigDecimal.ZERO, fee = fee)
+        val prepared = PreparedGiftClaim.Quoted(amountWithFee = amountWithFee, giftMetaAccount = giftMetaAccount)
+        `when`(claimInteractor.claimGift(gift, prepared, giftRecipient, this))
             .thenReturn(Result.failure(GiftBalanceCannotCoverFee()))
-        val mixin = RealClaimGiftMixin(claimInteractor, this, analyticsService)
+        val mixin = claimMixin()
 
-        val result = mixin.claimGift(gift, amountWithFee, giftMetaAccount, giftRecipient)
+        val result = mixin.claimGift(gift, prepared, giftRecipient)
 
         assertTrue(result.exceptionOrNull() is ClaimGiftException.InsufficientFeeBalance)
         assertFalse(mixin.claimingInProgressFlow.value)
-        verify(analyticsService).track(AnalyticsEvent.GiftClaimBlockedByFee)
     }
 
     @Test
-    fun `does not track insufficient fee for other failures`() = runBlocking {
-        val amountWithFee = GiftAmountWithFee(BigDecimal.ONE, fee)
-        `when`(claimInteractor.claimGift(gift, amountWithFee, giftMetaAccount, giftRecipient, this))
+    fun `does not misclassify unknown errors as insufficient fee balance`() = runBlocking {
+        val amountWithFee = GiftAmountWithFee(amount = BigDecimal.ONE, fee = fee)
+        val prepared = PreparedGiftClaim.Quoted(amountWithFee = amountWithFee, giftMetaAccount = giftMetaAccount)
+        `when`(claimInteractor.claimGift(gift, prepared, giftRecipient, this))
             .thenReturn(Result.failure(IllegalStateException()))
-        val mixin = RealClaimGiftMixin(claimInteractor, this, analyticsService)
+        val mixin = claimMixin()
 
-        val result = mixin.claimGift(gift, amountWithFee, giftMetaAccount, giftRecipient)
+        val result = mixin.claimGift(gift, prepared, giftRecipient)
 
         assertTrue(result.exceptionOrNull() is ClaimGiftException.UnknownError)
-        verifyNoInteractions(analyticsService)
     }
 
     @Test
     fun `a definitively failed claim allows another attempt`() = runBlocking {
-        val amountWithFee = GiftAmountWithFee(BigDecimal.ONE, fee)
-        `when`(claimInteractor.claimGift(gift, amountWithFee, giftMetaAccount, giftRecipient, this))
+        val amountWithFee = GiftAmountWithFee(amount = BigDecimal.ONE, fee = fee)
+        val prepared = PreparedGiftClaim.Quoted(amountWithFee = amountWithFee, giftMetaAccount = giftMetaAccount)
+        `when`(claimInteractor.claimGift(gift, prepared, giftRecipient, this))
             .thenReturn(Result.failure(EvmSubmissionException.Reverted("0x1234")))
             .thenReturn(Result.failure(EvmSubmissionException.Dropped("0x5678")))
             .thenReturn(Result.success(Unit))
-        val mixin = RealClaimGiftMixin(claimInteractor, this, analyticsService)
+        val mixin = claimMixin()
 
         repeat(2) {
-            assertTrue(mixin.claimGift(gift, amountWithFee, giftMetaAccount, giftRecipient).isFailure)
+            assertTrue(mixin.claimGift(gift, prepared, giftRecipient).isFailure)
             assertFalse(mixin.pendingSubmission.value)
             assertFalse(mixin.claimingInProgressFlow.value)
         }
-        assertTrue(mixin.claimGift(gift, amountWithFee, giftMetaAccount, giftRecipient).isSuccess)
+        assertTrue(mixin.claimGift(gift, prepared, giftRecipient).isSuccess)
     }
 
     @Test
-    fun `does not resubmit a gift claim while its outcome is pending`() = runBlocking {
-        val amountWithFee = GiftAmountWithFee(BigDecimal.ONE, fee)
-        `when`(claimInteractor.claimGift(gift, amountWithFee, giftMetaAccount, giftRecipient, this))
-            .thenReturn(Result.failure(EvmSubmissionException.Pending("0x1234")))
-        val mixin = RealClaimGiftMixin(claimInteractor, this, analyticsService)
+    fun `failed pending claims preserve the original error and clear progress`() = runBlocking {
+        val pending = PreparedGiftClaim.Pending(PendingEvmSubmission(hash = "0x1234", recipient = "0xabcd"))
+        val failures = listOf(
+            EvmSubmissionException.Dropped("0x1234"),
+            EvmSubmissionException.Reverted("0x1234"),
+            EvmSubmissionException.Rejected("0x1234", IllegalStateException())
+        )
+        val mixin = claimMixin()
 
-        val first = mixin.claimGift(gift, amountWithFee, giftMetaAccount, giftRecipient)
-        val second = mixin.claimGift(gift, amountWithFee, giftMetaAccount, giftRecipient)
+        for (failure in failures) {
+            `when`(claimInteractor.claimGift(gift, pending, giftRecipient, this)).thenReturn(Result.failure(failure))
+
+            val error = mixin.claimGift(gift, pending, giftRecipient).exceptionOrNull()
+
+            assertTrue(error is ClaimGiftException.UnknownError)
+            assertEquals(failure, error?.cause)
+            assertFalse(mixin.claimingInProgressFlow.value)
+            assertFalse(mixin.pendingSubmission.value)
+        }
+    }
+
+    @Test
+    fun `checking a completed claim cannot submit it again`() = runBlocking<Unit> {
+        val pending = PreparedGiftClaim.Pending(PendingEvmSubmission(hash = "0x1234", recipient = "0xabcd"))
+        `when`(claimInteractor.claimGift(gift, pending, giftRecipient, this)).thenReturn(Result.success(Unit))
+        val mixin = claimMixin()
+
+        assertTrue(mixin.claimGift(gift, pending, giftRecipient).isSuccess)
+        assertTrue(mixin.claimGift(gift, pending, giftRecipient).isFailure)
+        verify(claimInteractor, times(1)).claimGift(gift, pending, giftRecipient, this)
+    }
+
+    @Test
+    fun `an unexpected thrown failure clears progress and permits another attempt`() = runBlocking {
+        val prepared = PreparedGiftClaim.Quoted(amountWithFee = GiftAmountWithFee(amount = BigDecimal.ONE, fee = fee), giftMetaAccount = giftMetaAccount)
+        `when`(claimInteractor.claimGift(gift, prepared, giftRecipient, this))
+            .thenThrow(IllegalStateException("storage unavailable"))
+            .thenReturn(Result.success(Unit))
+        val mixin = claimMixin()
+
+        assertTrue(mixin.claimGift(gift, prepared, giftRecipient).exceptionOrNull() is ClaimGiftException.UnknownError)
+        assertFalse(mixin.claimingInProgressFlow.value)
+        assertTrue(mixin.claimGift(gift, prepared, giftRecipient).isSuccess)
+    }
+
+    @Test
+    fun `does not resubmit a gift claim while its outcome is pending`() = runBlocking<Unit> {
+        val amountWithFee = GiftAmountWithFee(amount = BigDecimal.ONE, fee = fee)
+        val prepared = PreparedGiftClaim.Quoted(amountWithFee = amountWithFee, giftMetaAccount = giftMetaAccount)
+        `when`(claimInteractor.claimGift(gift, prepared, giftRecipient, this))
+            .thenReturn(Result.failure(EvmSubmissionException.Pending("0x1234")))
+        val mixin = claimMixin()
+
+        val first = mixin.claimGift(gift, prepared, giftRecipient)
+        val second = mixin.claimGift(gift, prepared, giftRecipient)
 
         assertTrue(mixin.pendingSubmission.value)
         assertTrue(first.exceptionOrNull() is ClaimGiftException.PendingSubmission)
         assertTrue(second.exceptionOrNull() is ClaimGiftException.PendingSubmission)
-        verify(claimInteractor, times(1)).claimGift(gift, amountWithFee, giftMetaAccount, giftRecipient, this)
-        verify(analyticsService).track(AnalyticsEvent.GiftClaimPending)
+        verify(claimInteractor, times(1)).claimGift(gift, prepared, giftRecipient, this)
+    }
+
+    private fun CoroutineScope.claimMixin(): RealClaimGiftMixin {
+        return RealClaimGiftMixin(
+            claimGiftInteractor = claimInteractor,
+            coroutineScope = this
+        )
     }
 }

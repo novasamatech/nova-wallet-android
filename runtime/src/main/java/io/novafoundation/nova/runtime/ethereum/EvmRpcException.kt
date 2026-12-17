@@ -2,7 +2,7 @@ package io.novafoundation.nova.runtime.ethereum
 
 import org.web3j.protocol.core.Response
 
-class EvmRpcException(val type: Type, message: String) : Throwable("${type.name}: $message") {
+class EvmRpcException(val type: Type, message: String) : RuntimeException("${type.name}: $message") {
 
     enum class Type(val code: Int?) {
         EXECUTION_REVERTED(-32603),

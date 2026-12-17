@@ -6,9 +6,9 @@ import io.novafoundation.nova.feature_dapp_impl.web3.Web3Transport
 import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.EthereumAddress
 import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.MetamaskChain
 import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.MetamaskPersonalSignMessage
-import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.MetamaskTransaction
 import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.MetamaskTypedMessage
 import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.SignedMessage
+import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.EvmTransaction
 
 sealed class MetamaskTransportRequest<R>(
     val id: String,
@@ -65,7 +65,7 @@ sealed class MetamaskTransportRequest<R>(
         id: String,
         gson: Gson,
         responder: MetamaskResponder,
-        val transaction: MetamaskTransaction
+        val transaction: EvmTransaction.Struct
     ) : MetamaskTransportRequest<TransactionHash>(id, gson, responder)
 
     class SignTypedMessage(

@@ -1,5 +1,9 @@
 package io.novafoundation.nova.feature_wallet_impl.data.repository
 
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionService
+import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
+import io.novafoundation.nova.feature_wallet_impl.data.source.EvmTrackingSource
 import io.novafoundation.nova.core_db.dao.OperationDao
 import io.novafoundation.nova.core_db.dao.PhishingAddressDao
 import io.novafoundation.nova.core_db.model.operation.EvmTransferTrackingLocal
@@ -28,9 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.any
@@ -65,13 +67,37 @@ class WalletRepositoryEvmSubmissionTest {
 
     private val currencies = mock(CurrencyRepository::class.java)
 
-    private val repository = WalletRepositoryImpl(operationDao, phishingApi, accounts, assets, phishingAddresses, prices, chains, currencies)
+    private val trackingSource = EvmTrackingSource(operations = operationDao, chainRegistry = chains)
+
+    private val evmTransactions = mock(EvmTransactionService::class.java)
+
+    private val repository = WalletRepositoryImpl(
+        operationDao = operationDao,
+        evmTracking = trackingSource,
+        evmTransactions = evmTransactions,
+        phishingApi = phishingApi,
+        accountRepository = accounts,
+        assetCache = assets,
+        phishingAddressDao = phishingAddresses,
+        coinPriceRemoteDataSource = prices,
+        chainRegistry = chains,
+        currencyRepository = currencies
+    )
+
+    private fun submission(hash: String, nonce: BigInteger): ExtrinsicSubmission.Evm {
+        val submission = mock(ExtrinsicSubmission.Evm::class.java)
+        `when`(submission.hash).thenReturn(hash)
+        `when`(submission.nonce).thenReturn(nonce)
+        return submission
+    }
 
     @Test
-    fun `reserves the actual funding amount and fee and records a recipient only for gift spends`() = runTest {
+    fun `reserves the actual funding amount and fee and tracks both gift recipients`() = runTest {
         val transfer = fundingTransfer()
 
-        repository.reserveEvmTransfer("0xABCD", transfer, BigInteger.ONE, recordHistory = true)
+        `when`(operationDao.reserveEvmTransfer(any() ?: row, any(OperationLocal::class.java))).thenReturn(true)
+        `when`(operationDao.reserveEvmTransfer(any() ?: row, isNull())).thenReturn(true)
+        trackingSource.reserve(submission("0xABCD", BigInteger.ONE), transfer, TransferPurpose.GIFT_FUNDING)
         val tracking = ArgumentCaptor.forClass(EvmTransferTrackingLocal::class.java)
         val draft = ArgumentCaptor.forClass(OperationLocal::class.java)
         verify(operationDao).reserveEvmTransfer(tracking.capture() ?: row, draft.capture())
@@ -82,40 +108,45 @@ class WalletRepositoryEvmSubmissionTest {
         assertEquals(2003.toBigInteger(), funding.amount)
         assertEquals(3.toBigInteger(), funding.fee)
         assertEquals(row.hash, tracking.value.hash)
-        assertNull(tracking.value.recipient)
+        assertEquals("recipient", tracking.value.recipient)
+        assertEquals(BigInteger.ONE, tracking.value.nonce)
+        assertEquals(EvmTransferTrackingLocal.Purpose.GIFT_FUNDING, tracking.value.purpose)
 
-        repository.reserveEvmTransfer("0xCAFE", transfer, BigInteger.TEN, recordHistory = false)
+        trackingSource.reserve(submission("0xCAFE", BigInteger.TEN), transfer, TransferPurpose.GIFT_SPEND)
         val spend = ArgumentCaptor.forClass(EvmTransferTrackingLocal::class.java)
         verify(operationDao).reserveEvmTransfer(spend.capture() ?: row, isNull())
         assertEquals("0xcafe", spend.value.hash)
         assertEquals(BigInteger.TEN, spend.value.nonce)
         assertEquals("recipient", spend.value.recipient)
+        assertEquals(EvmTransferTrackingLocal.Purpose.GIFT_SPEND, spend.value.purpose)
     }
 
     @Test
-    fun `reserves just monitoring when the visible draft cannot be stored`() = runTest {
+    fun `a failed history insert must never leave an unreachable funding reservation`() = runTest {
         val transfer = fundingTransfer()
         val draftFailure = IllegalStateException("draft unavailable")
         `when`(operationDao.reserveEvmTransfer(any() ?: row, any(OperationLocal::class.java))).thenThrow(draftFailure)
-        `when`(operationDao.reserveEvmTransfer(any() ?: row, isNull())).thenReturn(true)
 
-        assertTrue(repository.reserveEvmTransfer(row.hash, transfer, BigInteger.ONE, recordHistory = true))
+        val failure = runCatching {
+            trackingSource.reserve(submission(row.hash, BigInteger.ONE), transfer, TransferPurpose.GIFT_FUNDING)
+        }.exceptionOrNull()
 
-        val tracking = ArgumentCaptor.forClass(EvmTransferTrackingLocal::class.java)
-        verify(operationDao).reserveEvmTransfer(tracking.capture() ?: row, isNull())
-        assertNull(tracking.value.recipient)
+        assertSame(draftFailure, failure)
+        verify(operationDao, org.mockito.Mockito.never()).reserveEvmTransfer(any() ?: row, isNull())
     }
 
     @Test
-    fun `draft mapping failure still requires a successful monitoring reservation`() = runTest {
+    fun `draft mapping failure aborts before reserving an invisible standard transfer`() = runTest {
         val transfer = fundingTransfer()
-        `when`(transfer.amount).thenThrow(IllegalStateException("amount unavailable"))
-        val storageFailure = IllegalStateException("tracking unavailable")
-        `when`(operationDao.reserveEvmTransfer(any() ?: row, isNull())).thenThrow(storageFailure)
+        val mappingFailure = IllegalStateException("amount unavailable")
+        `when`(transfer.amount).thenThrow(mappingFailure)
 
-        val failure = runCatching { repository.reserveEvmTransfer(row.hash, transfer, BigInteger.ONE, recordHistory = true) }.exceptionOrNull()
+        val failure = runCatching {
+            trackingSource.reserve(submission(row.hash, BigInteger.ONE), transfer, TransferPurpose.STANDARD)
+        }.exceptionOrNull()
 
-        assertSame(storageFailure, failure)
+        assertSame(mappingFailure, failure)
+        verify(operationDao, org.mockito.Mockito.never()).reserveEvmTransfer(any() ?: row, isNull())
     }
 
     @Test
@@ -127,18 +158,21 @@ class WalletRepositoryEvmSubmissionTest {
 
         resolved.value = row.copy(status = COMPLETED, fee = 10.toBigInteger(), blockHash = "block", blockNumber = 42.toBigInteger())
 
-        val expected = EvmTransferOutcome.Included(true, 10.toBigInteger(), "block", 42.toBigInteger())
+        val expected = EvmTransferOutcome.Included(successful = true, fee = 10.toBigInteger(), blockHash = "block", blockNumber = 42.toBigInteger())
         assertEquals(expected, activeScreen.await())
         assertEquals(expected, repository.awaitEvmSubmission(row.chainId, row.hash))
     }
 
     @Test
     fun `dropped transactions are distinct from reverted receipts`() = runTest {
-        resolved.value = row.copy(status = FAILED, fee = BigInteger.ZERO)
+        resolved.value = row.copy(status = FAILED, fee = BigInteger.ZERO, dropped = true)
         assertEquals(EvmTransferOutcome.Dropped, repository.awaitEvmSubmission(row.chainId, row.hash))
 
         resolved.value = row.copy(status = FAILED, fee = 3.toBigInteger(), blockHash = "block")
-        assertEquals(EvmTransferOutcome.Included(false, 3.toBigInteger(), "block", null), repository.awaitEvmSubmission(row.chainId, row.hash))
+        assertEquals(
+            EvmTransferOutcome.Included(successful = false, fee = 3.toBigInteger(), blockHash = "block", blockNumber = null),
+            repository.awaitEvmSubmission(row.chainId, row.hash)
+        )
     }
 
     @Test
@@ -155,13 +189,19 @@ class WalletRepositoryEvmSubmissionTest {
         assertEquals(row.hash, pending.hash)
 
         resolved.value = row.copy(status = COMPLETED, blockHash = "block")
-        assertEquals(EvmTransferOutcome.Included(true, null, "block", null), repository.awaitEvmSubmission(row.chainId, row.hash))
+        assertEquals(
+            EvmTransferOutcome.Included(successful = true, fee = null, blockHash = "block", blockNumber = null),
+            repository.awaitEvmSubmission(row.chainId, row.hash)
+        )
     }
 
     @Test
     fun `indexed success preserves missing block metadata`() = runTest {
         resolved.value = row.copy(status = COMPLETED)
-        assertEquals(EvmTransferOutcome.Included(true, null, null, null), repository.awaitEvmSubmission(row.chainId, row.hash))
+        assertEquals(
+            EvmTransferOutcome.Included(successful = true, fee = null, blockHash = null, blockNumber = null),
+            repository.awaitEvmSubmission(row.chainId, row.hash)
+        )
     }
 
     private fun fundingTransfer(): WeightedAssetTransfer {

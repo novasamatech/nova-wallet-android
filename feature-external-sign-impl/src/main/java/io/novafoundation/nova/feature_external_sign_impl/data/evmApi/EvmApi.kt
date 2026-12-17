@@ -22,6 +22,8 @@ import org.web3j.protocol.core.methods.request.Transaction
 import org.web3j.protocol.http.HttpService
 import java.math.BigInteger
 
+private val MAX_UINT256 = BigInteger.ONE.shiftLeft(256) - BigInteger.ONE
+
 class FormedEvmTransaction(val transaction: RawTransaction, val gasPricing: GasPricing)
 
 interface EvmApi {
@@ -34,7 +36,7 @@ interface EvmApi {
         nonce: BigInteger? = null,
         gasLimit: BigInteger? = null,
         gasPricing: GasPricing? = null,
-        requestedGasPrice: BigInteger? = null,
+        requestedPricing: RequestedGasPricing = RequestedGasPricing.Automatic,
     ): FormedEvmTransaction
 
     /**
@@ -80,6 +82,7 @@ class EvmApiFactory(
                     web3 = knownWeb3jApi,
                     chainId = chainSource.evmChainId.toLong(),
                     shouldShutdown = false,
+                    forceLegacy = forceLegacy,
                     gasPriceProvider = gasPriceProviderFactory.create(knownWeb3jApi, forceLegacy)
                 )
             }
@@ -91,6 +94,7 @@ class EvmApiFactory(
                     web3 = web3Api,
                     chainId = chainSource.evmChainId.toLong(),
                     shouldShutdown = true,
+                    forceLegacy = forceLegacy,
                     gasPriceProvider = gasPriceProviderFactory.create(web3Api, forceLegacy)
                 )
             }
@@ -109,6 +113,7 @@ internal class Web3JEvmApi(
     private val chainId: Long,
     private val shouldShutdown: Boolean,
     private val gasPriceProvider: GasPriceProvider,
+    private val forceLegacy: Boolean = false,
 ) : EvmApi {
 
     override suspend fun formTransaction(
@@ -119,11 +124,12 @@ internal class Web3JEvmApi(
         nonce: BigInteger?,
         gasLimit: BigInteger?,
         gasPricing: GasPricing?,
-        requestedGasPrice: BigInteger?,
+        requestedPricing: RequestedGasPricing,
     ): FormedEvmTransaction {
+        requestedPricing.requireSupported(forceLegacy)
+        val finalGasPricing = gasPricing ?: resolvePricing(requestedPricing)
+        require(requestedPricing.matches(finalGasPricing)) { "Confirmed fee conflicts with the requested transaction" }
         val finalNonce = nonce ?: getNonce(fromAddress)
-        val explicitLegacyPricing = requestedGasPrice?.takeIf { it > BigInteger.ZERO }?.let { GasPricing.Legacy(it) }
-        val finalGasPricing = explicitLegacyPricing ?: gasPricing ?: gasPriceProvider.getGasPricing()
 
         val dataOrDefault = data.orEmpty()
 
@@ -151,6 +157,27 @@ internal class Web3JEvmApi(
         )
 
         return FormedEvmTransaction(transaction, finalGasPricing)
+    }
+
+    private suspend fun resolvePricing(request: RequestedGasPricing): GasPricing = when (request) {
+        RequestedGasPricing.Automatic -> gasPriceProvider.getGasPricing()
+        is RequestedGasPricing.Legacy -> GasPricing.Legacy(request.price ?: web3.ethGasPrice().sendSuspend().requireRpcResult().gasPrice)
+        is RequestedGasPricing.Dynamic -> {
+            val block = web3.ethGetBlockByNumber(DefaultBlockParameterName.LATEST, false).sendSuspend().requireRpcResult().block
+            require(block?.baseFeePerGasRaw != null) { "Network does not support EIP-1559 fees" }
+            val baseFee = block.baseFeePerGas
+            val priority = request.priority ?: run {
+                val suggested = web3.ethMaxPriorityFeePerGas().sendSuspend().requireRpcResult().maxPriorityFeePerGas
+                val defaultPriority = GasPricing.Eip1559.fromBaseFee(baseFee, suggested).maxPriorityFeePerGas
+                request.cap?.let(defaultPriority::min) ?: defaultPriority
+            }
+            val cap = request.cap ?: (baseFee * 2.toBigInteger() + priority).min(MAX_UINT256)
+            GasPricing.Eip1559(
+                maxPriorityFeePerGas = priority,
+                maxFeePerGas = cap,
+                expectedFeePerGas = cap.min(baseFee + priority)
+            )
+        }
     }
 
     override suspend fun sendTransaction(

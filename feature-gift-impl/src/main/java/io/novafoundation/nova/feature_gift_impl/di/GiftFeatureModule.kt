@@ -2,7 +2,6 @@ package io.novafoundation.nova.feature_gift_impl.di
 
 import dagger.Module
 import dagger.Provides
-import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.common.data.memory.ComputationalCache
 import io.novafoundation.nova.common.data.secrets.v2.SecretStoreV2
 import io.novafoundation.nova.common.data.storage.encrypt.EncryptedPreferences
@@ -58,9 +57,20 @@ class GiftFeatureModule {
         repository: GiftsRepository,
         assetSourceRegistry: AssetSourceRegistry,
         chainRegistry: ChainRegistry,
-        selectedAccountUseCase: SelectedAccountUseCase
+        selectedAccountUseCase: SelectedAccountUseCase,
+        walletRepository: WalletRepository,
+        giftSecretsRepository: GiftSecretsRepository,
+        accountRepository: AccountRepository
     ): GiftsInteractor {
-        return RealGiftsInteractor(repository, assetSourceRegistry, chainRegistry, selectedAccountUseCase)
+        return RealGiftsInteractor(
+            giftsRepository = repository,
+            assetSourceRegistry = assetSourceRegistry,
+            chainRegistry = chainRegistry,
+            selectedAccountUseCase = selectedAccountUseCase,
+            walletRepository = walletRepository,
+            giftSecrets = giftSecretsRepository,
+            accounts = accountRepository
+        )
     }
 
     @Provides
@@ -156,8 +166,7 @@ class GiftFeatureModule {
 
     @Provides
     @FeatureScope
-    fun provideClaimGiftMixinFactory(claimGiftInteractor: ClaimGiftInteractor, analyticsService: AnalyticsService) =
-        ClaimGiftMixinFactory(claimGiftInteractor, analyticsService)
+    fun provideClaimGiftMixinFactory(claimGiftInteractor: ClaimGiftInteractor) = ClaimGiftMixinFactory(claimGiftInteractor)
 
     @Provides
     @FeatureScope

@@ -62,7 +62,10 @@ class EvmTransactionWatcherTest {
         }
         stubNonce(latestNonce = "0x5")
 
-        assertEquals(EvmTransferOutcome.Included(true, null, "0xa1", null), trackTransfer(4.toBigInteger(), Duration.ZERO))
+        assertEquals(
+            EvmTransferOutcome.Included(successful = true, fee = null, blockHash = "0xa1", blockNumber = null),
+            trackTransfer(4.toBigInteger(), Duration.ZERO)
+        )
         assertEquals(3, readCount)
     }
 
@@ -76,7 +79,10 @@ class EvmTransactionWatcherTest {
         }
         stubNonce(latestNonce = "0x5")
 
-        assertEquals(EvmTransferOutcome.Included(false, null, "0xa1", null), trackTransfer(4.toBigInteger(), Duration.ZERO))
+        assertEquals(
+            EvmTransferOutcome.Included(successful = false, fee = null, blockHash = "0xa1", blockNumber = null),
+            trackTransfer(4.toBigInteger(), Duration.ZERO)
+        )
         assertEquals(11, readCount)
     }
 
@@ -113,7 +119,10 @@ class EvmTransactionWatcherTest {
 
         val outcome = trackTransfer(nonce = null, age = Duration.ZERO)
 
-        assertEquals(EvmTransferOutcome.Included(true, 21_000_000_000_000.toBigInteger(), "0xa1", 18.toBigInteger()), outcome)
+        assertEquals(
+            EvmTransferOutcome.Included(successful = true, fee = 21_000_000_000_000.toBigInteger(), blockHash = "0xa1", blockNumber = 18.toBigInteger()),
+            outcome
+        )
         assertTrue(testScheduler.currentTime > 120_000L)
         verify(api, never()).ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST)
     }
@@ -164,7 +173,10 @@ class EvmTransactionWatcherTest {
             EthGetTransactionReceipt().apply { if (++reads == 2) result = receipt("0x1") }
         }
 
-        assertEquals(EvmTransferOutcome.Included(true, null, "0xa1", null), trackTransfer(null, Duration.ZERO))
+        assertEquals(
+            EvmTransferOutcome.Included(successful = true, fee = null, blockHash = "0xa1", blockNumber = null),
+            trackTransfer(null, Duration.ZERO)
+        )
         assertEquals(4_000L, testScheduler.currentTime)
     }
 
@@ -221,8 +233,28 @@ class EvmTransactionWatcherTest {
 
         val outcome = trackTransfer(nonce = 4.toBigInteger(), age = 25.hours)
 
-        assertEquals(EvmTransferOutcome.Included(false, null, "0xa1", null), outcome)
+        assertEquals(
+            EvmTransferOutcome.Included(successful = false, fee = null, blockHash = "0xa1", blockNumber = null),
+            outcome
+        )
         verify(api, never()).ethGetTransactionCount(sender, DefaultBlockParameterName.LATEST)
+    }
+
+    @Test
+    fun `a missing receipt status must not turn a reverted transfer into a success`() = runTest {
+        stubTransferConnection()
+        val incomplete = receipt("0x1").apply { status = null }
+        var reads = 0
+        stubReceipt {
+            val next = if (++reads == 1) incomplete else receipt("0x0")
+            EthGetTransactionReceipt().apply { result = next }
+        }
+
+        assertEquals(
+            EvmTransferOutcome.Included(successful = false, fee = null, blockHash = "0xa1", blockNumber = null),
+            trackTransfer(null, Duration.ZERO)
+        )
+        assertEquals(2, reads)
     }
 
     private suspend fun stubTransferConnection() {

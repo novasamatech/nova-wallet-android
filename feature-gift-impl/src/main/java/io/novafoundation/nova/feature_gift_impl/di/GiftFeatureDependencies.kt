@@ -2,7 +2,6 @@ package io.novafoundation.nova.feature_gift_impl.di
 
 import android.content.Context
 import coil.ImageLoader
-import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.data.memory.ComputationalCache
 import io.novafoundation.nova.common.data.network.AppLinksProvider
@@ -47,8 +46,6 @@ import io.novafoundation.nova.feature_wallet_api.presentation.mixin.maxAction.Ma
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 
 interface GiftFeatureDependencies {
-
-    val analyticsService: AnalyticsService
 
     val amountFormatter: AmountFormatter
 

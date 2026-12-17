@@ -22,7 +22,10 @@ class RealGiftSecretsRepository(
 ) : GiftSecretsRepository {
 
     override suspend fun putGiftAccountSeed(accountId: ByteArray, seed: ByteArray) = withContext(Dispatchers.IO) {
-        encryptedPreferences.putEncryptedStringAndCommit(giftAccountKey(accountId), seed.toHexString())
+        val key = giftAccountKey(accountId)
+        val encodedSeed = seed.toHexString()
+        encryptedPreferences.putEncryptedStringAndCommit(key, encodedSeed)
+        check(encryptedPreferences.getDecryptedString(key) == encodedSeed) { "Could not verify stored gift seed" }
     }
 
     override suspend fun getGiftAccountSeed(accountId: ByteArray): ByteArray? = withContext(Dispatchers.IO) {

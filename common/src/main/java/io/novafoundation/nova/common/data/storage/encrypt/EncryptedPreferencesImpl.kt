@@ -12,8 +12,10 @@ class EncryptedPreferencesImpl(
     }
 
     override fun putEncryptedStringAndCommit(field: String, value: String) {
+        val encrypted = encryptionUtil.encrypt(value)
+        check(encrypted.isNotBlank()) { "Could not encrypt preference" }
         val editor = preferences.edit()
-        editor.putString(field, encryptionUtil.encrypt(value))
+        editor.putString(field, encrypted)
         check(editor.commit()) { "Could not persist encrypted preference" }
     }
 

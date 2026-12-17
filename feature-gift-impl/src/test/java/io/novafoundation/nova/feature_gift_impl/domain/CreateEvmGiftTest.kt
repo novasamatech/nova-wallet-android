@@ -1,9 +1,10 @@
 package io.novafoundation.nova.feature_gift_impl.domain
 
-import io.novafoundation.nova.common.address.AccountIdKey
 import io.novafoundation.nova.common.data.secrets.v2.ChainAccountSecrets
 import io.novafoundation.nova.common.utils.Precision
 import io.novafoundation.nova.common.utils.TokenSymbol
+import io.novafoundation.nova.core_db.dao.GiftsDao
+import io.novafoundation.nova.core_db.model.GiftLocal
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency.Asset.Companion.toFeePaymentCurrency
@@ -11,7 +12,7 @@ import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_gift_impl.data.GiftSecretsRepository
-import io.novafoundation.nova.feature_gift_impl.data.GiftsRepository
+import io.novafoundation.nova.feature_gift_impl.data.RealGiftsRepository
 import io.novafoundation.nova.feature_gift_impl.domain.models.CreateGiftModel
 import io.novafoundation.nova.feature_gift_impl.domain.models.Gift
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSource
@@ -20,7 +21,9 @@ import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.b
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.balances.model.ChainAssetBalance
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.TransactionExecution
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.WeightedAssetTransfer
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.amountInPlanks
 import io.novafoundation.nova.feature_wallet_api.domain.SendUseCase
+import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import io.novafoundation.nova.feature_wallet_api.domain.model.OriginFee
 import io.novafoundation.nova.feature_wallet_api.domain.model.amountFromPlanks
 import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
@@ -28,7 +31,6 @@ import io.novafoundation.nova.runtime.ext.addressOf
 import io.novafoundation.nova.runtime.ext.accountIdOf
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novasama.substrate_sdk_android.encrypt.keypair.BaseKeypair
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -92,7 +94,7 @@ class CreateEvmGiftTest {
         destinationChain = chain,
         destinationChainAsset = asset,
         feePaymentCurrency = asset.toFeePaymentCurrency(),
-        amount = giftModel.amount + asset.amountFromPlanks(fee.amount),
+        amount = giftModel.amount + asset.amountFromPlanks(fee.amount * BigInteger.TWO),
         transferringMaxAmount = false,
         fee = OriginFee(fee, deliveryFee = null)
     )
@@ -107,7 +109,11 @@ class CreateEvmGiftTest {
 
     private val assetSourceRegistry = mock(AssetSourceRegistry::class.java).apply { `when`(sourceFor(asset)).thenReturn(assetSource) }
 
-    private val gifts = RecordingGiftRepository(mock(GiftsRepository::class.java))
+    private val unusedGiftQueries = mock(GiftsDao::class.java)
+
+    private val gifts = RecordingGiftsDao(unusedGiftQueries)
+
+    private val repository = RealGiftsRepository(gifts)
 
     private val secrets = RecordingSecretsRepository()
 
@@ -118,7 +124,11 @@ class CreateEvmGiftTest {
         val result = fundGiftWithFailure(pending)
 
         assertSame(pending, result.exceptionOrNull())
-        assertEquals(Gift.Status.AWAITING_FUNDING, gifts.status)
+        assertEquals(GiftLocal.Status.AWAITING_FUNDING, gifts.status)
+        val draft = repository.getGift(1L)
+        assertEquals(Gift.Status.AWAITING_FUNDING, draft.status)
+        assertEquals(BigInteger.TEN.pow(18), draft.amount)
+        assertEquals(transfer.amountInPlanks, draft.expectedFundingAmount)
         assertTrue(secrets.seedSaved)
     }
 
@@ -129,7 +139,7 @@ class CreateEvmGiftTest {
         val result = runCatching { fundGiftWithFailure(cancellation) }
 
         assertSame(cancellation, result.exceptionOrNull())
-        assertEquals(Gift.Status.AWAITING_FUNDING, gifts.status)
+        assertEquals(GiftLocal.Status.AWAITING_FUNDING, gifts.status)
         assertTrue(secrets.seedSaved)
     }
 
@@ -148,6 +158,8 @@ class CreateEvmGiftTest {
     @Test
     fun `discards the untouched gift and seed after a definitive revert`() = runBlocking {
         val reverted = EvmSubmissionException.Reverted(hash)
+        val emptyBalance = ChainAssetBalance.fromFree(asset, BigInteger.ZERO)
+        `when`(balances.queryAccountBalance(chain, asset, giftAccountId)).thenReturn(emptyBalance)
 
         val result = fundGiftWithFailure(reverted)
 
@@ -157,14 +169,52 @@ class CreateEvmGiftTest {
     }
 
     @Test
-    fun `makes a funded gift visible even when its original transaction was replaced`() = runBlocking {
-        val onChainBalance = ChainAssetBalance.fromFree(asset, BigInteger.ONE)
+    fun `a reverted funding transaction cannot discard the seed for a partially funded address`() = runBlocking {
+        val partialBalance = ChainAssetBalance.fromFree(asset, BigInteger.ONE)
+        `when`(balances.queryAccountBalance(chain, asset, giftAccountId)).thenReturn(partialBalance)
+
+        val result = fundGiftWithFailure(EvmSubmissionException.Reverted(hash))
+
+        assertTrue(result.exceptionOrNull() is EvmSubmissionException.Pending)
+        assertEquals(GiftLocal.Status.AWAITING_FUNDING, gifts.status)
+        assertTrue(secrets.seedSaved)
+    }
+
+    @Test
+    fun `a revert with an unavailable balance keeps the draft and the original seed`() = runBlocking {
+        `when`(balances.queryAccountBalance(chain, asset, giftAccountId)).thenThrow(IllegalStateException())
+
+        val result = fundGiftWithFailure(EvmSubmissionException.Reverted(hash))
+
+        assertTrue(result.exceptionOrNull() is EvmSubmissionException.Pending)
+        assertEquals(GiftLocal.Status.AWAITING_FUNDING, gifts.status)
+        assertTrue(secrets.seedSaved)
+    }
+
+    @Test
+    fun `keeps a partial replacement hidden and retains the seed even when only one wei of the reserve is missing`() = runBlocking {
+        val nominal = BigInteger.TEN.pow(18)
+        for (amount in listOf(BigInteger.ONE, nominal, transfer.amountInPlanks - BigInteger.ONE)) {
+            val onChainBalance = ChainAssetBalance.fromFree(asset, amount)
+            `when`(balances.queryAccountBalance(chain, asset, giftAccountId)).thenReturn(onChainBalance)
+
+            val result = fundGiftWithFailure(EvmSubmissionException.Dropped(hash))
+
+            assertTrue(result.exceptionOrNull() is EvmSubmissionException.Pending)
+            assertEquals(GiftLocal.Status.AWAITING_FUNDING, gifts.status)
+            assertTrue(secrets.seedSaved)
+        }
+    }
+
+    @Test
+    fun `makes a replacement visible when the full gift and claim reserve arrive`() = runBlocking {
+        val onChainBalance = ChainAssetBalance.fromFree(asset, transfer.amountInPlanks)
         `when`(balances.queryAccountBalance(chain, asset, giftAccountId)).thenReturn(onChainBalance)
 
         val result = fundGiftWithFailure(EvmSubmissionException.Dropped(hash))
 
         assertEquals(1L, result.getOrThrow())
-        assertEquals(Gift.Status.PENDING, gifts.status)
+        assertEquals(GiftLocal.Status.PENDING, gifts.status)
         assertTrue(secrets.seedSaved)
     }
 
@@ -175,21 +225,54 @@ class CreateEvmGiftTest {
         val result = fundGiftWithFailure(EvmSubmissionException.Dropped(hash))
 
         assertTrue(result.exceptionOrNull() is EvmSubmissionException.Pending)
-        assertEquals(Gift.Status.AWAITING_FUNDING, gifts.status)
+        assertEquals(GiftLocal.Status.AWAITING_FUNDING, gifts.status)
         assertTrue(secrets.seedSaved)
     }
 
     @Test
-    fun `discards a replaced gift after confirming its balance is zero`() = runBlocking {
+    fun `keeps a replaced gift hidden when a node still reports zero`() = runBlocking {
         val onChainBalance = ChainAssetBalance.fromFree(asset, BigInteger.ZERO)
         `when`(balances.queryAccountBalance(chain, asset, giftAccountId)).thenReturn(onChainBalance)
         val dropped = EvmSubmissionException.Dropped(hash)
 
         val result = fundGiftWithFailure(dropped)
 
-        assertSame(dropped, result.exceptionOrNull())
-        assertNull(gifts.status)
+        assertTrue(result.exceptionOrNull() is EvmSubmissionException.Pending)
+        assertEquals(GiftLocal.Status.AWAITING_FUNDING, gifts.status)
+        assertTrue(secrets.seedSaved)
+    }
+
+    @Test
+    fun `failed draft write does not broadcast and removes its seed`() = runBlocking {
+        val failure = IllegalStateException("Room storage full")
+        gifts.insertFailure = failure
+
+        assertSame(failure, fundGiftWithFailure(EvmSubmissionException.Pending(hash)).exceptionOrNull())
         assertFalse(secrets.seedSaved)
+        assertNull(gifts.status)
+    }
+
+    @Test
+    fun `cancelled draft write removes the unused seed and propagates cancellation`() = runBlocking {
+        val cancellation = CancellationException()
+        gifts.insertFailure = cancellation
+
+        val result = runCatching { fundGiftWithFailure(EvmSubmissionException.Pending(hash)) }
+
+        assertSame(cancellation, result.exceptionOrNull())
+        assertFalse(secrets.seedSaved)
+        assertNull(gifts.status)
+    }
+
+    @Test
+    fun `a late storage failure after observing funding keeps the seed and blocks repeat payment`() = runBlocking {
+        gifts.updateFailure = IllegalStateException("Storage unavailable")
+        val onChainBalance = ChainAssetBalance.fromFree(asset, transfer.amountInPlanks + BigInteger.ONE)
+        `when`(balances.queryAccountBalance(chain, asset, giftAccountId)).thenReturn(onChainBalance)
+
+        assertTrue(fundGiftWithFailure(EvmSubmissionException.Dropped(hash)).exceptionOrNull() is EvmSubmissionException.Pending)
+        assertEquals(GiftLocal.Status.AWAITING_FUNDING, gifts.status)
+        assertTrue(secrets.seedSaved)
     }
 
     private suspend fun CoroutineScope.fundGiftWithFailure(error: Throwable): Result<GiftId> {
@@ -203,46 +286,62 @@ class CreateEvmGiftTest {
                 transfer: WeightedAssetTransfer,
                 fee: SubmissionFee,
                 coroutineScope: CoroutineScope,
-                recordEvmHistory: Boolean
+                purpose: TransferPurpose
             ): Result<TransactionExecution> {
-                assertTrue(recordEvmHistory)
+                assertEquals(TransferPurpose.GIFT_FUNDING, purpose)
                 assertEquals(this@CreateEvmGiftTest.transfer.amount, transfer.amount)
                 assertEquals(chain.addressOf(giftAccountId), transfer.recipient)
-                assertEquals(Gift.Status.AWAITING_FUNDING, gifts.status)
+                assertEquals(GiftLocal.Status.AWAITING_FUNDING, gifts.status)
                 assertTrue(secrets.seedSaved)
                 return Result.failure(error)
             }
         }
 
-        val interactor = RealCreateGiftInteractor(assetSourceRegistry, chainRegistry, secrets, gifts, submitter, giftSecretsUseCase)
+        val interactor = RealCreateGiftInteractor(
+            assetSourceRegistry = assetSourceRegistry,
+            chainRegistry = chainRegistry,
+            giftSecretsRepository = secrets,
+            giftsRepository = repository,
+            sendUseCase = submitter,
+            giftSecretsUseCase = giftSecretsUseCase
+        )
         return interactor.createAndSaveGift(giftModel, transfer, fee, this)
     }
 
-    private class RecordingGiftRepository(unusedMethods: GiftsRepository) : GiftsRepository by unusedMethods {
+    private class RecordingGiftsDao(unusedMethods: GiftsDao) : GiftsDao by unusedMethods {
 
-        var status: Gift.Status? = null
+        var insertFailure: Exception? = null
+
+        var updateFailure: Exception? = null
+
+        private var draft: GiftLocal? = null
+
+        var status: GiftLocal.Status? = null
             private set
 
-        override suspend fun saveNewGift(
-            accountIdKey: AccountIdKey,
-            amount: BigInteger,
-            creatorMetaId: Long,
-            fullChainAssetId: FullChainAssetId,
-            status: Gift.Status
-        ): Long {
-            this.status = status
+        override suspend fun createNewGift(giftLocal: GiftLocal): Long {
+            insertFailure?.let { throw it }
+            draft = giftLocal
+            status = giftLocal.status
+            return 1L
+        }
+
+        override suspend fun getGiftById(id: Long): GiftLocal {
+            return requireNotNull(draft)
+        }
+
+        override suspend fun updateGiftState(id: Long, expected: GiftLocal.Status, updated: GiftLocal.Status): Int {
+            updateFailure?.let { throw it }
+            assertEquals(expected, status)
+            status = updated
             return 1
         }
 
-        override suspend fun updateGiftState(id: Long, expected: Gift.Status, updated: Gift.Status) {
-            assertEquals(expected, status)
-            status = updated
-        }
-
-        override suspend fun removeUnfundedGift(id: Long): Boolean {
-            assertEquals(Gift.Status.AWAITING_FUNDING, status)
-            status = null
-            return true
+        override suspend fun deleteGiftWithStatus(id: Long, status: GiftLocal.Status): Int {
+            assertEquals(status, this.status)
+            this.status = null
+            draft = null
+            return 1
         }
     }
 

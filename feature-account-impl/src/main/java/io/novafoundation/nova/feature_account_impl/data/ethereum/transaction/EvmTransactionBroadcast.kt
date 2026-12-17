@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_account_impl.data.ethereum.transaction
 
+import org.web3j.crypto.Hash
 import io.novafoundation.nova.core.ethereum.Web3Api
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
 import io.novafoundation.nova.runtime.ethereum.EvmRpcException
@@ -23,6 +24,7 @@ private val ambiguousRejections = listOf(
 private val definitiveRejections = listOf(
     "underpriced",
     "less than block base fee",
+    "insufficient funds",
     "intrinsic gas too low",
     "exceeds block gas limit",
     "higher than max fee per gas",
@@ -39,18 +41,22 @@ internal fun EvmRpcException.isDefinitiveSendRejection(): Boolean {
     return ambiguousRejections.none(normalizedMessage::contains) && definitiveRejections.any(normalizedMessage::contains)
 }
 
-private suspend fun Web3Api.sendTransaction(signedBytes: String): String {
-    return ethSendRawTransaction(signedBytes).sendSuspend().requireRpcResult().transactionHash
-}
+private val BROADCAST_TIMEOUT = 15.seconds
 
 internal suspend fun Web3Api.broadcast(signedBytes: String, hash: String) {
-    try {
-        withTimeoutOrNull(15.seconds) { sendTransaction(signedBytes) }
+    require(Hash.sha3(signedBytes).equals(hash, ignoreCase = true)) { "Signed transaction hash mismatch" }
+    val acknowledged = try {
+        withTimeoutOrNull(BROADCAST_TIMEOUT) {
+            ethSendRawTransaction(signedBytes).sendSuspend().requireRpcResult().transactionHash
+        }
     } catch (error: EvmRpcException) {
         if (error.isDefinitiveSendRejection()) throw EvmSubmissionException.Rejected(hash, error)
-    } catch (error: CancellationException) {
-        throw error
-    } catch (_: Exception) {
-        // A lost response does not tell us whether the node accepted the transaction.
+        throw EvmSubmissionException.Pending(hash, error)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        throw EvmSubmissionException.Pending(hash, failure)
     }
+
+    if (!hash.equals(acknowledged, ignoreCase = true)) throw EvmSubmissionException.Pending(hash)
 }

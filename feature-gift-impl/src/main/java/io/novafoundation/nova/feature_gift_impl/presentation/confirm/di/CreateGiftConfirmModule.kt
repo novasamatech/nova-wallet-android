@@ -6,7 +6,6 @@ import androidx.lifecycle.ViewModelProvider
 import dagger.Module
 import dagger.Provides
 import dagger.multibindings.IntoMap
-import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
@@ -50,7 +49,6 @@ class CreateGiftConfirmModule {
         addressIconGenerator: AddressIconGenerator,
         selectedAccountUseCase: SelectedAccountUseCase,
         feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
-        analyticsService: AnalyticsService
     ): ViewModel {
         val customDialogDisplayer = CustomDialogProvider()
         return CreateGiftConfirmViewModel(
@@ -67,7 +65,6 @@ class CreateGiftConfirmModule {
             addressIconGenerator = addressIconGenerator,
             selectedAccountUseCase = selectedAccountUseCase,
             feeLoaderMixinFactory = feeLoaderMixinFactory,
-            analyticsService = analyticsService,
             customDialogDisplayer = customDialogDisplayer
         )
     }

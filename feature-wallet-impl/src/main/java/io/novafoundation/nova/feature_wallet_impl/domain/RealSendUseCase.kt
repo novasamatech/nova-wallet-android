@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_wallet_impl.domain
 
+import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.feature_wallet_impl.domain.evm.EvmTransferSubmission
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
@@ -32,7 +33,7 @@ class RealSendUseCase(
         getAssetTransfers(transfer).performTransfer(transfer, coroutineScope)
             .onSuccess { submission ->
                 // EVM transfers register history at the broadcast boundary.
-                if (submission.evmNonce == null && submission.callExecutionType.isImmediate()) {
+                if (submission is ExtrinsicSubmission.Substrate && submission.callExecutionType.isImmediate()) {
                     // Insert used fee regardless of who paid it
                     walletRepository.insertPendingTransfer(submission.hash, transfer, fee)
                 }
@@ -43,10 +44,10 @@ class RealSendUseCase(
         transfer: WeightedAssetTransfer,
         fee: SubmissionFee,
         coroutineScope: CoroutineScope,
-        recordEvmHistory: Boolean
+        purpose: TransferPurpose
     ): Result<TransactionExecution> = withContext(Dispatchers.Default) {
         if (transfer.isCrossChain) throw InvalidParameterException("Cross chain transfers are not supported")
-        getAssetTransfers(transfer).performTransferAndAwaitExecution(transfer, coroutineScope, recordEvmHistory)
+        getAssetTransfers(transfer).performTransferAndAwaitExecution(transfer, coroutineScope, purpose)
     }
 
     override suspend fun awaitEvmSubmission(chain: Chain, hash: String): Result<Unit> {

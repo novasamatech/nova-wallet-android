@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 77,
-    "identityHash": "7c3c4fdafc4d7854819cac1f7c49054a",
+    "identityHash": "e30f0edb144ede0ba9cf68fabf31ef5f",
     "entities": [
       {
         "tableName": "users",
@@ -472,7 +472,7 @@
       },
       {
         "tableName": "evm_transfer_tracking",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`chainId` TEXT NOT NULL, `hash` TEXT NOT NULL, `sender` TEXT NOT NULL, `nonce` TEXT, `submittedAt` INTEGER NOT NULL, `status` INTEGER NOT NULL, `fee` TEXT, `blockHash` TEXT, `blockNumber` TEXT, PRIMARY KEY(`chainId`, `hash`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`chainId` TEXT NOT NULL, `hash` TEXT NOT NULL, `sender` TEXT NOT NULL, `nonce` TEXT, `submittedAt` INTEGER NOT NULL, `status` INTEGER NOT NULL, `fee` TEXT, `blockHash` TEXT, `blockNumber` TEXT, `recipient` TEXT, `purpose` TEXT NOT NULL DEFAULT 'NORMAL', `dropped` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`chainId`, `hash`))",
         "fields": [
           {
             "fieldPath": "chainId",
@@ -527,6 +527,26 @@
             "columnName": "blockNumber",
             "affinity": "TEXT",
             "notNull": false
+          },
+          {
+            "fieldPath": "recipient",
+            "columnName": "recipient",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "purpose",
+            "columnName": "purpose",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'NORMAL'"
+          },
+          {
+            "fieldPath": "dropped",
+            "columnName": "dropped",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           }
         ],
         "primaryKey": {
@@ -3305,7 +3325,7 @@
       },
       {
         "tableName": "gifts",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`amount` TEXT NOT NULL, `giftAccountId` BLOB NOT NULL, `creatorMetaId` INTEGER NOT NULL, `chainId` TEXT NOT NULL, `assetId` INTEGER NOT NULL, `status` TEXT NOT NULL, `creationDate` INTEGER NOT NULL, `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, FOREIGN KEY(`creatorMetaId`) REFERENCES `meta_accounts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`assetId`, `chainId`) REFERENCES `chain_assets`(`id`, `chainId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`amount` TEXT NOT NULL, `giftAccountId` BLOB NOT NULL, `creatorMetaId` INTEGER NOT NULL, `chainId` TEXT NOT NULL, `assetId` INTEGER NOT NULL, `status` TEXT NOT NULL, `creationDate` INTEGER NOT NULL, `expectedFundingAmount` TEXT, `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, FOREIGN KEY(`creatorMetaId`) REFERENCES `meta_accounts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`assetId`, `chainId`) REFERENCES `chain_assets`(`id`, `chainId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "amount",
@@ -3348,6 +3368,12 @@
             "columnName": "creationDate",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "expectedFundingAmount",
+            "columnName": "expectedFundingAmount",
+            "affinity": "TEXT",
+            "notNull": false
           },
           {
             "fieldPath": "id",
@@ -3510,7 +3536,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '7c3c4fdafc4d7854819cac1f7c49054a')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e30f0edb144ede0ba9cf68fabf31ef5f')"
     ]
   }
 }
