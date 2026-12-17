@@ -6,6 +6,9 @@ import io.novafoundation.nova.feature_swap_impl.domain.roundMaxDown
 import io.novafoundation.nova.common.view.input.DecimalInputConstraints
 
 import io.novafoundation.nova.common.utils.Precision
+import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
+import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
 import io.novafoundation.nova.feature_swap_api.domain.model.SubmissionFeeWithLabel
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
@@ -14,6 +17,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapMaxAdditionalAmo
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapPoolId
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapRouteEdgeId
+import io.novafoundation.nova.feature_swap_api.domain.model.fee.SubmissionOnlyAtomicSwapOperationFee
 import io.novafoundation.nova.feature_swap_core_api.data.paths.model.PathRoughFeeEstimation
 import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedEdge
 import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedPath
@@ -33,6 +37,8 @@ import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChoose
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeModel
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeStatus
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.FeeLoaderMixinV2
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
+import io.novafoundation.nova.test_shared.whenever
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
@@ -94,6 +100,27 @@ class SwapMaxActionProviderTest {
 
         val confirmationProvider = createProvider(MutableStateFlow(feeStatus))
         confirmationProvider.awaitBalance(8_930)
+    }
+
+    @Test
+    fun `ETH Max reserves the full type 2 cap plus margin`() = runBlocking {
+        whenever(input.type).thenReturn(Chain.Asset.Type.EvmNative)
+        fees.value = evmDepositFee(input)
+        val provider = createProvider(fees)
+        provider.awaitBalance(8_990)
+        provider.affordableBalanceProvider.awaitBalance(9_000)
+    }
+
+    @Test
+    fun `ERC20 Max spends the token balance when gas is paid separately in ETH`() = runBlocking {
+        val gasAsset = chainAsset(0)
+        whenever(gasAsset.type).thenReturn(Chain.Asset.Type.EvmNative)
+        whenever(input.id).thenReturn(2)
+        whenever(input.type).thenReturn(Chain.Asset.Type.EvmErc20("0x" + "cd".repeat(20)))
+        fees.value = evmDepositFee(gasAsset)
+        val provider = createProvider(fees)
+        provider.awaitBalance(10_000)
+        provider.affordableBalanceProvider.awaitBalance(10_000)
     }
 
     @Test
@@ -268,6 +295,31 @@ class SwapMaxActionProviderTest {
 
     private fun feeStatus(amount: Long, pool: String = "pool", feeAsset: Chain.Asset = input, reserve: Long = 100) =
         FeeStatus.Loaded(FeeModel(fee(amount, pool, feeAsset, reserve), Unit))
+
+    private fun evmDepositFee(gasAsset: Chain.Asset): FeeStatus.Loaded<SwapFee, Unit> {
+        val gas = EvmFee(
+            gasLimit = 100.toBigInteger(),
+            gasPricing = GasPricing.Eip1559(maxPriorityFeePerGas = BigInteger.ONE, maxFeePerGas = BigInteger.TEN, expectedFeePerGas = 6.toBigInteger()),
+            submissionOrigin = SubmissionOrigin.singleOrigin(ByteArray(20) { 7 }),
+            asset = gasAsset,
+        )
+        val operation = mock(AtomicSwapOperation::class.java)
+        val route = SwapRouteEdgeId(from = input.fullId, to = output.fullId, exchangeType = SwapExchangeType.EXCHANGER_A, pool = null)
+        whenever(operation.assetIn).thenReturn(route.from)
+        whenever(operation.assetOut).thenReturn(route.to)
+        val segment = SwapFee.SwapSegment(
+            fee = SubmissionOnlyAtomicSwapOperationFee(gas),
+            operation = operation,
+            netFlow = SwapFee.SwapSegment.SegmentNetFlow(amountIn = BigInteger.TEN, amountOut = BigInteger.ONE, amountOutMin = BigInteger.ONE),
+        )
+        val fee = SwapFee(
+            segments = listOf(segment),
+            intermediateSegmentFeesInAssetIn = SubstrateFeeBase(amount = BigInteger.ZERO, asset = input),
+            additionalMaxAmountDeduction = SwapMaxAdditionalAmountDeduction(BigInteger.ZERO),
+            route = listOf(route),
+        )
+        return FeeStatus.Loaded(FeeModel(fee, Unit))
+    }
 
     private fun fee(amount: Long, pool: String, feeAsset: Chain.Asset, reserve: Long): SwapFee {
         val inputId = input.fullId

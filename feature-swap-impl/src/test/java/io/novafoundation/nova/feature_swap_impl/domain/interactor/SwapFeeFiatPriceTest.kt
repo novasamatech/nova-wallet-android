@@ -3,6 +3,7 @@ package io.novafoundation.nova.feature_swap_impl.domain.interactor
 import android.util.Log
 import io.novafoundation.nova.common.utils.asPrecision
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
 import io.novafoundation.nova.feature_currency_api.domain.model.Currency
@@ -22,6 +23,7 @@ import io.novafoundation.nova.feature_wallet_api.domain.model.CoinRateChange
 import io.novafoundation.nova.feature_wallet_api.domain.model.FiatAmount
 import io.novafoundation.nova.feature_wallet_api.domain.model.Token
 import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.test_shared.any
@@ -80,6 +82,24 @@ class SwapFeeFiatPriceTest {
 
         assertPrice("10", usd, interactor.calculateFeePrices(fee).total)
         verify(tokenRepository).getTokens(listOf(depositAsset))
+    }
+
+    @Test
+    fun `network fee totals price the expected EIP-1559 amount while the full cap is reserved`() = runTest {
+        val gas = EvmFee(
+            gasLimit = 10.toBigInteger(),
+            gasPricing = GasPricing.Eip1559(maxPriorityFeePerGas = BigInteger.ONE, maxFeePerGas = 9.toBigInteger(), expectedFeePerGas = 5.toBigInteger()),
+            submissionOrigin = origin,
+            asset = depositAsset,
+        )
+        val segment = segment(asset = depositAsset, submission = 0)
+        val labeled = SubmissionFeeWithLabel(gas)
+        whenever(segment.fee.submissionFee).thenReturn(labeled)
+        val fee = fee(segment)
+        prepareTokens(token(asset = depositAsset, rate = "4"))
+
+        assertPrice("2", usd, interactor.calculateFeePrices(fee).total)
+        assertEquals(90.toBigInteger(), fee.totalFeeAmount(depositAsset))
     }
 
     @Test

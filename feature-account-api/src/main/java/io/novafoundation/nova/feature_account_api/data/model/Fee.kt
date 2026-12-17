@@ -3,6 +3,7 @@ package io.novafoundation.nova.feature_account_api.data.model
 import io.novafoundation.nova.common.utils.amountFromPlanks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
 import io.novafoundation.nova.feature_account_api.presenatation.mixin.addressInput.maxAction.MaxAvailableDeduction
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novasama.substrate_sdk_android.runtime.AccountId
@@ -41,6 +42,9 @@ interface FeeBase {
 
     val amount: BigInteger
 
+    val displayAmount: BigInteger
+        get() = amount
+
     val asset: Chain.Asset
 }
 
@@ -49,12 +53,14 @@ val FeeBase.decimalAmount: BigDecimal
 
 data class EvmFee(
     val gasLimit: BigInteger,
-    val gasPrice: BigInteger,
+    val gasPricing: GasPricing,
     override val submissionOrigin: SubmissionOrigin,
     override val asset: Chain.Asset
 ) : Fee {
 
-    override val amount = gasLimit * gasPrice
+    override val amount = gasLimit * gasPricing.maxFeePerGas
+
+    override val displayAmount = gasLimit * gasPricing.expectedFeePerGas
 }
 
 class SubstrateFee(

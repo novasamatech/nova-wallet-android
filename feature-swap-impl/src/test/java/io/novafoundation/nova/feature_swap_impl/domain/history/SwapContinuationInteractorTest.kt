@@ -4,11 +4,14 @@ import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.utils.Fraction
 import io.novafoundation.nova.common.utils.Fraction.Companion.fractions
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
+import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapFeeArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapMaxAdditionalAmountDeduction
@@ -33,6 +36,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapSession
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
 import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
 import io.novafoundation.nova.feature_wallet_api.domain.model.Token
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
@@ -47,6 +51,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
@@ -232,6 +237,57 @@ class SwapContinuationInteractorTest {
     }
 
     @Test
+    fun `unpaid EVM review estimates the saved deposit address and retains those gas terms until the sender checks them`() = runTest {
+        val recipient = "0x" + "ab".repeat(20)
+        whenever(payAsset.type).thenReturn(Chain.Asset.Type.EvmNative)
+        val fee = EvmFee(
+            gasLimit = 2.toBigInteger(),
+            gasPricing = GasPricing.Eip1559(maxPriorityFeePerGas = BigInteger.ONE, maxFeePerGas = 5.toBigInteger(), expectedFeePerGas = 3.toBigInteger()),
+            submissionOrigin = SubmissionOrigin.singleOrigin(ByteArray(20) { 7 }),
+            asset = payAsset,
+        )
+        val reviewed = payload(submission = fee)
+        prepareQuoteReview(record(order = unpaidOrder().copy(depositAddress = recipient)), reviewed)
+        val key = OrderAttemptKey(metaAccountId = 7, attemptId = attemptId)
+        whenever(orderRepository.orderStatus(key, payAsset)).thenReturn(
+            ExternalSwapOrder.AwaitingDeposit(
+                orderId = "provider-order",
+                depositAddress = recipient,
+                payAmount = BigDecimal("0.90"),
+                receiveAmount = BigDecimal("2.50"),
+                pollAfterSeconds = 10,
+            )
+        )
+        whenever(swapInteractor.estimateFee(any())).thenAnswer {
+            val args = it.getArgument<SwapFeeArgs>(0)
+            assertEquals(recipient, args.depositAddress)
+            assertEquals(7L, args.metaAccountId)
+            reviewed.fee
+        }
+
+        val result = interactor.review(id, backgroundScope).getOrThrow()
+        val step = interactor.checkReview(result.session, result.payload)
+
+        assertEquals(SwapStepReference.Order.Existing("provider-order"), step.order)
+        assertEquals(fee, result.payload.fee.initialSubmissionFee.fee)
+        verify(swapInteractor).estimateFee(any())
+        verify(swapInteractor, never()).quote(any(), any())
+    }
+
+    @Test
+    fun `automatic deposit cannot change the reviewed gas terms within the same total reserve`() = runTest {
+        val fee = EvmFee(
+            gasLimit = 2.toBigInteger(),
+            gasPricing = GasPricing.Legacy(gasPrice = 5.toBigInteger()),
+            submissionOrigin = SubmissionOrigin.singleOrigin(ByteArray(20) { 7 }),
+            asset = payAsset,
+        )
+        val repriced = fee.copy(gasLimit = 5.toBigInteger(), gasPricing = GasPricing.Legacy(gasPrice = 2.toBigInteger()))
+        assertFalse(interactor.acceptsDeposit(payload(submission = fee), payload(submission = repriced)))
+        verifyNoInteractions(swapInteractor)
+    }
+
+    @Test
     fun `a provider order which no longer accepts payment cannot be confirmed`() = runTest {
         prepareQuoteReview(record(order = unpaidOrder()), payload())
         val key = OrderAttemptKey(metaAccountId = 7, attemptId = attemptId)
@@ -357,7 +413,7 @@ class SwapContinuationInteractorTest {
         val reviewed = payload()
         whenever(historyRepository.observeDetails(7, "swap")).thenReturn(flowOf(record()))
         whenever(swapInteractor.estimateFee(any())).thenAnswer { invocation ->
-            val args = invocation.getArgument<io.novafoundation.nova.feature_swap_api.domain.model.SwapFeeArgs>(0)
+            val args = invocation.getArgument<SwapFeeArgs>(0)
             assertEquals(7L, args.metaAccountId)
             assertEquals(Fraction.ZERO, args.slippage)
             assertEquals(listOf(edge), args.executionPath.map { it.quotedSwapEdge.edge })
@@ -434,6 +490,11 @@ class SwapContinuationInteractorTest {
         feeAmount: Long = 10,
         feeAsset: Chain.Asset = payAsset,
         signer: ByteArray = byteArrayOf(7),
+        submission: SubmissionFee = SubstrateFee(
+            amount = BigInteger.valueOf(feeAmount),
+            submissionOrigin = SubmissionOrigin.singleOrigin(signer),
+            asset = feeAsset,
+        ),
     ): SwapPayload {
         val amountIn = BigInteger.valueOf(amount)
         val amountOut = BigInteger.valueOf(200)
@@ -441,7 +502,6 @@ class SwapContinuationInteractorTest {
         whenever(operation.assetIn).thenReturn(pay.id)
         whenever(operation.assetOut).thenReturn(receive.id)
         whenever(operation.estimatedSwapLimit).thenReturn(SwapLimit.SpecifiedIn(amountIn = amountIn, amountOutQuote = amountOut, amountOutMin = amountOut))
-        val submission = SubstrateFee(amount = BigInteger.valueOf(feeAmount), submissionOrigin = SubmissionOrigin.singleOrigin(signer), asset = feeAsset)
         val fee = SwapFee(
             segments = listOf(
                 SwapFee.SwapSegment(

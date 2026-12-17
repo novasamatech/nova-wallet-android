@@ -10,7 +10,6 @@ import io.novafoundation.nova.common.presentation.DescriptiveButtonState
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.Event
 import io.novafoundation.nova.common.utils.event
-import io.novafoundation.nova.common.utils.flowOf
 import io.novafoundation.nova.common.utils.launchUnit
 import io.novafoundation.nova.common.view.AlertModel
 import io.novafoundation.nova.common.view.AlertView
@@ -24,6 +23,9 @@ import io.novafoundation.nova.feature_account_api.presenatation.common.mapMetaAc
 import io.novafoundation.nova.feature_account_api.presenatation.mixin.selectSingleWallet.SelectSingleWalletMixin
 import io.novafoundation.nova.feature_account_api.view.AccountView
 import io.novafoundation.nova.feature_gift_impl.R
+import io.novafoundation.nova.feature_gift_impl.domain.PreparedGiftClaim
+import io.novafoundation.nova.feature_gift_impl.domain.models.ClaimableGift
+import kotlinx.coroutines.CancellationException
 import io.novafoundation.nova.feature_gift_impl.domain.ClaimGiftInteractor
 import io.novafoundation.nova.feature_gift_impl.presentation.GiftRouter
 import io.novafoundation.nova.feature_gift_impl.presentation.common.claim.ClaimGiftMixinFactory
@@ -57,8 +59,11 @@ class ClaimGiftViewModel(
     selectSingleWalletMixin: SelectSingleWalletMixin.Factory,
 ) : BaseViewModel() {
 
-    private val giftFlow = flowOf { claimGiftInteractor.getClaimableGift(payload.secret, payload.chainId, payload.assetId) }
-        .shareInBackground()
+    private val claimableGift = MutableStateFlow<ClaimableGift?>(null)
+
+    private val giftFlow = claimableGift.filterNotNull()
+
+    private val preparation = MutableStateFlow<Result<PreparedGiftClaim>?>(null)
 
     private val metaIdToClaimGiftFlow = MutableStateFlow<Long?>(null)
 
@@ -66,14 +71,10 @@ class ClaimGiftViewModel(
         .map { claimGiftInteractor.getMetaAccount(it) }
         .shareInBackground()
 
-    private val tempMetaAccountFlow = giftFlow.map { claimGiftInteractor.createTempMetaAccount(it) }
-        .shareInBackground()
-
-    private val giftAmountWithFee = combine(giftFlow, tempMetaAccountFlow) { gift, metaAccount ->
-        claimGiftInteractor.getGiftAmountWithFee(gift, metaAccount, coroutineScope)
-    }.shareInBackground()
-
-    val selectedWalletModel = combine(giftFlow, metaAccountToClaimGiftFlow) { gift, metaAccountToClaimGift ->
+    val selectedWalletModel = combine(
+        giftFlow,
+        metaAccountToClaimGiftFlow
+    ) { gift, metaAccountToClaimGift ->
         val addressModel = walletUiUseCase.walletAddressModelOrNull(
             metaAccountToClaimGift,
             gift.chain,
@@ -83,13 +84,18 @@ class ClaimGiftViewModel(
         addressModel.asAccountViewModelOrNoAddress(metaAccountToClaimGift, gift.chain)
     }
 
-    val amountModel = combine(giftFlow, giftAmountWithFee) { gift, giftAmountWithFee ->
+    val amountModel = combine(
+        giftFlow,
+        preparation
+    ) { gift, result ->
+        val quote = result?.getOrNull() as? PreparedGiftClaim.Quoted ?: return@combine null
         val tokenIcon = assetIconProvider.getAssetIconOrFallback(gift.chainAsset)
-        val giftAmount = tokenFormatter.formatToken(giftAmountWithFee.amount, gift.chainAsset.symbol)
-        GiftAmountModel(tokenIcon, giftAmount)
+        val giftAmount = tokenFormatter.formatToken(quote.amountWithFee.amount, gift.chainAsset.symbol)
+        GiftAmountModel(tokenIcon = tokenIcon, amount = giftAmount)
     }
 
     private val _giftClaimedEvent = MutableLiveData<Event<Unit>>()
+
     val giftClaimedEvent: LiveData<Event<Unit>> = _giftClaimedEvent
 
     val giftAnimationRes = giftFlow.map {
@@ -104,13 +110,19 @@ class ClaimGiftViewModel(
             filter = SelectAccountFilter.ControllableWallets()
         )
     }
+
     val selectWalletMixin = selectSingleWalletMixin.create(
         coroutineScope = this,
         payloadFlow = selectWalletPayloadFlow,
         onWalletSelect = ::onWalletSelect
     )
 
-    val alertModelFlow = combine(giftFlow, metaAccountToClaimGiftFlow) { gift, metaAccount ->
+    val alertModelFlow = combine(
+        giftFlow,
+        metaAccountToClaimGiftFlow,
+        preparation
+    ) { gift, metaAccount, result ->
+        val prepared = result?.getOrNull()
         when {
             !metaAccount.type.isControllableWallet() -> {
                 val metaAccountTypeName = resourceManager.getString(metaAccount.type.mapMetaAccountTypeToNameRes())
@@ -134,24 +146,41 @@ class ClaimGiftViewModel(
                 subMessages = listOf(),
             )
 
+            prepared is PreparedGiftClaim.Pending -> AlertModel(
+                style = AlertView.Style.fromPreset(AlertView.StylePreset.WARNING),
+                message = resourceManager.getString(R.string.gift_transaction_pending_title),
+                subMessages = listOfNotNull(prepared.submission.recipient)
+            )
+
             else -> null
         }
     }
 
-    private val claimGiftMixin = claimGiftMixinFactory.create(this)
+    private val claimGiftMixin = claimGiftMixinFactory.create(coroutineScope = this)
 
     val confirmButtonStateFlow = combine(
         claimGiftMixin.claimingInProgressFlow,
-        giftFlow,
+        claimGiftMixin.pendingSubmission,
+        preparation,
         metaAccountToClaimGiftFlow
-    ) { claimingInProgress, giftFlow, claimMetaAccount ->
+    ) { claimingInProgress, pendingSubmission, result, claimMetaAccount ->
+        val prepared = result?.getOrNull()
+        val gift = claimableGift.value
         when {
-            claimingInProgress -> DescriptiveButtonState.Loading
+            claimingInProgress || result == null -> DescriptiveButtonState.Loading
+            prepared == null || gift == null -> DescriptiveButtonState.Enabled(resourceManager.getString(R.string.common_retry))
+
+            pendingSubmission -> DescriptiveButtonState.Disabled(resourceManager.getString(R.string.transaction_status_pending))
 
             !claimMetaAccount.type.isControllableWallet() -> DescriptiveButtonState.Gone
 
-            !claimMetaAccount.hasAccountIn(giftFlow.chain) -> {
+            !claimMetaAccount.hasAccountIn(gift.chain) -> {
                 DescriptiveButtonState.Disabled(resourceManager.getString(R.string.account_select_wallet))
+            }
+
+            prepared is PreparedGiftClaim.Pending -> {
+                val text = resourceManager.getString(R.string.common_status)
+                if (prepared.matches(gift, claimMetaAccount)) DescriptiveButtonState.Enabled(text) else DescriptiveButtonState.Disabled(text)
             }
 
             else -> DescriptiveButtonState.Enabled(resourceManager.getString(R.string.claim_gift_button))
@@ -159,6 +188,7 @@ class ClaimGiftViewModel(
     }
 
     init {
+        launch { loadClaim() }
         launch {
             val metaAccount = claimGiftInteractor.getMetaAccountToClaimGift()
             metaIdToClaimGiftFlow.value = metaAccount.id
@@ -169,28 +199,51 @@ class ClaimGiftViewModel(
         router.back()
     }
 
+    private suspend fun loadClaim() {
+        preparation.value = null
+        try {
+            val gift = claimGiftInteractor.getClaimableGift(payload.secret, payload.chainId, payload.assetId)
+            claimableGift.value = gift
+            preparation.value = Result.success(claimGiftInteractor.prepareClaim(gift, coroutineScope))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            preparation.value = Result.failure(failure)
+            showError(failure)
+        }
+    }
+
     fun claimGift() = launchUnit {
+        if (claimGiftMixin.pendingSubmission.value || claimGiftMixin.claimingInProgressFlow.value) return@launchUnit
+
+        val result = preparation.value ?: return@launchUnit
+        val prepared = result.getOrNull() ?: return@launchUnit loadClaim()
         val gift = giftFlow.first()
-        val amountWithFee = giftAmountWithFee.first()
-        val tempMetaAccount = tempMetaAccountFlow.first()
         val metaAccountToClaimGift = metaAccountToClaimGiftFlow.first()
 
-        claimGiftMixin.claimGift(
-            gift = gift,
-            amountWithFee = amountWithFee,
-            giftMetaAccount = tempMetaAccount,
-            giftRecipient = metaAccountToClaimGift
-        )
+        claimGiftMixin.claimGift(gift = gift, prepared = prepared, giftRecipient = metaAccountToClaimGift)
             .onSuccess {
-                val metaAccountToClaimGift = metaAccountToClaimGiftFlow.first()
                 accountInteractor.selectMetaAccount(metaAccountToClaimGift.id)
                 _giftClaimedEvent.value = Unit.event()
             }
             .onFailure {
+                if (prepared is PreparedGiftClaim.Pending && it is ClaimGiftException.UnknownError) loadClaim()
                 when (it as ClaimGiftException) {
                     is ClaimGiftException.GiftAlreadyClaimed -> showError(
                         resourceManager.getString(R.string.claim_gift_already_claimed_title),
                         resourceManager.getString(R.string.claim_gift_already_claimed_message)
+                    )
+
+                    is ClaimGiftException.InsufficientFeeBalance -> showError(
+                        resourceManager.getString(R.string.error_not_enough_to_pay_fee_title),
+                        resourceManager.getString(R.string.common_not_enough_funds_message)
+                    )
+
+                    is ClaimGiftException.SubmissionInProgress -> Unit
+
+                    is ClaimGiftException.PendingSubmission -> showError(
+                        resourceManager.getString(R.string.gift_transaction_pending_title),
+                        resourceManager.getString(R.string.gift_claim_pending_message)
                     )
 
                     is ClaimGiftException.UnknownError -> showError(

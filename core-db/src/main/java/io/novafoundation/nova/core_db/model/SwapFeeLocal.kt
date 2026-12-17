@@ -8,6 +8,7 @@ data class SwapFeeLocal(
     val executingAccount: String?,
     val signingAccount: String?,
     val payment: Payment? = null,
+    val displayAmountInPlanks: String? = null,
 ) {
 
     // The confirmed amount remains the input to continuation even after settlement.

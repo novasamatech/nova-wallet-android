@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_wallet_impl.di.modules
 
+import io.novafoundation.nova.feature_wallet_impl.domain.evm.EvmTransferSubmission
 import dagger.Module
 import dagger.Provides
 import io.novafoundation.nova.common.di.scope.FeatureScope
@@ -33,8 +34,9 @@ class EvmNativeAssetsModule {
     @FeatureScope
     fun provideTransfers(
         evmTransactionService: EvmTransactionService,
+        trackedSubmission: EvmTransferSubmission,
         assetSourceRegistry: AssetSourceRegistry
-    ) = EvmNativeAssetTransfers(evmTransactionService, assetSourceRegistry)
+    ) = EvmNativeAssetTransfers(evmTransactionService, trackedSubmission, assetSourceRegistry)
 
     @Provides
     @FeatureScope

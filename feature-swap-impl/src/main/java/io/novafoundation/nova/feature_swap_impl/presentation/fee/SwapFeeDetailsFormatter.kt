@@ -48,7 +48,7 @@ internal class SwapFeeDetailsFormatter @Inject constructor(
             val operation = segment.operation.constructDisplayData(segment.netFlow)
             val components = segment.fee.constructDisplayData().components.map { component ->
                 val fees = component.fees.map {
-                    feeDisplay(it.amount, it.asset, prices.tokens[it.asset.fullId], estimated = false)
+                    feeDisplay(it.displayAmount, it.asset, prices.tokens[it.asset.fullId], estimated = false)
                 }
                 SwapComponentFeeModel(label = component.type.formatLabel(), individualFees = fees)
             }

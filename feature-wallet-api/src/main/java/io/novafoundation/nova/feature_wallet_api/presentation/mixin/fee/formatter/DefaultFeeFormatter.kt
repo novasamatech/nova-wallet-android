@@ -18,7 +18,7 @@ class DefaultFeeFormatter<F : FeeBase>(
         context: FeeFormatter.Context
     ): FeeDisplay {
         return amountFormatter.formatAmountToAmountModel(
-            amountInPlanks = fee.amount,
+            amountInPlanks = fee.displayAmount,
             token = context.token(fee.asset),
             AmountConfig(includeZeroFiat = configuration.showZeroFiat)
         ).toFeeDisplay()

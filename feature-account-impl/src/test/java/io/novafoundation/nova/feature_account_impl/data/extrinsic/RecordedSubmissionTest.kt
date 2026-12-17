@@ -17,7 +17,7 @@ import org.mockito.Mockito.mock
 
 class RecordedSubmissionTest {
 
-    private val submission = mock(ExtrinsicSubmission::class.java)
+    private val submission = mock(ExtrinsicSubmission.Substrate::class.java)
 
     @Test
     fun `closing the screen while the signed RPC is queued allows one broadcast and propagates cancellation`() = runTest {

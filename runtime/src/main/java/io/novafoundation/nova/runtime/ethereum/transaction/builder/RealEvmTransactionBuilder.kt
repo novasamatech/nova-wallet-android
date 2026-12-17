@@ -2,6 +2,8 @@ package io.novafoundation.nova.runtime.ethereum.transaction.builder
 
 import io.novafoundation.nova.common.data.network.runtime.binding.BalanceOf
 import io.novafoundation.nova.common.utils.ethereumAccountIdToAddress
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
+import io.novafoundation.nova.runtime.ethereum.transaction.createRawTransaction
 import io.novasama.substrate_sdk_android.runtime.AccountId
 import org.web3j.abi.FunctionEncoder
 import org.web3j.abi.TypeReference
@@ -54,33 +56,16 @@ class RealEvmTransactionBuilder : EvmTransactionBuilder {
         }
     }
 
-    fun buildForSign(
-        nonce: BigInteger,
-        gasPrice: BigInteger,
-        gasLimit: BigInteger
-    ): RawTransaction {
+    fun buildForSign(chainId: Long, nonce: BigInteger, gasPricing: GasPricing, gasLimit: BigInteger): RawTransaction {
         return when (val txData = requireNotNull(transactionData)) {
             is EvmTransactionData.ContractCall -> {
                 val data = FunctionEncoder.encode(txData.function)
 
-                RawTransaction.createTransaction(
-                    nonce,
-                    gasPrice,
-                    gasLimit,
-                    txData.contractAddress,
-                    null,
-                    data
-                )
+                gasPricing.createRawTransaction(chainId, nonce, gasLimit, txData.contractAddress, BigInteger.ZERO, data)
             }
 
             is EvmTransactionData.NativeTransfer -> {
-                RawTransaction.createEtherTransaction(
-                    nonce,
-                    gasPrice,
-                    gasLimit,
-                    txData.recipientAddress,
-                    txData.amount
-                )
+                gasPricing.createRawTransaction(chainId, nonce, gasLimit, txData.recipientAddress, txData.amount, data = "")
             }
         }
     }

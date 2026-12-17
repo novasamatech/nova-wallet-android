@@ -3,55 +3,80 @@ package io.novafoundation.nova.feature_gift_impl.presentation.common.claim
 import io.novafoundation.nova.common.utils.mapFailure
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_gift_impl.domain.ClaimGiftInteractor
+import io.novafoundation.nova.feature_gift_impl.domain.GiftAlreadyClaimed
+import io.novafoundation.nova.feature_gift_impl.domain.GiftClaimInProgress
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
+import io.novafoundation.nova.feature_gift_impl.domain.GiftBalanceCannotCoverFee
 import io.novafoundation.nova.feature_gift_impl.domain.models.ClaimableGift
-import io.novafoundation.nova.feature_gift_impl.domain.models.GiftAmountWithFee
+import io.novafoundation.nova.feature_gift_impl.domain.PreparedGiftClaim
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class ClaimGiftMixinFactory(private val claimGiftInteractor: ClaimGiftInteractor) {
 
-    fun create(
-        coroutineScope: CoroutineScope
-    ): ClaimGiftMixin {
+    fun create(coroutineScope: CoroutineScope): ClaimGiftMixin {
         return RealClaimGiftMixin(
-            claimGiftInteractor,
-            coroutineScope
+            claimGiftInteractor = claimGiftInteractor,
+            coroutineScope = coroutineScope
         )
     }
 }
 
 class RealClaimGiftMixin(
     private val claimGiftInteractor: ClaimGiftInteractor,
-    private val coroutineScope: CoroutineScope,
+    private val coroutineScope: CoroutineScope
 ) : ClaimGiftMixin {
 
     override val claimingInProgressFlow = MutableStateFlow(false)
 
+    private val pending = MutableStateFlow(false)
+
+    override val pendingSubmission = pending.asStateFlow()
+
+    private var completed = false
+
     override suspend fun claimGift(
         gift: ClaimableGift,
-        amountWithFee: GiftAmountWithFee,
-        giftMetaAccount: MetaAccount,
+        prepared: PreparedGiftClaim,
         giftRecipient: MetaAccount
     ): Result<Unit> {
-        claimingInProgressFlow.value = true
+        if (pending.value) return Result.failure(ClaimGiftException.PendingSubmission())
 
-        if (claimGiftInteractor.isGiftAlreadyClaimed(gift)) {
-            claimingInProgressFlow.value = false
-
-            return Result.failure(ClaimGiftException.GiftAlreadyClaimed())
+        if (completed || !claimingInProgressFlow.compareAndSet(expect = false, update = true)) {
+            return Result.failure(ClaimGiftException.SubmissionInProgress())
         }
 
-        return claimGiftInteractor.claimGift(
-            claimableGift = gift,
-            giftAmountWithFee = amountWithFee,
-            giftMetaAccount = giftMetaAccount,
-            giftRecipient = giftRecipient,
-            coroutineScope = coroutineScope
-        )
-            .mapFailure {
-                claimingInProgressFlow.value = false
+        return try {
+            claimGiftInteractor.claimGift(
+                claimableGift = gift,
+                prepared = prepared,
+                giftRecipient = giftRecipient,
+                coroutineScope = coroutineScope
+            ).onSuccess { completed = true }
+                .mapFailure(::mapFailure)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Result.failure(mapFailure(failure))
+        } finally {
+            claimingInProgressFlow.value = false
+        }
+    }
 
-                ClaimGiftException.UnknownError(it)
+    private fun mapFailure(failure: Throwable): ClaimGiftException {
+        return when (failure) {
+            is CancellationException -> throw failure
+            is GiftAlreadyClaimed -> ClaimGiftException.GiftAlreadyClaimed()
+            is GiftClaimInProgress -> ClaimGiftException.SubmissionInProgress()
+            is EvmSubmissionException.Pending -> {
+                pending.value = true
+                ClaimGiftException.PendingSubmission()
             }
+
+            is GiftBalanceCannotCoverFee -> ClaimGiftException.InsufficientFeeBalance()
+            else -> ClaimGiftException.UnknownError(failure)
+        }
     }
 }

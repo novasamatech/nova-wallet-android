@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+import io.novafoundation.nova.common.data.network.NoHttpLogging
 import io.novafoundation.nova.common.data.network.OneShotRequest
 import retrofit2.http.Headers
 import okhttp3.HttpUrl
@@ -20,6 +21,7 @@ interface ExchangerAApi {
     suspend fun regionCheck(@Url url: HttpUrl): ExchangerARegionRemote
 
     @POST
+    @NoHttpLogging
     @OneShotRequest
     suspend fun createOrder(
         @Url url: HttpUrl,
@@ -28,8 +30,13 @@ interface ExchangerAApi {
     ): ExchangerACreatedOrderRemote
 
     @GET
+    @NoHttpLogging
     @Headers("Cache-Control: no-cache, no-store")
-    suspend fun orderStatus(@Url url: HttpUrl, @Header("X-Nova-Simulation") simulation: String?): ExchangerAOrderStatusRemote
+    suspend fun orderStatus(
+        @Url url: HttpUrl,
+        @Header("X-Order-Key") orderKey: String,
+        @Header("X-Nova-Simulation") simulation: String?,
+    ): ExchangerAOrderStatusRemote
 
     @POST
     suspend fun quote(

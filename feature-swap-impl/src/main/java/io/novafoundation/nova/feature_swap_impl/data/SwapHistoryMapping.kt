@@ -139,7 +139,9 @@ private fun mapSwapHistoryNetworkFees(
         .groupBy { if (it.kind == SwapFeeLocal.Kind.SUBMISSION) SwapFeeType.NETWORK else SwapFeeType.CROSS_CHAIN }
         .flatMap { (type, componentFees) ->
             componentFees.groupBy { it.asset }.map { (asset, assetFees) ->
-                val amount = assetFees.sumOf { (it.payment?.amountInPlanks ?: it.amountInPlanks).toBigInteger() }
+                val amount = assetFees.sumOf { fee ->
+                    (fee.payment?.amountInPlanks ?: fee.displayAmountInPlanks ?: fee.amountInPlanks).toBigInteger()
+                }
                 SwapHistoryStep.NetworkFee(
                     type = type,
                     amount = mapSwapRouteAssetToCreateParams(asset).withAmount(amount),

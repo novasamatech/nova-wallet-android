@@ -330,12 +330,6 @@ class SwapMainSettingsViewModel(
         }
     }
 
-    private val originChainFlow = swapSettings
-        .mapNotNull { it.assetIn?.chainId }
-        .distinctUntilChanged()
-        .map { chainRegistry.getChain(it) }
-        .shareInBackground()
-
     val feeMixin = feeLoaderMixinFactory.createForSwap(
         chainAssetIn = swapSettings.mapNotNull { it.assetIn },
         feeFormatter = swapFeeFormatter,
@@ -755,14 +749,17 @@ class SwapMainSettingsViewModel(
                 feeMixin.setFeeStatus(FeeStatus.NoFee)
                 maxFeeResetVersion.update { it + 1 }
 
-                val selection = when (payload) {
+                val requested = when (payload) {
                     SwapSettingsPayload.Restore -> selectionInteractor.initialSelection(metaAccount.id)
                     is SwapSettingsPayload.DefaultFlow -> resolveSelection(payload.assetIn, null)
                     is SwapSettingsPayload.Prefilled -> resolveSelection(payload.assetIn, payload.assetOut)
                     is SwapSettingsPayload.RepeatOperation -> resolveSelection(payload.assetIn, payload.assetOut)
                 }
+                val selection = selectionInteractor.availableSelection(metaAccount, requested)
                 val retry = when (payload) {
-                    is SwapSettingsPayload.RepeatOperation -> payload.takeIf { it.metaAccountId == null || it.metaAccountId == metaAccount.id }
+                    is SwapSettingsPayload.RepeatOperation -> payload.takeIf {
+                        selection.assetIn != null && selection.assetOut != null && (it.metaAccountId == null || it.metaAccountId == metaAccount.id)
+                    }
                     SwapSettingsPayload.Restore, is SwapSettingsPayload.DefaultFlow, is SwapSettingsPayload.Prefilled -> null
                 }
                 initializedMetaAccountId = metaAccount.id
@@ -800,8 +797,8 @@ class SwapMainSettingsViewModel(
         }
     }
 
-    private fun setupUpdateSystem() = launch {
-        swapInteractor.getUpdateSystem(originChainFlow, swapSettingsState, swapFlowScope)
+    private fun setupUpdateSystem() {
+        swapInteractor.getUpdateSystem(swapSettingsState)
             .start()
             .launchIn(viewModelScope)
     }

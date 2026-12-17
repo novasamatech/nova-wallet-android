@@ -34,6 +34,7 @@ import io.novafoundation.nova.feature_deep_linking.presentation.configuring.Link
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.domain.ArbitraryAssetUseCase
 import io.novafoundation.nova.feature_wallet_api.domain.SendUseCase
+import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.feature_wallet_api.presentation.common.fieldValidator.EnoughAmountValidatorFactory
 import io.novafoundation.nova.feature_wallet_api.presentation.common.fieldValidator.MinAmountFieldValidatorFactory
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.AmountFormatter
@@ -75,6 +76,8 @@ interface GiftFeatureDependencies {
     val assetUseCase: ArbitraryAssetUseCase
 
     val createSecretsRepository: CreateSecretsRepository
+
+    val walletRepository: WalletRepository
 
     val sendUseCase: SendUseCase
 

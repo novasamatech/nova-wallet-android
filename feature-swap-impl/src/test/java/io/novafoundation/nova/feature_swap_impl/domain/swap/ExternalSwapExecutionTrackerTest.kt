@@ -502,7 +502,7 @@ class ExternalSwapExecutionTrackerTest {
         whenever(execution.isFinished).thenReturn(false)
         whenever(execution.pollAfterSeconds).thenReturn(pollAfterSeconds)
         val statuses = MutableStateFlow<ExternalSwapExecution?>(execution)
-        whenever(orderRepository.getExecution(key)).thenAnswer { statuses.value }
+        whenever(orderRepository.getExecutionForTracking(key)).thenAnswer { statuses.value }
         whenever(orderRepository.observeExecution(key)).thenReturn(statuses)
         return statuses
     }

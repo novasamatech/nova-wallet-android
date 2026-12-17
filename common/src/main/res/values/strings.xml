@@ -85,6 +85,12 @@
     <string name="claim_gift_already_claimed_message">Oops, the gift has already been
 claimed</string>
 
+    <string name="evm_send_pending_message">Submission unconfirmed. Check your history before sending again.</string>
+    <string name="gift_transaction_pending_title">Taking longer than usual</string>
+    <string name="gift_create_pending_message">Your gift will appear in Gifts once the transfer is confirmed.</string>
+    <string name="gift_claim_pending_message">The transaction is still pending. Check its status before trying again.</string>
+    <string name="gift_funding_failed_title">Transaction failed</string>
+    <string name="gift_funding_failed_message">The gift could not be created. Please try again.</string>
     <string name="claim_gift_default_error_title">Oops, something went wrong</string>
     <string name="claim_gift_default_error_message">There may be a problem with the server. Please, try again later.</string>
     <string name="claim_gift_button">Claim the gift</string>
@@ -1399,6 +1405,7 @@ claimed</string>
 
     <string name="common_fee_changed_title">Network fee is too high</string>
     <string name="common_fee_changed_message">The estimated network fee %s is much higher than the default network fee (%s). This might be due to temporary network congestion. You can refresh to wait for a lower network fee.</string>
+    <string name="common_max_fee_changed_message">The maximum network fee has increased to %1$s from %2$s. You can refresh to wait for a lower maximum.</string>
     <string name="common_refresh_fee">Refresh fee</string>
 
     <string name="send_recipient_system_account_title">Tokens will be lost</string>
@@ -2413,6 +2420,7 @@ claimed</string>
     <string name="account_wallet_nickname">Wallet nickname</string>
     <string name="accounts_add_chain_account">Add %s account</string>
     <string name="accounts_add_wallet">Add wallet</string>
+    <string name="accounts_chain_account_title">%s account</string>
     <string name="accounts_change_chain_account">Change %s account</string>
     <string name="accounts_change_chain_secrets">Change account</string>
     <string name="buy_completed">Purchase initiated! Please wait up to 60 minutes. You can track status on the email.</string>
@@ -3305,6 +3313,13 @@ claimed</string>
     <string name="swap_slippage_custom_hint">Custom, %</string>
     <string name="swap_select_balance_unavailable">—</string>
     <string name="swap_select_back">Back to tokens</string>
+    <string name="swap_account_missing_title">No %s account in this wallet</string>
+    <string name="swap_account_pay">pay with %s</string>
+    <string name="swap_account_receive">receive %s</string>
+    <string name="swap_account_ledger">This wallet is connected to Ledger, so its accounts are added from the device. Add an account for %1$s in wallet details, or switch to another wallet to %2$s.</string>
+    <string name="swap_account_vault">This wallet is connected to %1$s, so its accounts are added from %1$s. Add an account for %2$s in wallet details, or switch to another wallet to %3$s.</string>
+    <string name="swap_account_watch_only">This wallet is watch-only. It has no keys, so it can’t add accounts or sign a swap. Switch to another wallet to %s.</string>
+    <string name="swap_account_unavailable">This wallet can’t add accounts. Switch to another wallet to %s.</string>
     <string name="swap_select_pay_title">Select a token to pay</string>
     <string name="swap_select_receive_title">Select a token to receive</string>
     <string name="swap_select_search_hint">Search by network or token</string>

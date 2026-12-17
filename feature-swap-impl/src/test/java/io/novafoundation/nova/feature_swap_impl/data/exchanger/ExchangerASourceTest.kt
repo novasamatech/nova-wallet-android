@@ -1,6 +1,8 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
 import io.novafoundation.nova.common.data.network.NetworkApiCreator
+import io.novafoundation.nova.common.data.network.NoHttpLogging
+import retrofit2.Invocation
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal.State
 import io.novafoundation.nova.infrastructure.InfrastructureUrlMissingException
@@ -261,16 +263,40 @@ class ExchangerASourceTest {
         val fixture = Fixture(CREATED_ORDER)
         val order = fixture.source.createOrder(ExchangerAOrderRequest(payAsset, receiveAsset, "12.34", "recipient", "refund"))
         assertEquals("0123456789abcd", order.orderId)
+        assertEquals(ORDER_KEY, order.orderKey)
         assertEquals("deposit", order.depositAddress)
         assertEquals(30, order.pollAfterSeconds)
         val request = fixture.backend.requests.single()
         assertEquals("POST", request.method)
         assertTrue(request.body!!.isOneShot())
+        assertTrue(request.tag(Invocation::class.java)!!.method().isAnnotationPresent(NoHttpLogging::class.java))
+        assertNull(request.header("X-Order-Key"))
         assertEquals(
             """{"from":{"chainId":"asset-hub","assetId":1},"to":{"chainId":"bittensor","assetId":0},""" +
                 """"payAmount":"12.34","payoutAddress":"recipient","refundAddress":"refund"}""",
             request.bodyText()
         )
+    }
+
+    @Test
+    fun `an absent or malformed order key cannot authorize a deposit`() = runBlocking {
+        val missing = CREATED_ORDER.replace("\"orderKey\":\"$ORDER_KEY\",", "")
+        val malformed = listOf("", " ", "k1_bad", "k0_" + "a".repeat(22), "k1_" + "!".repeat(22))
+        for (body in listOf(missing) + malformed.map { CREATED_ORDER.replace(ORDER_KEY, it) }) {
+            val fixture = Fixture(body)
+            val failure = runCatching { fixture.source.createOrder(orderRequest()) }.exceptionOrNull()
+            assertTrue(failure is ExchangerAIncompleteOrder)
+            assertNull((failure as ExchangerAIncompleteOrder).orderKey)
+            assertEquals(1, fixture.backend.requests.size)
+        }
+    }
+
+    @Test
+    fun `a malformed key cannot be sent to the order endpoint`() = runBlocking {
+        val fixture = Fixture(CREATED_ORDER)
+        val failure = runCatching { fixture.source.orderStatus("0123456789abcd", "invalid") }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+        assertTrue(fixture.backend.requests.isEmpty())
     }
 
     @Test
@@ -295,8 +321,8 @@ class ExchangerASourceTest {
                 """"payAmount":{"expected":"12.34","actual":"12.34"},"receiveAmount":{"expected":"0.1","actual":null},""" +
                 """"refund":{"amount":null,"txHash":null}}"""
         )
-        assertTrue(runCatching { fixture.source.orderStatus("../orders") }.exceptionOrNull() is IllegalArgumentException)
-        val status = fixture.source.orderStatus(id)
+        assertTrue(runCatching { fixture.source.orderStatus("../orders", ORDER_KEY) }.exceptionOrNull() is IllegalArgumentException)
+        val status = fixture.source.orderStatus(id, ORDER_KEY)
         assertEquals("on_hold", status.state)
         assertEquals("12.34", status.payAmount.actual)
         assertNull(status.receiveAmount.actual)
@@ -304,6 +330,9 @@ class ExchangerASourceTest {
         val request = fixture.backend.requests.single()
         assertEquals("GET", request.method)
         assertEquals("/v1/exchanger-a/orders/$id", request.url.encodedPath)
+        assertEquals(ORDER_KEY, request.header("X-Order-Key"))
+        assertTrue(request.cacheControl.noCache)
+        assertTrue(request.tag(Invocation::class.java)!!.method().isAnnotationPresent(NoHttpLogging::class.java))
         assertTrue(request.cacheControl.noStore)
     }
 
@@ -314,7 +343,7 @@ class ExchangerASourceTest {
         for (missing in details.keys) {
             val fields = (details - missing).map { (key, value) -> "\"$key\":$value" }.joinToString(",")
             val fixture = Fixture("""{"orderId":"$id","state":"on_hold",$fields}""")
-            assertTrue(runCatching { fixture.source.orderStatus(id) }.exceptionOrNull() is IOException)
+            assertTrue(runCatching { fixture.source.orderStatus(id, ORDER_KEY) }.exceptionOrNull() is IOException)
         }
     }
 
@@ -325,15 +354,23 @@ class ExchangerASourceTest {
         val error = runCatching { fixture.source.createOrder(order) }.exceptionOrNull()
         assertEquals("abcdef01234567", (error as ExchangerAIncompleteOrder).orderId)
         assertEquals(1, fixture.backend.requests.size)
-        assertTrue(runCatching { fixture.source.orderStatus("0123456789abcd") }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { fixture.source.orderStatus("0123456789abcd", ORDER_KEY) }.exceptionOrNull() is IOException)
         assertEquals(2, fixture.backend.requests.size)
     }
 
     @Test
-    fun `create preserves the returned order ID and requires it to be present`() = runBlocking {
-        val request = ExchangerAOrderRequest(payAsset, receiveAsset, "1", "recipient", "refund")
-        val order = Fixture(CREATED_ORDER.replace("0123456789abcd", "Order-123")).source.createOrder(request)
-        assertEquals("Order-123", order.orderId)
+    fun `an order ID that cannot be queried blocks the deposit and retains the returned key`() = runBlocking {
+        val fixture = Fixture(CREATED_ORDER.replace("0123456789abcd", "Order-123"))
+        val failure = runCatching { fixture.source.createOrder(orderRequest()) }.exceptionOrNull()
+        assertTrue(failure is ExchangerAIncompleteOrder)
+        assertEquals("Order-123", (failure as ExchangerAIncompleteOrder).orderId)
+        assertEquals(ORDER_KEY, failure.orderKey)
+        assertEquals(1, fixture.backend.requests.size)
+    }
+
+    @Test
+    fun `create requires an order ID`() = runBlocking {
+        val request = orderRequest()
 
         for (body in listOf("""{}""", """{"orderId":null}""", """{"orderId":" "}""")) {
             val fixture = Fixture(body)
@@ -397,7 +434,7 @@ class ExchangerASourceTest {
         assertTrue(runCatching { fixture.source.quote(quote, scenario) }.exceptionOrNull() is IOException)
         assertTrue(runCatching { fixture.source.createOrder(orderRequest(), scenario) }.exceptionOrNull() is IOException)
         assertTrue(fixture.backend.requests.isEmpty())
-        fixture.source.orderStatus(SIMULATED_ID, scenario)
+        fixture.source.orderStatus(SIMULATED_ID, ORDER_KEY, scenario)
         assertNull(fixture.backend.requests.single().header("X-Nova-Simulation"))
     }
 
@@ -416,8 +453,8 @@ class ExchangerASourceTest {
 
             assertTrue(runCatching { fixture.source.quote(quote, ChangeNowSimulation.COMPLETED) }.exceptionOrNull() is IOException)
             assertTrue(runCatching { fixture.source.createOrder(orderRequest(), ChangeNowSimulation.COMPLETED) }.exceptionOrNull() is IOException)
-            assertTrue(runCatching { fixture.source.orderStatus(SIMULATED_ID, ChangeNowSimulation.COMPLETED) }.exceptionOrNull() is IOException)
-            assertTrue(runCatching { fixture.source.orderStatus(SIMULATED_ID) }.exceptionOrNull() is IOException)
+            assertTrue(runCatching { fixture.source.orderStatus(SIMULATED_ID, ORDER_KEY, ChangeNowSimulation.COMPLETED) }.exceptionOrNull() is IOException)
+            assertTrue(runCatching { fixture.source.orderStatus(SIMULATED_ID, ORDER_KEY) }.exceptionOrNull() is IOException)
             assertTrue(fixture.backend.requests.isEmpty())
         }
     }
@@ -429,7 +466,7 @@ class ExchangerASourceTest {
 
         assertTrue(runCatching { fixture.source.quote(quote, ChangeNowSimulation.COMPLETED) }.exceptionOrNull() is IOException)
         assertTrue(runCatching { fixture.source.createOrder(orderRequest(), ChangeNowSimulation.COMPLETED) }.exceptionOrNull() is IOException)
-        assertTrue(runCatching { fixture.source.orderStatus(SIMULATED_ID) }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { fixture.source.orderStatus(SIMULATED_ID, ORDER_KEY) }.exceptionOrNull() is IOException)
         assertTrue(fixture.backend.requests.isEmpty())
     }
 
@@ -495,7 +532,7 @@ class ExchangerASourceTest {
             val body = """{"orderId":"$SIMULATED_ID","state":"$name","pollAfterSeconds":$delay,"payAmount":{},"receiveAmount":{},"refund":{}}"""
             val fixture = Fixture(body = body, urls = developmentUrls())
 
-            val status = fixture.source.orderStatus(orderId = SIMULATED_ID, simulation = scenario)
+            val status = fixture.source.orderStatus(orderKey = ORDER_KEY, orderId = SIMULATED_ID, simulation = scenario)
 
             assertEquals(expected, mapRemoteOrderStateToLocal(status.state))
             assertEquals(expected in finalProviderStates, status.pollAfterSeconds == null)
@@ -521,7 +558,7 @@ class ExchangerASourceTest {
             val error = runCatching {
                 when (scenario) {
                     ChangeNowSimulation.INVALID_ADDRESS -> fixture.source.createOrder(request = orderRequest(), simulation = scenario)
-                    ChangeNowSimulation.ORDER_NOT_FOUND -> fixture.source.orderStatus(orderId = SIMULATED_ID, simulation = scenario)
+                    ChangeNowSimulation.ORDER_NOT_FOUND -> fixture.source.orderStatus(orderKey = ORDER_KEY, orderId = SIMULATED_ID, simulation = scenario)
                     else -> {
                         val request = ExchangerAQuoteRequest.pay(payAsset, receiveAsset, "12.34")
                         fixture.source.quote(request = request, simulation = scenario)
@@ -540,7 +577,7 @@ class ExchangerASourceTest {
         for (simulation in ChangeNowSimulation.selectable) {
             val fixture = Fixture(body = orderStatusBody(SIMULATED_ID), urls = developmentUrls())
 
-            val status = fixture.source.orderStatus(orderId = SIMULATED_ID, simulation = simulation)
+            val status = fixture.source.orderStatus(orderKey = ORDER_KEY, orderId = SIMULATED_ID, simulation = simulation)
 
             assertEquals(SIMULATED_ID, status.orderId)
             val sent = fixture.backend.requests.single()
@@ -555,7 +592,7 @@ class ExchangerASourceTest {
         val id = "0123456789abcd"
         val fixture = Fixture(body = orderStatusBody(id), debug = false)
 
-        val status = fixture.source.orderStatus(orderId = id, simulation = ChangeNowSimulation.FAILED)
+        val status = fixture.source.orderStatus(orderKey = ORDER_KEY, orderId = id, simulation = ChangeNowSimulation.FAILED)
 
         assertEquals(id, status.orderId)
         assertNull(fixture.backend.requests.single().header("X-Nova-Simulation"))
@@ -621,7 +658,9 @@ class ExchangerASourceTest {
 
         private const val REGION_REFUSAL = """{"error":{"code":"region_unavailable","message":"Unavailable"}}"""
 
-        private const val CREATED_ORDER = """{"orderId":"0123456789abcd","state":"awaiting_deposit","pollAfterSeconds":30,""" +
+        private const val ORDER_KEY = "k1_iSKoOyjcf69wGVFavLgErQ"
+
+        private const val CREATED_ORDER = """{"orderId":"0123456789abcd","orderKey":"$ORDER_KEY","state":"awaiting_deposit","pollAfterSeconds":30,""" +
             """"depositAddress":"deposit","payAmount":"12.34","receiveAmount":"0.1","payoutAddress":"recipient","refundAddress":"refund"}"""
 
         private const val SIMULATED_ID = "simulated0123456789abcd"

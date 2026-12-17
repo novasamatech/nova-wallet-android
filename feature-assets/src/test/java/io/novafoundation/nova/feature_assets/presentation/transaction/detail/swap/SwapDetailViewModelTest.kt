@@ -47,6 +47,7 @@ import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.test_shared.any
+import io.novafoundation.nova.test_shared.eq
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.Dispatchers
@@ -274,7 +275,7 @@ class SwapDetailViewModelTest {
         whenever(walletUiUseCase.selectedWalletUiFlow()).thenReturn(emptyFlow())
         whenever(arbitraryTokenUseCase.historicalToken(assetIn, 1000.milliseconds)).thenReturn(inputToken)
         whenever(arbitraryTokenUseCase.historicalToken(assetOut, 1000.milliseconds)).thenReturn(outputToken)
-        whenever(swapRateFormatter.format(any(), any(), any())).thenReturn("rate")
+        whenever(swapRateFormatter.format(any(), any(), any(), isEstimate = eq(true))).thenReturn("rate")
         whenever(addressIconGenerator.createAddressIcon(any(), anyInt(), anyInt())).thenReturn(addressIcon)
         return inputToken
     }

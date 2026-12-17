@@ -40,6 +40,7 @@ data class CreateSwapHistoryEntryParams(
         val amountInPlanks: Balance,
         val kind: Kind,
         val submissionOrigin: SubmissionOrigin?,
+        val displayAmountInPlanks: Balance = amountInPlanks,
     ) {
 
         enum class Kind { SUBMISSION, PAID_BY_ACCOUNT, PAID_FROM_AMOUNT, SERVICE_COMMISSION }

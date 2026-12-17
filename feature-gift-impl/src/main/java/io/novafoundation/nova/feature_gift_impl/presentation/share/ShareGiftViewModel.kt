@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.share
 
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.usesEvmTransfers
 import android.net.Uri
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.LiveData
@@ -11,11 +12,10 @@ import io.novafoundation.nova.common.mixin.actionAwaitable.confirmingAction
 import io.novafoundation.nova.common.presentation.AssetIconProvider
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.Event
-import io.novafoundation.nova.common.utils.flowOf
 import io.novafoundation.nova.common.utils.launchUnit
 import io.novafoundation.nova.common.utils.share.ImageWithTextSharing
 import io.novafoundation.nova.common.utils.write
-import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
+import io.novafoundation.nova.feature_gift_impl.domain.PreparedGiftClaim
 import io.novafoundation.nova.feature_account_api.presenatation.chain.getAssetIconOrFallback
 import io.novafoundation.nova.feature_deep_linking.presentation.configuring.DeepLinkConfigurator
 import io.novafoundation.nova.feature_gift_impl.R
@@ -33,6 +33,7 @@ import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.asset
 import io.novasama.substrate_sdk_android.extensions.fromHex
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,7 +57,6 @@ class ShareGiftViewModel(
     private val claimGiftMixinFactory: ClaimGiftMixinFactory,
     private val claimGiftInteractor: ClaimGiftInteractor,
     private val actionAwaitableMixinFactory: ActionAwaitableMixin.Factory,
-    private val selectedAccountUseCase: SelectedAccountUseCase,
     private val resourceManager: ResourceManager
 ) : BaseViewModel() {
 
@@ -88,12 +88,12 @@ class ShareGiftViewModel(
     private val _shareEvent = MutableLiveData<Event<ImageWithTextSharing>>()
     val shareEvent: LiveData<Event<ImageWithTextSharing>> = _shareEvent
 
-    private val claimGiftMixin = claimGiftMixinFactory.create(this)
+    private val claimGiftMixin = claimGiftMixinFactory.create(coroutineScope = this)
 
     private val _isReclaimInProgress = MutableStateFlow(false)
     val isReclaimInProgress: Flow<Boolean> = _isReclaimInProgress
 
-    val reclaimButtonVisible = flowOf { payload.isSecondOpen }
+    val reclaimButtonVisible = claimGiftMixin.pendingSubmission.map { payload.isSecondOpen && !it }
 
     val confirmReclaimGiftAction = actionAwaitableMixinFactory.confirmingAction<GiftAmountModel>()
 
@@ -127,29 +127,52 @@ class ShareGiftViewModel(
     }
 
     fun reclaimClicked() = launchUnit {
-        val giftAmount = amountModel.first()
-        confirmReclaimGiftAction.awaitAction(giftAmount)
+        if (claimGiftMixin.pendingSubmission.value) return@launchUnit
+        if (!_isReclaimInProgress.compareAndSet(expect = false, update = true)) return@launchUnit
+        try {
+            reclaimGift()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            showError(failure)
+        } finally {
+            _isReclaimInProgress.value = false
+        }
+    }
 
-        _isReclaimInProgress.value = true
+    private suspend fun reclaimGift() {
         val giftModel = giftFlow.first()
         val giftSeed = shareGiftInteractor.getGiftSeed(payload.giftId)
         val claimableGift = claimGiftInteractor.getClaimableGift(giftSeed.fromHex(), giftModel.chainId, giftModel.assetId)
-        val tempMetaAccount = claimGiftInteractor.createTempMetaAccount(claimableGift)
-        val amountWithFee = claimGiftInteractor.getGiftAmountWithFee(claimableGift, tempMetaAccount, coroutineScope)
-        val recipientMetaAccount = selectedAccountUseCase.getSelectedMetaAccount()
+        val prepared = claimGiftInteractor.prepareClaim(claimableGift, coroutineScope)
+        val recipient = claimGiftInteractor.getMetaAccount(giftModel.creatorMetaId)
+        if (prepared is PreparedGiftClaim.Quoted) {
+            confirmReclaimGiftAction.awaitAction(amountModel.first())
+        }
 
-        claimGiftMixin.claimGift(gift = claimableGift, amountWithFee = amountWithFee, giftMetaAccount = tempMetaAccount, giftRecipient = recipientMetaAccount)
+        claimGiftMixin.claimGift(gift = claimableGift, prepared = prepared, giftRecipient = recipient)
             .onSuccess {
-                shareGiftInteractor.setGiftStateAsReclaimed(giftModel.id)
+                if (!claimableGift.chainAsset.usesEvmTransfers()) shareGiftInteractor.setGiftStateAsReclaimed(giftModel.id)
                 showToast(resourceManager.getString(R.string.reclaim_gift_success))
                 router.back()
             }
             .onFailure {
-                _isReclaimInProgress.value = false
                 when (it as ClaimGiftException) {
                     is ClaimGiftException.GiftAlreadyClaimed -> showError(
                         resourceManager.getString(R.string.claim_gift_already_claimed_title),
                         resourceManager.getString(R.string.claim_gift_already_claimed_message)
+                    )
+
+                    is ClaimGiftException.InsufficientFeeBalance -> showError(
+                        resourceManager.getString(R.string.error_not_enough_to_pay_fee_title),
+                        resourceManager.getString(R.string.common_not_enough_funds_message)
+                    )
+
+                    is ClaimGiftException.SubmissionInProgress -> Unit
+
+                    is ClaimGiftException.PendingSubmission -> showError(
+                        resourceManager.getString(R.string.gift_transaction_pending_title),
+                        resourceManager.getString(R.string.gift_claim_pending_message)
                     )
 
                     is ClaimGiftException.UnknownError -> showError(

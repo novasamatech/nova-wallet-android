@@ -145,10 +145,10 @@ internal fun ExchangerAOrderStatusRemote.mapToStatus(saved: ExchangerAOrderWithS
     val localOrder = saved.order
     val created = checkNotNull(localOrder.created)
     val savedDeposit = created.deposit?.depositAddress
-    if (orderId != created.orderId || payoutAddress != null && payoutAddress != localOrder.payoutAddress ||
-        refundAddress != null && refundAddress != localOrder.refundAddress ||
-        depositAddress != null && savedDeposit != null && depositAddress != savedDeposit
-    ) {
+    val addressesMatch = payoutAddress?.matchesOrderAddress(localOrder.payoutAddress) != false &&
+        refundAddress?.matchesOrderAddress(localOrder.refundAddress) != false &&
+        (depositAddress == null || savedDeposit == null || depositAddress.matchesOrderAddress(savedDeposit))
+    if (orderId != created.orderId || !addressesMatch) {
         throw IOException("Exchange status does not match the saved order")
     }
     val newState = mapRemoteOrderStateToLocal(state)

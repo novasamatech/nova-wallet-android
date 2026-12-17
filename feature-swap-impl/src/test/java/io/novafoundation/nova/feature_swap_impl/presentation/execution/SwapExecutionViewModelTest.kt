@@ -402,6 +402,25 @@ class SwapExecutionViewModelTest {
     }
 
     @Test
+    fun `unpaid deposit review is shown on start and restore without sending analytics`() = runTest {
+        val review = SwapExecutionProgress.ReviewOrder(
+            id = SwapHistoryItemId(metaAccountId = operation.metaAccountId, swapId = "swap"),
+            reason = SwapExecutionProgress.ReviewOrder.Reason.UNPAID
+        )
+        whenever(progressFormatter.reviewOrder(review)).thenReturn(awaitingConfirmation)
+        whenever(executionInteractor.startSwap(any(), any())).thenReturn(flowOf(review))
+        whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(flowOf(review))
+
+        withViewModel(status = Status.NEW) { viewModel ->
+            viewModel.progress.first { it === awaitingConfirmation }
+        }
+        withViewModel(status = Status.RUNNING) { viewModel ->
+            viewModel.progress.first { it === awaitingConfirmation }
+        }
+        verifyNoInteractions(executionAnalytics)
+    }
+
+    @Test
     fun `new execution starts once using the loaded confirmed terms`() = runTest {
         withViewModel(status = Status.NEW) { viewModel ->
             viewModel.progress.first { it === missing }

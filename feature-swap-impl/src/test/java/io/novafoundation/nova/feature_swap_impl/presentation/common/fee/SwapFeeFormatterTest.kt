@@ -6,6 +6,7 @@ import io.novafoundation.nova.feature_account_api.data.model.FeeBase
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeAmountPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeePayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeSegmentPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapGasPayload
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.test_shared.any
@@ -114,6 +115,32 @@ class SwapFeeFormatterTest {
 
         assertEquals("localized fee", formatter.formatConfirmedFee(confirmed, mapOf("origin" to originChain, "deposit" to depositChain)))
         assertEquals(BigDecimal.TEN, formattedAmount)
+    }
+
+    @Test
+    fun `confirmed EVM fee retains the expected amount separately from its cap`() = runTest {
+        val chain = mock(Chain::class.java)
+        val native = mock(Chain.Asset::class.java)
+        whenever(chain.assetsById).thenReturn(mapOf(0 to native))
+        val fee = amount(chainId = "ethereum", assetId = 0, planks = 90).copy(
+            signingAccount = ByteArray(20) { 7 },
+            executingAccount = ByteArray(20) { 7 },
+            gas = SwapGasPayload.Eip1559(
+                gasLimit = BigInteger.TEN,
+                maxPriorityFeePerGas = BigInteger.ONE,
+                maxFeePerGas = 9.toBigInteger(),
+                expectedFeePerGas = 5.toBigInteger(),
+            ),
+        )
+        val prices = SwapFeePrices(tokens = emptyMap(), segments = listOf(FiatAmount(currency = currency, price = BigDecimal.ONE)))
+        whenever(swapInteractor.calculateFeePrices(any<List<List<FeeBase>>>())).thenAnswer { call ->
+            val restored = call.getArgument<List<List<FeeBase>>>(0).single().single()
+            assertEquals(50.toBigInteger(), restored.displayAmount)
+            assertEquals(90.toBigInteger(), restored.amount)
+            prices
+        }
+
+        assertEquals("localized fee", formatter.formatConfirmedFee(payload(segment(fee)), mapOf("ethereum" to chain)))
     }
 
     @Test

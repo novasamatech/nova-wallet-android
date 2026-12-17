@@ -114,7 +114,7 @@ import io.novafoundation.nova.splash.SplashRouter
 import kotlinx.coroutines.flow.Flow
 
 class Navigator(
-    navigationHoldersRegistry: NavigationHoldersRegistry,
+    private val navigationHoldersRegistry: NavigationHoldersRegistry,
     private val walletConnectDelegate: WalletConnectRouter,
     private val analyticsPromptState: AnalyticsPromptState,
     private val swapTabNavigator: SwapTabNavigator,
@@ -152,6 +152,10 @@ class Navigator(
     override fun openMain() {
         navigationBuilder().action(R.id.action_open_split_screen)
             .navigateInRoot()
+    }
+
+    override fun finishChainAccountAddition() {
+        navigationHoldersRegistry.rootNavigationHolder.navController?.popBackStack(R.id.splitScreenFragment, false)
     }
 
     override fun openAfterPinCode(delayedNavigation: DelayedNavigation) {
@@ -230,6 +234,14 @@ class Navigator(
     }
 
     override fun openImportAccountScreen(payload: ImportAccountPayload) {
+        val account = payload.addAccountPayload
+        if (account is AddAccountPayload.ChainAccount && account.returnToCaller) {
+            navigationBuilder().action(R.id.action_import_nav_graph)
+                .setArgs(ImportAccountFragment.getBundle(payload))
+                .navigateInRoot()
+            return
+        }
+
         navigationBuilder().cases()
             .addCase(R.id.splashFragment, R.id.action_splashFragment_to_import_nav_graph)
             .setFallbackCase(R.id.action_import_nav_graph)
@@ -239,6 +251,14 @@ class Navigator(
 
     override fun openMnemonicScreen(accountName: String?, addAccountPayload: AddAccountPayload) {
         val payload = BackupMnemonicPayload.Create(accountName, addAccountPayload)
+
+        // A full-screen destination in the picker's controller would pop the token selection dialog.
+        if (addAccountPayload is AddAccountPayload.ChainAccount && addAccountPayload.returnToCaller) {
+            navigationBuilder().action(R.id.action_open_mnemonic_nav_graph)
+                .setArgs(BackupMnemonicFragment.getBundle(payload))
+                .navigateInRoot()
+            return
+        }
 
         navigationBuilder().cases()
             .addCase(R.id.welcomeFragment, R.id.action_welcomeFragment_to_mnemonic_nav_graph)

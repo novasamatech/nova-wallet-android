@@ -151,14 +151,20 @@ private fun SwapLimit.SpecifiedOut.updateInAmount(newAmountInQuote: Balance): Sw
     )
 }
 
-fun SwapQuote.toExecuteArgs(slippage: Fraction, firstSegmentFees: FeePaymentCurrency, metaAccountId: Long? = null): SwapFeeArgs {
+fun SwapQuote.toExecuteArgs(
+    slippage: Fraction,
+    firstSegmentFees: FeePaymentCurrency,
+    metaAccountId: Long? = null,
+    depositAddress: String? = null,
+): SwapFeeArgs {
     return SwapFeeArgs(
         assetIn = amountIn.chainAsset,
         slippage = slippage,
         direction = quotedPath.direction,
         executionPath = quotedPath.path.map { quotedSwapEdge -> SegmentExecuteArgs(quotedSwapEdge) },
         firstSegmentFees = firstSegmentFees,
-        metaAccountId = metaAccountId
+        metaAccountId = metaAccountId,
+        depositAddress = depositAddress,
     )
 }
 

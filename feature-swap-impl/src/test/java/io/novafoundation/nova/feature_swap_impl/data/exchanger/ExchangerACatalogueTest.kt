@@ -48,7 +48,9 @@ class ExchangerACatalogueTest {
 
     private val bittensor = chain(tao.chainId, listOf(tao))
 
-    private val ethereum = chain(eth.chainId, listOf(eth))
+    private val erc20 = asset(Chain.Ids.ETHEREUM, 1, Chain.Asset.Type.EvmErc20("0x" + "11".repeat(20)))
+
+    private val ethereum = chain(eth.chainId, listOf(eth, erc20))
 
     private val chains = MutableStateFlow(listOf(assetHub, bittensor, ethereum))
 
@@ -112,10 +114,13 @@ class ExchangerACatalogueTest {
     }
 
     @Test
-    fun `Ethereum supports payouts but cannot fund deposits until its transfers can record the signed hash`() = runBlocking {
-        respond(remote(eth), remote(tao), remote(dot))
+    fun `native and ERC20 deposits and payouts honor separate provider direction flags`() = runBlocking {
+        respond(remote(eth), remote(erc20), remote(dot))
 
-        assertEquals(listOf(tao to eth, tao to dot, dot to eth, dot to tao), directions())
+        assertEquals(listOf(eth to erc20, eth to dot, erc20 to eth, erc20 to dot, dot to eth, dot to erc20), directions())
+
+        respond(remote(eth, receive = false), remote(erc20, send = false), remote(dot))
+        assertEquals(listOf(eth to erc20, eth to dot, dot to erc20), directions())
     }
 
     @Test

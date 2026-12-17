@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.domain.history
 
+import java.io.IOException
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import io.novafoundation.nova.common.utils.Fraction.Companion.fractions
 import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.common.utils.isPositive
@@ -8,6 +10,7 @@ import io.novafoundation.nova.feature_swap_core_api.data.paths.model.PathRoughFe
 import io.novafoundation.nova.feature_swap_impl.domain.swap.calculatePriceImpact
 import io.novafoundation.nova.common.validation.ValidationStatus
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency.Asset.Companion.toFeePaymentCurrency
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.amountOutMin
@@ -26,6 +29,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapSession
 import io.novafoundation.nova.feature_swap_impl.domain.swap.reviewedSwapLimit
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.usesEvmTransfers
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
 import io.novafoundation.nova.feature_wallet_api.domain.model.planksFromAmount
@@ -119,8 +123,10 @@ class SwapContinuationInteractor @Inject constructor(
         if (original.metaAccountId != deposit.metaAccountId) return false
         if (original.swapQuote.simulation != deposit.swapQuote.simulation) return false
         val expected = original.fee.segments.last()
-        val fee = deposit.fee.initialSubmissionFee
-        val reviewed = expected.fee.submissionFee
+        val fee = deposit.fee.initialSubmissionFee.fee
+        val reviewed = expected.fee.submissionFee.fee
+        // Automatic progression must not replace the reviewed gas limit or pricing, even if the total reserve is unchanged.
+        if ((fee is EvmFee || reviewed is EvmFee) && fee != reviewed) return false
         if (fee.asset.fullId != reviewed.asset.fullId || fee.amount > reviewed.amount || fee.submissionOrigin != reviewed.submissionOrigin) return false
         if (deposit.swapQuote.assetIn.fullId != expected.operation.assetIn || deposit.swapQuote.assetOut.fullId != expected.operation.assetOut) return false
         if (deposit.swapQuote.planksOut < original.reviewedSwapLimit().amountOutMin) return false
@@ -129,6 +135,7 @@ class SwapContinuationInteractor @Inject constructor(
         return status is ValidationStatus.Valid
     }
 
+    @Throws(IOException::class, IllegalStateException::class, SwapRegionUnavailableException::class)
     private suspend fun quoteRemaining(
         record: SwapHistoryRecord,
         continuation: SwapContinuation.Available,
@@ -169,7 +176,13 @@ class SwapContinuationInteractor @Inject constructor(
             }
             check(quote.simulation == record.simulation) { "Restore the original ChangeNOW simulation setting before continuing" }
             check(quote.planksIn == amount && quote.assetIn.fullId == pay.fullId && quote.assetOut.fullId == receive.fullId)
-            val swapFee = swapInteractor.estimateFee(quote.toExecuteArgs(slippage, feeAsset.toFeePaymentCurrency(), record.id.metaAccountId))
+            val feeArgs = quote.toExecuteArgs(
+                slippage = slippage,
+                firstSegmentFees = feeAsset.toFeePaymentCurrency(),
+                metaAccountId = record.id.metaAccountId,
+                depositAddress = (order as? Order.Unpaid)?.execution?.depositAddress,
+            )
+            val swapFee = swapInteractor.estimateFee(feeArgs)
             check(swapFee.route == route)
             val payload = SwapPayload(fee = swapFee, swapQuote = quote, slippage = slippage, metaAccountId = record.id.metaAccountId)
             val spendable = available - swapFee.totalFeeAmount(pay)
@@ -182,6 +195,7 @@ class SwapContinuationInteractor @Inject constructor(
         error("The fee did not stabilize")
     }
 
+    @Throws(IOException::class, IllegalStateException::class, SwapRegionUnavailableException::class)
     private suspend fun existingOrderQuote(args: SwapQuoteArgs, order: Order.Unpaid, scope: CoroutineScope): SwapQuote {
         val pay = args.tokenIn.configuration
         val receive = args.tokenOut.configuration
@@ -209,6 +223,13 @@ class SwapContinuationInteractor @Inject constructor(
     }
 
     private suspend fun checkFee(payload: SwapPayload) {
+        if (payload.fee.segments.size == 1 && payload.swapQuote.assetIn.usesEvmTransfers()) {
+            // The sender checks the reviewed gas terms against the actual recipient before signing.
+            // Repricing a placeholder here would reject valid confirmations on every base-fee change.
+            check(payload.fee.initialSubmissionFee.fee is EvmFee)
+            return
+        }
+
         val payment = payload.fee.initialSubmissionFee.asset.toFeePaymentCurrency()
         val fresh = swapInteractor.estimateFee(payload.swapQuote.toExecuteArgs(payload.slippage, payment, payload.metaAccountId))
         check(fresh.route == payload.fee.route && fresh.segments.size == payload.fee.segments.size)

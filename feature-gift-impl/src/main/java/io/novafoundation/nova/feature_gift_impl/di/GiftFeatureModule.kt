@@ -37,6 +37,7 @@ import io.novafoundation.nova.feature_gift_impl.presentation.common.UnpackingGif
 import io.novafoundation.nova.feature_gift_impl.presentation.common.claim.ClaimGiftMixinFactory
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.domain.SendUseCase
+import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 
 @Module()
@@ -56,9 +57,20 @@ class GiftFeatureModule {
         repository: GiftsRepository,
         assetSourceRegistry: AssetSourceRegistry,
         chainRegistry: ChainRegistry,
-        selectedAccountUseCase: SelectedAccountUseCase
+        selectedAccountUseCase: SelectedAccountUseCase,
+        walletRepository: WalletRepository,
+        giftSecretsRepository: GiftSecretsRepository,
+        accountRepository: AccountRepository
     ): GiftsInteractor {
-        return RealGiftsInteractor(repository, assetSourceRegistry, chainRegistry, selectedAccountUseCase)
+        return RealGiftsInteractor(
+            giftsRepository = repository,
+            assetSourceRegistry = assetSourceRegistry,
+            chainRegistry = chainRegistry,
+            selectedAccountUseCase = selectedAccountUseCase,
+            walletRepository = walletRepository,
+            giftSecrets = giftSecretsRepository,
+            accounts = accountRepository
+        )
     }
 
     @Provides
@@ -123,6 +135,7 @@ class GiftFeatureModule {
         chainRegistry: ChainRegistry,
         assetSourceRegistry: AssetSourceRegistry,
         sendUseCase: SendUseCase,
+        walletRepository: WalletRepository,
         createGiftMetaAccountUseCase: CreateGiftMetaAccountUseCase,
         secretStoreV2: SecretStoreV2,
         accountRepository: AccountRepository
@@ -132,6 +145,7 @@ class GiftFeatureModule {
             chainRegistry,
             assetSourceRegistry,
             sendUseCase,
+            walletRepository,
             createGiftMetaAccountUseCase,
             secretStoreV2,
             accountRepository

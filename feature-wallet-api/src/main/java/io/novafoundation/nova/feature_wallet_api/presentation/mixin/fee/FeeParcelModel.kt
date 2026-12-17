@@ -5,6 +5,7 @@ import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigi
 import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import io.novafoundation.nova.feature_account_api.data.model.Fee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFee
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.util.ChainAssetParcel
 import io.novasama.substrate_sdk_android.runtime.AccountId
 import kotlinx.parcelize.Parcelize
@@ -35,6 +36,20 @@ class EvmFeeParcelModel(
 ) : FeeParcelModel
 
 @Parcelize
+class Eip1559FeeParcelModel(
+    val gasLimit: BigInteger,
+    val maxPriorityFeePerGas: BigInteger,
+    val maxFeePerGas: BigInteger,
+    val expectedFeePerGas: BigInteger,
+    override val submissionOrigin: SubmissionOriginParcelModel,
+    override val asset: ChainAssetParcel
+) : FeeParcelModel {
+
+    override val amount: BigInteger
+        get() = gasLimit * maxFeePerGas
+}
+
+@Parcelize
 class SimpleFeeParcelModel(
     override val amount: BigInteger,
     override val submissionOrigin: SubmissionOriginParcelModel,
@@ -46,13 +61,24 @@ fun mapFeeToParcel(fee: Fee): FeeParcelModel {
     val assetParcel = ChainAssetParcel(fee.asset)
 
     return when (fee) {
-        is EvmFee -> EvmFeeParcelModel(
-            gasLimit = fee.gasLimit,
-            gasPrice = fee.gasPrice,
-            amount = fee.amount,
-            submissionOrigin = submissionOrigin,
-            asset = assetParcel
-        )
+        is EvmFee -> when (val pricing = fee.gasPricing) {
+            is GasPricing.Legacy -> EvmFeeParcelModel(
+                gasLimit = fee.gasLimit,
+                gasPrice = pricing.gasPrice,
+                amount = fee.amount,
+                submissionOrigin = submissionOrigin,
+                asset = assetParcel
+            )
+
+            is GasPricing.Eip1559 -> Eip1559FeeParcelModel(
+                gasLimit = fee.gasLimit,
+                maxPriorityFeePerGas = pricing.maxPriorityFeePerGas,
+                maxFeePerGas = pricing.maxFeePerGas,
+                expectedFeePerGas = pricing.expectedFeePerGas,
+                submissionOrigin = submissionOrigin,
+                asset = assetParcel
+            )
+        }
 
         else -> SimpleFeeParcelModel(
             amount = fee.amount,
@@ -80,9 +106,16 @@ fun mapFeeFromParcel(parcelFee: FeeParcelModel): Fee {
     return when (parcelFee) {
         is EvmFeeParcelModel -> EvmFee(
             gasLimit = parcelFee.gasLimit,
-            gasPrice = parcelFee.gasPrice,
-            submissionOrigin,
-            parcelFee.asset.value
+            gasPricing = GasPricing.Legacy(parcelFee.gasPrice),
+            submissionOrigin = submissionOrigin,
+            asset = parcelFee.asset.value
+        )
+
+        is Eip1559FeeParcelModel -> EvmFee(
+            gasLimit = parcelFee.gasLimit,
+            gasPricing = GasPricing.Eip1559(parcelFee.maxPriorityFeePerGas, parcelFee.maxFeePerGas, parcelFee.expectedFeePerGas),
+            submissionOrigin = submissionOrigin,
+            asset = parcelFee.asset.value
         )
 
         is SimpleFeeParcelModel -> SubstrateFee(parcelFee.amount, submissionOrigin, parcelFee.asset.value)

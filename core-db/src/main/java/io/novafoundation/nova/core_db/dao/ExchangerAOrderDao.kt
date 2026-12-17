@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.Flow
 
 private const val FIND_ATTEMPT = "SELECT * FROM exchanger_a_orders WHERE metaId = :metaId AND orderAttemptId = :orderAttemptId"
 
+private const val UNSIGNED_SUBMISSION = "submission_state = 'SIGNING' AND submission_transactionHash IS NULL"
+
 private const val NO_PROVIDER_DEPOSIT = """NOT EXISTS (
     SELECT 1 FROM exchanger_a_order_statuses WHERE orderId = exchanger_a_orders.created_orderId
     AND depositClosed = 1
@@ -89,7 +91,7 @@ abstract class ExchangerAOrderDao {
 
     @Query(
         """UPDATE exchanger_a_orders SET submission_transactionHash = :signedHash, submission_state = :newState
-            WHERE metaId = :metaId AND orderAttemptId = :orderAttemptId AND submission_state IS NOT NULL AND $NO_PROVIDER_DEPOSIT"""
+            WHERE metaId = :metaId AND orderAttemptId = :orderAttemptId AND $UNSIGNED_SUBMISSION AND $NO_PROVIDER_DEPOSIT"""
     )
     protected abstract suspend fun updateSignedSubmission(metaId: Long, orderAttemptId: String, signedHash: String, newState: Submission.State): Int
 
@@ -100,7 +102,9 @@ abstract class ExchangerAOrderDao {
 
     @Query(
         """UPDATE exchanger_a_orders SET submission_state =
-            CASE WHEN submission_state IN ('SUBMITTED', 'REJECTED') THEN submission_state ELSE :newState END
+            CASE WHEN submission_state IN ('SUBMITTED', 'REJECTED') THEN submission_state
+                WHEN :newState = 'CANCELLED' AND NOT ($UNSIGNED_SUBMISSION) THEN submission_state
+                ELSE :newState END
             WHERE metaId = :metaId AND orderAttemptId = :orderAttemptId AND submission_state IS NOT NULL"""
     )
     protected abstract suspend fun updateSubmissionStateRow(metaId: Long, orderAttemptId: String, newState: Submission.State): Int

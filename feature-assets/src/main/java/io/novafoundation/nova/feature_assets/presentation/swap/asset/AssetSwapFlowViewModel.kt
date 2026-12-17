@@ -1,5 +1,16 @@
 package io.novafoundation.nova.feature_assets.presentation.swap.asset
 
+import io.novafoundation.nova.common.utils.runCatchingCancellable
+import io.novafoundation.nova.runtime.ext.fullId
+import io.novafoundation.nova.feature_account_api.presenatation.mixin.addAccountChooser.AddAccountLauncherPresentationFactory
+import io.novafoundation.nova.feature_account_api.domain.model.LightMetaAccount
+import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.take
+import androidx.lifecycle.MutableLiveData
+import io.novafoundation.nova.common.utils.Event
+import io.novafoundation.nova.common.utils.event
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapFlowSession
 import kotlinx.coroutines.plus
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapRestrictionKind
@@ -11,7 +22,6 @@ import io.novafoundation.nova.common.domain.onError
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.firstIfLoaded
 import io.novafoundation.nova.common.utils.withSafeLoading
-import io.novafoundation.nova.feature_account_api.domain.account.SelectedMetaAccountChangeObserver
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_assets.R
 import io.novafoundation.nova.feature_assets.domain.swap.SwapNetworkSelectionRepository
@@ -39,10 +49,23 @@ class AssetSwapFlowViewModel(
     private val router: AssetsRouter,
     private val resourceManager: ResourceManager,
     private val accountRepository: AccountRepository,
-    private val selectedMetaAccountChangeObserver: SelectedMetaAccountChangeObserver,
+    addAccountLauncherFactory: AddAccountLauncherPresentationFactory,
     private val communicator: SwapTokenSelectionCommunicator,
     private val request: SwapTokenSelectionCommunicator.Request
 ) : BaseViewModel() {
+
+    private val pendingAsset = MutableStateFlow<FullChainAssetId?>(null)
+
+    val addAccountLauncher = addAccountLauncherFactory.create(viewModelScope) { message ->
+        pendingAsset.value = null
+        showError(message)
+    }
+
+    internal val accountWarning = MutableLiveData<Event<SwapAccountWarning>>()
+
+    private val selectedWallet = accountRepository.selectedMetaAccountFlow().shareInBackground()
+
+    internal val walletChanged = selectedWallet.filter { it.id != request.metaAccountId }.take(1)
 
     val query = MutableStateFlow("")
 
@@ -51,6 +74,13 @@ class AssetSwapFlowViewModel(
     private val retries = MutableStateFlow(0)
 
     private val selecting = MutableStateFlow(false)
+
+    private val creatingAccount = addAccountLauncher.creatingAccount
+
+    private val busy = combine(
+        selecting,
+        creatingAccount
+    ) { selecting, creating -> selecting || creating }
 
     private var selectionJob: Job? = null
 
@@ -65,6 +95,19 @@ class AssetSwapFlowViewModel(
             }
     }.shareInBackground()
 
+    // The account flow can finish in the cloud backup sheet or on another navigation host.
+    // Consume this only when the picker is visible again.
+    internal val addedAccountAsset = combine(
+        pendingAsset,
+        selectedWallet,
+        data,
+        creatingAccount
+    ) { id, wallet, state, creating ->
+        if (creating || id == null || wallet.id != request.metaAccountId || state !is ExtendedLoadingState.Loaded) return@combine null
+        val chain = state.data.chains.firstOrNull { it.id == id.chainId } ?: return@combine null
+        id.takeIf { wallet.hasAccountIn(chain) }
+    }.filterNotNull()
+
     private val networkSelectionFlow = combine(
         networkSelectionRepository.savedNetworks(),
         selectedNetworks
@@ -76,22 +119,16 @@ class AssetSwapFlowViewModel(
         data,
         query,
         networkSelectionFlow,
-        selecting
-    ) { state, query, networkSelection, selecting ->
+        busy,
+        selectedWallet
+    ) { state, query, networkSelection, selecting, wallet ->
         val title = resourceManager.getString(if (request.selectingPay) R.string.swap_select_pay_title else R.string.swap_select_receive_title)
         when (state) {
             ExtendedLoadingState.Loading -> SwapTokenSelectionModel(title, loading = true)
             is ExtendedLoadingState.Error -> SwapTokenSelectionModel(title, failed = true)
-            is ExtendedLoadingState.Loaded -> loadedScreen(title, state.data, query, networkSelection, selecting)
+            is ExtendedLoadingState.Loaded -> loadedScreen(title, state.data, query, networkSelection, selecting, wallet)
         }
     }.shareInBackground()
-
-    init {
-        selectedMetaAccountChangeObserver.observeOnce(
-            initialMetaAccountId = request.metaAccountId,
-            scope = viewModelScope
-        ) { close() }
-    }
 
     fun retry() {
         retries.value += 1
@@ -123,7 +160,8 @@ class AssetSwapFlowViewModel(
         data: SwapTokenSelectionData,
         query: String,
         networkSelection: NetworkSelection,
-        selecting: Boolean
+        selecting: Boolean,
+        wallet: MetaAccount
     ): SwapTokenSelectionModel {
         val chips = interactor.networkChips(data.chains, networkSelection.savedNetworkIds)
         val availableNetworks = data.chains.map { it.id }.toSet()
@@ -135,7 +173,8 @@ class AssetSwapFlowViewModel(
             items = formatter.tokens(
                 interactor.groups(data, query, selected),
                 data,
-                request.selectedAsset?.fullChainAssetId
+                request.selectedAsset?.fullChainAssetId,
+                wallet
             ),
             networks = networks.map { formatter.network(it, it.id in networkSelection.savedNetworkIds) },
             chips = buildList {
@@ -160,17 +199,34 @@ class AssetSwapFlowViewModel(
     }
 
     fun select(id: FullChainAssetId) {
-        if (selecting.value) return
+        if (selecting.value || creatingAccount.value) return
 
+        pendingAsset.value = null
+        selectToken(id, allowAdding = true)
+    }
+
+    fun accountAdded(id: FullChainAssetId) {
+        if (!pendingAsset.compareAndSet(id, null)) return
+
+        selectToken(id, allowAdding = false)
+    }
+
+    private fun selectToken(id: FullChainAssetId, allowAdding: Boolean) {
+        selecting.value = true
         selectionJob = launch {
-            selecting.value = true
-            try {
-                val loaded = data.firstIfLoaded() ?: return@launch
-                when (loaded.restrictionKind(id)) {
-                    SwapRestrictionKind.NONE -> Unit
-                    SwapRestrictionKind.REGION -> return@launch showRegionUnavailable()
+            runCatchingCancellable {
+                val loaded = data.firstIfLoaded() ?: return@runCatchingCancellable
+                if (loaded.restrictionKind(id) == SwapRestrictionKind.REGION) return@runCatchingCancellable showRegionUnavailable()
+
+                val asset = interactor.asset(loaded, id) ?: return@runCatchingCancellable
+                val chain = loaded.chains.firstOrNull { it.id == id.chainId } ?: return@runCatchingCancellable
+                val wallet = accountRepository.getSelectedMetaAccount()
+                if (wallet.id != request.metaAccountId) return@runCatchingCancellable
+                if (!wallet.hasAccountIn(chain)) {
+                    if (allowAdding) addAccount(wallet, chain, asset)
+                    return@runCatchingCancellable
                 }
-                val asset = interactor.asset(loaded, id) ?: return@launch
+
                 val clearOpposite = interactor.shouldClearOpposite(
                     id,
                     request.oppositeAsset?.fullChainAssetId,
@@ -178,26 +234,36 @@ class AssetSwapFlowViewModel(
                     request.metaAccountId,
                     directionsScope
                 )
-                if (accountRepository.getSelectedMetaAccount().id != request.metaAccountId) return@launch
+                val current = accountRepository.getSelectedMetaAccount()
+                if (current.id != request.metaAccountId || !current.hasAccountIn(chain)) return@runCatchingCancellable
+
                 communicator.respond(
                     SwapTokenSelectionCommunicator.Response(
-                        request.requestId,
-                        request.selectingPay,
-                        asset.toAssetPayload(),
-                        request.metaAccountId,
-                        clearOpposite
+                        requestId = request.requestId,
+                        selectingPay = request.selectingPay,
+                        asset = asset.toAssetPayload(),
+                        metaAccountId = request.metaAccountId,
+                        clearOpposite = clearOpposite
                     )
                 )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: SwapRegionUnavailableException) {
-                showRegionUnavailable()
-            } catch (e: Exception) {
-                e.printStackTrace()
-                showError(resourceManager.getString(R.string.swap_select_route_error))
-            } finally {
-                selecting.value = false
+            }.onFailure { error ->
+                if (error is SwapRegionUnavailableException) {
+                    showRegionUnavailable()
+                } else {
+                    showError(resourceManager.getString(R.string.swap_select_route_error))
+                }
             }
+        }.also { job -> job.invokeOnCompletion { selecting.value = false } }
+    }
+
+    private fun addAccount(wallet: MetaAccount, chain: Chain, asset: Chain.Asset) {
+        val canAdd = wallet.type == LightMetaAccount.Type.SECRETS
+
+        if (canAdd) {
+            pendingAsset.value = asset.fullId
+            addAccountLauncher.initiateLaunch(chain, wallet, returnToCaller = true)
+        } else {
+            accountWarning.value = formatter.accountWarning(wallet.type, chain.name, asset.symbol.value, request.selectingPay).event()
         }
     }
 

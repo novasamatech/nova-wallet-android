@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_assets.di
 
+import io.novafoundation.nova.feature_account_api.presenatation.mixin.addAccountChooser.AddAccountLauncherPresentationFactory
 import io.novafoundation.nova.feature_swap_api.presentation.navigation.SwapTokenSelectionCommunicator
 import android.content.ContentResolver
 import coil.ImageLoader
@@ -318,6 +319,8 @@ interface AssetsFeatureDependencies {
     fun clipboardManager(): ClipboardManager
 
     fun contentResolver(): ContentResolver
+
+    val addAccountLauncherPresentationFactory: AddAccountLauncherPresentationFactory
 
     fun accountRepository(): AccountRepository
 
