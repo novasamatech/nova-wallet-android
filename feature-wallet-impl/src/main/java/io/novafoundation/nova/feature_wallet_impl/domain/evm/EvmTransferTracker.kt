@@ -118,7 +118,7 @@ internal class EvmTransferTracker @Inject constructor(
                 senderAddress = tracking.sender,
                 nonce = tracking.nonce,
                 age = candidate.age,
-                recheckStaleNonce = tracking.isGiftSpend && tracking.nonce != null
+                recheckStaleNonce = tracking.recheckStaleNonce
             )
             if (outcome != null) {
                 persistOutcome(tracking, outcome)

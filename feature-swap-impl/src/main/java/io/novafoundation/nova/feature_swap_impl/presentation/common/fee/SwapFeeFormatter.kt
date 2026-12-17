@@ -2,7 +2,7 @@ package io.novafoundation.nova.feature_swap_impl.presentation.common.fee
 
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeePayload
-import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.restoreFee
 import io.novafoundation.nova.feature_wallet_api.presentation.model.fullChainAssetId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
@@ -43,7 +43,7 @@ class SwapFeeFormatter @Inject constructor(
             fees.map { component ->
                 val id = component.asset.fullChainAssetId
                 val asset = chains[id.chainId]?.assetsById?.get(id.assetId) ?: return formatTotalFee(null)
-                SubstrateFeeBase(amount = component.amount, asset = asset)
+                component.restoreFee(asset)
             }
         }
         return formatTotalFee(swapInteractor.calculateFeePrices(feesBySegment).total)

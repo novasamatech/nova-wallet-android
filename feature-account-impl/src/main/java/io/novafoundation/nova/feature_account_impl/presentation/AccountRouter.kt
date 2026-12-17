@@ -21,6 +21,8 @@ interface AccountRouter : SecureRouter, ReturnableRouter {
 
     fun openMain()
 
+    fun finishChainAccountAddition()
+
     fun openCreatePincode()
 
     fun openMnemonicScreen(accountName: String?, payload: AddAccountPayload)

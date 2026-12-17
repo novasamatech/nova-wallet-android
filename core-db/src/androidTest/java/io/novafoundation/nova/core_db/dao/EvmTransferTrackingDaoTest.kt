@@ -1,6 +1,8 @@
 package io.novafoundation.nova.core_db.dao
 
 import io.novafoundation.nova.core_db.AppDatabase
+import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.Submission
 import io.novafoundation.nova.core_db.model.operation.EvmTransferTrackingLocal
 import io.novafoundation.nova.core_db.model.operation.EvmTransferTrackingLocal.Purpose
 import io.novafoundation.nova.core_db.model.operation.OperationBaseLocal.Source
@@ -22,6 +24,101 @@ import org.junit.Test
 import java.math.BigInteger
 
 class EvmTransferTrackingDaoTest : DaoTest<OperationDao>(AppDatabase::operationDao) {
+
+    @Test
+    fun depositOrderTrackingAndHistoryCommitOrRollBackTogether() = runBlocking {
+        val owner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
+        val orders = db.exchangerAOrderDao()
+        val deposit = tracking(nonce = BigInteger.ONE).copy(purpose = Purpose.SWAP_DEPOSIT)
+        val draft = transfer(id = "evm:0x1234")
+        val order = ExchangerAOrderLocal(
+            metaId = owner,
+            orderAttemptId = "attempt",
+            payChainId = deposit.chainId,
+            payAssetId = 0,
+            receiveChainId = "bittensor",
+            receiveAssetId = 0,
+            payAmount = "1",
+            estimatedReceiveAmount = "2",
+            payoutAddress = "recipient",
+            refundAddress = deposit.sender,
+            created = ExchangerAOrderLocal.Created(
+                orderId = "provider-id",
+                deposit = ExchangerAOrderLocal.Deposit(pollAfterSeconds = 10, depositAddress = "receiver"),
+                amounts = ExchangerAOrderLocal.Amounts(payAmount = "1", receiveAmount = "2"),
+            ),
+            submission = Submission(state = Submission.State.SIGNING, signingOwner = "owner", attempt = 1),
+        )
+        assertTrue(orders.insertIfAbsent(order))
+        val recordHash: suspend () -> Unit = { orders.recordSignedHash(owner, order.orderAttemptId, deposit.hash) }
+        val failure = runCatching {
+            dao.reserveEvmDeposit(
+                tracking = deposit,
+                draft = draft,
+            ) {
+                recordHash()
+                error("Abort before commit")
+            }
+        }.exceptionOrNull()
+        assertEquals("Abort before commit", failure?.message)
+        assertEquals(order, orders.find(owner, order.orderAttemptId))
+        assertTrue(dao.observePendingEvmTransfers().first().isEmpty())
+        assertTrue(dao.observe("sender", deposit.chainId, 0).first().isEmpty())
+
+        assertTrue(dao.reserveEvmDeposit(deposit, draft, recordHash))
+        val signed = orders.find(owner, order.orderAttemptId)?.submission
+        assertEquals(Submission.State.BROADCASTING, signed?.state)
+        assertEquals(deposit.hash, signed?.transactionHash)
+        assertEquals(deposit, dao.observePendingEvmTransfers().first().single())
+        assertEquals(PENDING, history().base.status)
+
+        val recordRejection: suspend () -> Unit = {
+            orders.reconcileSubmission(owner, order.orderAttemptId, deposit.hash, listOf(Submission.State.BROADCASTING), Submission.State.REJECTED)
+        }
+        val rejectionFailure = runCatching {
+            dao.discardRejectedEvmSubmission(
+                chainId = deposit.chainId,
+                hash = deposit.hash,
+            ) {
+                recordRejection()
+                error("Abort rejection")
+            }
+        }.exceptionOrNull()
+        assertEquals("Abort rejection", rejectionFailure?.message)
+        assertEquals(signed, orders.find(owner, order.orderAttemptId)?.submission)
+        assertEquals(deposit, dao.observePendingEvmTransfers().first().single())
+        assertEquals(PENDING, history().base.status)
+
+        assertTrue(dao.discardRejectedEvmSubmission(deposit.chainId, deposit.hash, recordRejection))
+        assertEquals(Submission.State.REJECTED, orders.find(owner, order.orderAttemptId)?.submission?.state)
+        assertTrue(dao.observePendingEvmTransfers().first().isEmpty())
+        assertTrue(dao.observe("sender", deposit.chainId, 0).first().isEmpty())
+    }
+
+    @Test
+    fun aDepositRequiresItsOwnReservationAndReceiptEvenWithIndexedSuccess() = runBlocking {
+        val deposit = tracking(nonce = BigInteger.ONE).copy(purpose = Purpose.SWAP_DEPOSIT)
+        val draft = transfer(id = "evm:0x1234")
+        var writes = 0
+        val recordHash: suspend () -> Unit = { writes++ }
+        assertTrue(dao.reserveEvmDeposit(deposit, draft, recordHash))
+        assertFalse(dao.reserveEvmDeposit(deposit, draft, recordHash))
+        assertEquals(1, writes)
+        dao.insert(transfer(id = "indexed", source = REMOTE, status = COMPLETED))
+        val page = dao.reconcileIndexedPage(deposit.chainId, listOf(deposit.hash), mapOf(deposit.hash to BigInteger.TEN))
+        assertTrue(page.isEmpty())
+        assertEquals(deposit, dao.observePendingEvmTransfers().first().single())
+        val reject: suspend () -> Unit = { error("An indexed transfer requires reconciliation") }
+        assertFalse(dao.discardRejectedEvmSubmission(deposit.chainId, deposit.hash, reject))
+
+        dao.resolveEvmTransfer(deposit.chainId, deposit.hash, FAILED, BigInteger.ONE, "block", 42.toBigInteger())
+        val receipt = dao.observeResolvedEvmSubmission(deposit.chainId, deposit.hash).first()
+        assertEquals(FAILED, receipt?.status)
+        assertEquals(BigInteger.ONE, receipt?.fee)
+        assertEquals("block", receipt?.blockHash)
+        assertFalse(dao.reserveEvmDeposit(deposit, draft, recordHash))
+        assertEquals(1, writes)
+    }
 
     @Test
     fun resolvedTransferSurvivesLateIndexerPendingAndIndexerRemoval() = runBlocking {

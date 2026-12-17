@@ -133,6 +133,24 @@ abstract class OperationDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     protected abstract suspend fun insertOperationBaseIfAbsent(operation: OperationBaseLocal): Long
 
+    @Query("SELECT EXISTS(SELECT 1 FROM operations WHERE chainId = :chainId AND lower(hash) = :hash)")
+    protected abstract suspend fun hasOperation(chainId: String, hash: String): Boolean
+
+    @Transaction
+    open suspend fun reserveEvmDeposit(
+        tracking: EvmTransferTrackingLocal,
+        draft: OperationLocal,
+        recordSignedHash: suspend () -> Unit,
+    ): Boolean {
+        // An existing transfer cannot be claimed by a second order, including a legacy transfer not yet tracked.
+        if (hasOperation(tracking.chainId, tracking.hash) || insertTransferTracking(tracking) == -1L) return false
+
+        check(insertOperationBaseIfAbsent(draft.base) != -1L) { "Conflicting EVM deposit history entry" }
+        insertOperationType(draft.type)
+        recordSignedHash()
+        return true
+    }
+
     @Transaction
     open suspend fun reserveEvmTransfer(tracking: EvmTransferTrackingLocal, draft: OperationLocal? = null): Boolean {
         val reserved = insertTransferTracking(tracking) != -1L
@@ -159,9 +177,12 @@ abstract class OperationDao {
     protected abstract suspend fun discardPendingEvmTracking(chainId: String, hash: String): Int
 
     @Transaction
-    open suspend fun discardRejectedEvmSubmission(chainId: String, hash: String): Boolean {
+    open suspend fun discardRejectedEvmSubmission(chainId: String, hash: String, recordRejection: (suspend () -> Unit)? = null): Boolean {
+        if (recordRejection != null && indexedSuccessfulTransfer(chainId, hash) != null) return false
         discardPendingEvmDraft(chainId, hash)
-        return discardPendingEvmTracking(chainId, hash) == 1
+        if (discardPendingEvmTracking(chainId, hash) != 1) return false
+        recordRejection?.invoke()
+        return true
     }
 
     @Query(
@@ -309,11 +330,12 @@ abstract class OperationDao {
     )
     protected abstract suspend fun indexedSuccessfulTransfer(chainId: String, hash: String): TransferTypeLocal?
 
+    // An indexer can enrich wallet history, but a swap deposit needs the receipt for its signed hash.
     @Query(
         """
         UPDATE evm_transfer_tracking SET status = $OPERATION_STATUS_COMPLETED, dropped = 0,
             fee = CASE WHEN dropped THEN :fee ELSE coalesce(fee, :fee) END
-        WHERE chainId = :chainId AND hash = :hash AND (status = $OPERATION_STATUS_PENDING OR dropped = 1 OR
+        WHERE chainId = :chainId AND hash = :hash AND purpose <> 'SWAP_DEPOSIT' AND (status = $OPERATION_STATUS_PENDING OR dropped = 1 OR
             (status = $OPERATION_STATUS_COMPLETED AND fee IS NULL AND :fee IS NOT NULL))
         """
     )

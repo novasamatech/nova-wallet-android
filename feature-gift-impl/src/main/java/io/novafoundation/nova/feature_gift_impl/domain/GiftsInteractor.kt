@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.domain
 
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.usesEvmTransfers
 import kotlin.time.Duration
 import kotlinx.coroutines.flow.collectLatest
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.evmWatchTiming

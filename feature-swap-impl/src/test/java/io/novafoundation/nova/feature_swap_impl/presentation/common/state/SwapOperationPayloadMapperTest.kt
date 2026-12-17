@@ -4,6 +4,7 @@ import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.common.utils.Fraction.Companion.fractions
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
@@ -26,9 +27,11 @@ import io.novafoundation.nova.feature_swap_core_api.data.paths.model.PathRoughFe
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapDustCheckFee
 import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.test_shared.whenever
 import java.math.BigInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -90,6 +93,42 @@ class SwapOperationPayloadMapperTest {
         verify(service).resolveRoute(listOf(edge.routeId()), this)
         verify(service).constructOperations(operationArgs!!)
         verifyNoMoreInteractions(service)
+    }
+
+    @Test
+    fun `external deposit restores reviewed legacy and type 2 gas for signing and display without a new quote`() = runBlocking {
+        prepare()
+        whenever(input.type).thenReturn(Chain.Asset.Type.EvmNative)
+        whenever(edge.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
+        whenever(service.resolveRoute(listOf(edge.routeId()), this)).thenReturn(listOf(edge))
+        whenever(service.constructOperations(any() ?: unusedArgs)).thenReturn(listOf(operation))
+        val quotes = listOf(
+            GasPricing.Legacy(gasPrice = 10.toBigInteger()),
+            GasPricing.Eip1559(maxPriorityFeePerGas = BigInteger.ONE, maxFeePerGas = 11.toBigInteger(), expectedFeePerGas = 6.toBigInteger()),
+        )
+        for (pricing in quotes) {
+            val fee = EvmFee(
+                gasLimit = 21_000.toBigInteger(),
+                gasPricing = pricing,
+                submissionOrigin = SubmissionOrigin.singleOrigin(ByteArray(20) { 7 }),
+                asset = input,
+            )
+            val state = state(submission = SubmissionFeeWithLabel(fee))
+            val payload = mapper.toPayload(state, metaAccountId = 42, returnToTab = true)
+            val restored = mapper.fromPayload(payload, this).fee
+            assertEquals(fee, restored.initialSubmissionFee.fee)
+            assertEquals(fee.amount, restored.totalFeeAmount(input))
+            assertEquals(fee.displayAmount, restored.initialSubmissionFee.displayAmount)
+            assertEquals(fee, restored.firstSegmentFee.constructDisplayData().components.single().fees.single())
+
+            val segment = payload.fee.segments.single()
+            val invalidFees = listOf(segment.submissionFee.copy(amount = fee.amount + BigInteger.ONE), segment.submissionFee.copy(gas = null))
+            for (invalidFee in invalidFees) {
+                val changed = segment.copy(submissionFee = invalidFee)
+                val invalid = payload.copy(fee = payload.fee.copy(segments = listOf(changed)))
+                assertTrue(runCatching { mapper.fromPayload(invalid, this) }.exceptionOrNull() is IllegalArgumentException)
+            }
+        }
     }
 
     @Test
@@ -223,8 +262,10 @@ class SwapOperationPayloadMapperTest {
         dustCheckFee: SwapDustCheckFee = SwapDustCheckFee.QuoteFee,
         executionEstimate: SwapExecutionEstimate = SwapExecutionEstimate.OnChain(atomicOperationsEstimates = listOf(12.seconds), additionalBuffer = 3.seconds),
         terminalTime: ClosedRange<Duration>? = null,
+        submission: SubmissionFeeWithLabel = SubmissionFeeWithLabel(
+            SubstrateFee(amount = BigInteger.valueOf(3), submissionOrigin = SubmissionOrigin(byteArrayOf(1), byteArrayOf(2)), asset = input)
+        ),
     ): SwapState {
-        val submission = SubmissionFeeWithLabel(SubstrateFee(BigInteger.valueOf(3), SubmissionOrigin(byteArrayOf(1), byteArrayOf(2)), input))
         val fee = object : AtomicSwapOperationFee {
             override val submissionFee = submission
             override val serviceCommission = SubstrateFeeBase(BigInteger.valueOf(17), output)

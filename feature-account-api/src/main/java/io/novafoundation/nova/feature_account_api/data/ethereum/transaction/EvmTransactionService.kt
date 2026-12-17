@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_account_api.data.ethereum.transaction
 
+import java.net.SocketTimeoutException
+import io.novafoundation.nova.runtime.ethereum.EvmRpcException
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.model.Fee
 import io.novafoundation.nova.runtime.ethereum.transaction.builder.EvmTransactionBuilder
@@ -18,10 +20,12 @@ class SignedEvmTransaction(
 
 interface EvmTransactionService {
 
+    /** A null fallback requires a successful estimate for the exact transaction. */
+    @Throws(SocketTimeoutException::class, EvmRpcException::class)
     suspend fun calculateFee(
         chainId: ChainId,
         origin: TransactionOrigin,
-        fallbackGasLimit: BigInteger = DefaultGasProvider.GAS_LIMIT,
+        fallbackGasLimit: BigInteger? = DefaultGasProvider.GAS_LIMIT,
         building: EvmTransactionBuilding,
     ): Fee
 

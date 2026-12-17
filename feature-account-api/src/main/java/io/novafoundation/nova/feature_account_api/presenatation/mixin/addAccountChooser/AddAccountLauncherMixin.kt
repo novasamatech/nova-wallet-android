@@ -1,4 +1,4 @@
-package io.novafoundation.nova.feature_account_impl.presentation.common.mixin.addAccountChooser
+package io.novafoundation.nova.feature_account_api.presenatation.mixin.addAccountChooser
 
 import androidx.lifecycle.LiveData
 import io.novafoundation.nova.common.utils.Event
@@ -6,14 +6,7 @@ import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_account_api.presenatation.mixin.importType.ImportTypeChooserMixin
 import io.novafoundation.nova.feature_cloud_backup_api.presenter.mixin.CloudBackupChangingWarningMixin
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
-import kotlinx.coroutines.CoroutineScope
-
-interface AddAccountLauncherPresentationFactory {
-
-    fun create(
-        scope: CoroutineScope
-    ): AddAccountLauncherMixin.Presentation
-}
+import kotlinx.coroutines.flow.StateFlow
 
 interface AddAccountLauncherMixin {
 
@@ -27,13 +20,16 @@ interface AddAccountLauncherMixin {
 
     val showAddAccountTypeChooser: LiveData<Event<AddAccountTypePayload>>
 
-    val showImportTypeChooser: LiveData<Event<ImportTypeChooserMixin.Payload>>
+    val importTypeChooserMixin: ImportTypeChooserMixin
 
     interface Presentation : AddAccountLauncherMixin {
+
+        val creatingAccount: StateFlow<Boolean>
 
         fun initiateLaunch(
             chain: Chain,
             metaAccount: MetaAccount,
+            returnToCaller: Boolean = false,
         )
     }
 }

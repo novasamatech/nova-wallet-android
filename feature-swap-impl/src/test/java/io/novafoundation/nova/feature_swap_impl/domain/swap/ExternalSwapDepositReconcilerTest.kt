@@ -23,7 +23,7 @@ class ExternalSwapDepositReconcilerTest {
     @Test
     fun `not indexed and pending transactions are kept until the outcome is known`() = runTest {
         stubOrder()
-        `when`(depositTransferStatusSource.findFinalizedStatus(order, hash)).thenReturn(null, Operation.Status.PENDING)
+        `when`(depositTransferStatusSource.findStatus(order, hash)).thenReturn(null, Operation.Status.PENDING)
         repeat(2) { reconciler.reconcile(key) }
         verify(orderRepository, never()).confirmDeposit(key, hash)
         verify(orderRepository, never()).rejectDeposit(key, hash)
@@ -32,7 +32,7 @@ class ExternalSwapDepositReconcilerTest {
     @Test
     fun `a finalized transfer settles only the matching attempt and signed hash`() = runTest {
         stubOrder()
-        `when`(depositTransferStatusSource.findFinalizedStatus(order, hash)).thenReturn(Operation.Status.COMPLETED)
+        `when`(depositTransferStatusSource.findStatus(order, hash)).thenReturn(Operation.Status.COMPLETED)
         reconciler.reconcile(key)
         verify(orderRepository).confirmDeposit(key, hash)
         verify(orderRepository, never()).rejectDeposit(key, hash)
@@ -41,10 +41,21 @@ class ExternalSwapDepositReconcilerTest {
     @Test
     fun `a proven failure rejects only the journalled transaction`() = runTest {
         stubOrder()
-        `when`(depositTransferStatusSource.findFinalizedStatus(order, hash)).thenReturn(Operation.Status.FAILED)
+        `when`(depositTransferStatusSource.findStatus(order, hash)).thenReturn(Operation.Status.FAILED)
         reconciler.reconcile(key)
         verify(orderRepository).rejectDeposit(key, hash)
         verify(orderRepository, never()).confirmDeposit(key, hash)
+    }
+
+    @Test
+    fun `provider deposit evidence takes precedence even before the status advances`() = runTest {
+        stubOrder()
+        `when`(order.hasProviderDeposit).thenReturn(true)
+        reconciler.reconcile(key)
+        `when`(order.status).thenReturn(ExternalSwapExecution.Status.UNKNOWN)
+        reconciler.reconcile(key)
+        verifyNoInteractions(depositTransferStatusSource)
+        verify(orderRepository, never()).rejectDeposit(key, hash)
     }
 
     @Test

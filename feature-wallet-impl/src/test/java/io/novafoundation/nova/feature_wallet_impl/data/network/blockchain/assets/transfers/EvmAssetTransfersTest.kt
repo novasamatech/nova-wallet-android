@@ -3,6 +3,11 @@ package io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.asset
 import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import io.novafoundation.nova.common.utils.Precision
 import io.novafoundation.nova.common.utils.TokenSymbol
+import io.novafoundation.nova.core_db.dao.OperationDao
+import io.novafoundation.nova.core_db.model.operation.EvmTransferTrackingLocal
+import io.novafoundation.nova.core_db.model.operation.OperationLocal
+import io.novafoundation.nova.core_db.model.operation.TransferTypeLocal
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionBuilding
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionService
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
@@ -20,16 +25,23 @@ import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.A
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.TransactionExecution
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.WeightedAssetTransfer
+import io.novafoundation.nova.feature_wallet_api.domain.EvmSubmissionCallbacks
+import io.novafoundation.nova.feature_wallet_api.domain.TransferSubmissionMode
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.feature_wallet_api.domain.model.OriginFee
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.transfers.evmErc20.EvmErc20AssetTransfers
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.transfers.evmNative.EvmNativeAssetTransfers
+import io.novafoundation.nova.feature_wallet_impl.data.source.EvmTrackingSource
 import io.novafoundation.nova.feature_wallet_impl.domain.RealSendUseCase
 import io.novafoundation.nova.feature_wallet_impl.domain.evm.EvmTransferSubmission
+import io.novafoundation.nova.feature_wallet_impl.domain.evm.FreshEvmSubmissions
 import io.novafoundation.nova.runtime.ethereum.contract.erc20.Erc20Standard
 import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.ethereum.transaction.builder.RealEvmTransactionBuilder
+import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.test_shared.any
+import io.novafoundation.nova.test_shared.eq
 import io.novafoundation.nova.test_shared.whenever
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
@@ -115,10 +127,16 @@ class EvmAssetTransfersTest(private val erc20: Boolean) {
         nonce = BigInteger.ONE
     )
 
+    private var broadcastSigned: suspend () -> Unit = { error("Only the submission coordinator can broadcast") }
+
     private val signed = SignedEvmTransaction(
         submission = submission,
-        broadcast = { error("Only the submission coordinator can broadcast") }
+        broadcast = { broadcastSigned() }
     )
+
+    private val expectedGasLimit = if (erc20) 200_000.toBigInteger() else 21_000.toBigInteger()
+
+    private val fallbackGasLimits = mutableListOf<BigInteger?>()
 
     private val unusedServiceMethods = mock(EvmTransactionService::class.java)
 
@@ -126,10 +144,11 @@ class EvmAssetTransfersTest(private val erc20: Boolean) {
         override suspend fun calculateFee(
             chainId: String,
             origin: TransactionOrigin,
-            fallbackGasLimit: BigInteger,
+            fallbackGasLimit: BigInteger?,
             building: EvmTransactionBuilding
         ): Fee {
-            assertTransaction(chainId, origin, fallbackGasLimit, building)
+            fallbackGasLimits += fallbackGasLimit
+            assertTransaction(chainId, origin, building)
             return fee
         }
 
@@ -141,7 +160,8 @@ class EvmAssetTransfersTest(private val erc20: Boolean) {
             building: EvmTransactionBuilding
         ): Result<SignedEvmTransaction> {
             assertSame(fee, presetFee)
-            assertTransaction(chainId, origin, fallbackGasLimit, building)
+            assertEquals(expectedGasLimit, fallbackGasLimit)
+            assertTransaction(chainId, origin, building)
             return Result.success(signed)
         }
     }
@@ -152,15 +172,23 @@ class EvmAssetTransfersTest(private val erc20: Boolean) {
 
     private val standard = Erc20Standard()
 
-    private val transfers = if (erc20) {
+    private val transfers = transferSource(tracked)
+
+    private val operations = mock(OperationDao::class.java)
+
+    private val steps = mutableListOf<String>()
+
+    private fun transferSource(tracked: EvmTransferSubmission) = if (erc20) {
         EvmErc20AssetTransfers(service, tracked, standard, sources)
     } else {
         EvmNativeAssetTransfers(service, tracked, sources)
     }
 
     @Test
-    fun `fee estimation builds the same transfer as signing`() = runBlocking {
+    fun `submission estimates the same transfer without a fallback gas limit`() = runBlocking {
         assertSame(fee, transfers.calculateFee(transfer, this))
+        assertSame(fee, transfers.calculateFeeForSubmission(transfer, this))
+        assertEquals(listOf(expectedGasLimit, null), fallbackGasLimits)
         verifyNoInteractions(tracked)
     }
 
@@ -192,15 +220,59 @@ class EvmAssetTransfersTest(private val erc20: Boolean) {
     }
 
     @Test
-    fun `a required journal cannot be silently skipped by an EVM transfer`() = runBlocking {
-        val result = transfers.performTransfer(
-            transfer = transfer,
-            coroutineScope = this,
-            submissionCallbacks = { error("No supported journal for this source") },
-        )
+    fun `the signed deposit and history are reserved together before broadcast`() = runBlocking {
+        val sendUseCase = depositSender()
+        val mode = TransferSubmissionMode.RecordedBeforeBroadcast { signed ->
+            assertSame(submission, signed)
+            steps += "order"
+        }
+        broadcastSigned = { steps += "broadcast" }
 
-        assertTrue(result.exceptionOrNull() is UnsupportedOperationException)
-        verifyNoInteractions(tracked)
+        assertSame(submission, sendUseCase.performOnChainTransfer(transfer, fee, this, mode).getOrThrow())
+        assertEquals(listOf("reserve", "order", "commit", "broadcast"), steps)
+    }
+
+    @Test
+    fun `order write failure prevents broadcast`() = runBlocking {
+        val sendUseCase = depositSender()
+        val failure = IllegalStateException("Order is closed")
+        val mode = TransferSubmissionMode.RecordedBeforeBroadcast { throw failure }
+        broadcastSigned = { steps += "unexpected broadcast" }
+
+        assertSame(failure, sendUseCase.performOnChainTransfer(transfer, fee, this, mode).exceptionOrNull())
+        assertEquals(listOf("reserve"), steps)
+    }
+
+    @Test
+    fun `a definitive rejection updates the order in the same transaction as releasing the hash`() = runBlocking {
+        val sendUseCase = depositSender()
+        val rejection = EvmSubmissionException.Rejected(submission.hash, IllegalStateException("invalid sender"))
+        broadcastSigned = {
+            steps += "broadcast"
+            throw rejection
+        }
+        val callbacks = object : EvmSubmissionCallbacks {
+            override suspend fun onBeforeBroadcast(submission: ExtrinsicSubmission) {
+                steps += "order"
+            }
+
+            override suspend fun onRejected(submission: ExtrinsicSubmission.Evm) {
+                assertSame(this@EvmAssetTransfersTest.submission, submission)
+                steps += "rejected"
+            }
+        }
+        val mode = TransferSubmissionMode.RecordedBeforeBroadcast(callbacks)
+        whenever(operations.discardRejectedEvmSubmission(eq(chain.id), eq(submission.hash), any())).thenAnswer { invocation ->
+            steps += "release"
+            val recordRejection = invocation.getArgument<suspend () -> Unit>(2)
+            runBlocking { recordRejection() }
+            steps += "commit"
+            true
+        }
+
+        val result = sendUseCase.performOnChainTransfer(transfer, fee, this, mode)
+        assertTrue(result.exceptionOrNull() is EvmSubmissionException.Rejected)
+        assertEquals(listOf("reserve", "order", "commit", "broadcast", "release", "rejected", "commit"), steps)
     }
 
     @Test
@@ -227,11 +299,41 @@ class EvmAssetTransfersTest(private val erc20: Boolean) {
         verifyNoMoreInteractions(tracked)
     }
 
-    private fun assertTransaction(chainId: String, origin: TransactionOrigin, fallbackGasLimit: BigInteger, building: EvmTransactionBuilding) {
+    private suspend fun depositSender(): RealSendUseCase {
+        val source = mock(AssetSource::class.java)
+        val walletRepository = mock(WalletRepository::class.java)
+        val registry = mock(ChainRegistry::class.java)
+        val tracking = EvmTrackingSource(operations = operations, chainRegistry = registry)
+        val fresh = FreshEvmSubmissions()
+        val coordinator = EvmTransferSubmission(walletRepository = walletRepository, tracking = tracking, freshSubmissions = fresh)
+        val depositTransfers = transferSource(coordinator)
+        whenever(sender.accountIdIn(chain)).thenReturn(origin.executingAccount)
+        whenever(sources.sourceFor(asset)).thenReturn(source)
+        whenever(source.transfers).thenReturn(depositTransfers)
+        whenever(operations.reserveEvmDeposit(any(), any(), any())).thenAnswer { invocation ->
+            val row = invocation.getArgument<EvmTransferTrackingLocal>(0)
+            val draft = invocation.getArgument<OperationLocal>(1)
+            val recordSignedHash = invocation.getArgument<suspend () -> Unit>(2)
+            assertEquals(EvmTransferTrackingLocal.Purpose.SWAP_DEPOSIT, row.purpose)
+            assertEquals(submission.hash, row.hash)
+            assertEquals(submission.nonce, row.nonce)
+            assertEquals(row.hash, draft.base.hash)
+            assertEquals(asset.id, draft.base.assetId.assetId)
+            val history = draft.type as TransferTypeLocal
+            assertEquals(transfer.amountPlanks, history.amount)
+            assertEquals(recipient, history.receiver)
+            assertEquals(fee.displayAmount, history.fee)
+            steps += "reserve"
+            runBlocking { recordSignedHash() }
+            steps += "commit"
+            true
+        }
+        return RealSendUseCase(walletRepository = walletRepository, assetSourceRegistry = sources, evmTransferSubmission = coordinator)
+    }
+
+    private fun assertTransaction(chainId: String, origin: TransactionOrigin, building: EvmTransactionBuilding) {
         assertEquals(chain.id, chainId)
         assertSame(sender, (origin as TransactionOrigin.Wallet).metaAccount)
-        val expectedGasLimit = if (erc20) 200_000 else 21_000
-        assertEquals(expectedGasLimit.toBigInteger(), fallbackGasLimit)
         val builder = RealEvmTransactionBuilder().apply(building)
         val transaction = builder.buildForSign(1L, BigInteger.ONE, fee.gasPricing, fee.gasLimit)
         assertEquals(fee.gasLimit, transaction.gasLimit)

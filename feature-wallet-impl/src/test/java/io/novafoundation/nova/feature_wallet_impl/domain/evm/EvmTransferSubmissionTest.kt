@@ -6,11 +6,17 @@ import io.novafoundation.nova.feature_wallet_impl.data.source.EvmTrackingSource
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.SignedEvmTransaction
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.WeightedAssetTransfer
+import io.novafoundation.nova.feature_wallet_api.domain.EvmSubmissionCallbacks
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.test_shared.any
+import io.novafoundation.nova.test_shared.eq
+import io.novafoundation.nova.test_shared.whenever
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -61,6 +67,67 @@ class EvmTransferSubmissionTest {
             tracking = tracking,
             freshSubmissions = fresh
         )
+    }
+
+    @Test
+    fun `a second order cannot reuse a pending hash during broadcast or after restart`() = runTest {
+        val firstOrder = mock(EvmSubmissionCallbacks::class.java)
+        val secondOrder = mock(EvmSubmissionCallbacks::class.java)
+        whenever(tracking.reserve(submission, transfer, TransferPurpose.STANDARD, firstOrder)).thenReturn(true)
+        whenever(tracking.reserve(submission, transfer, TransferPurpose.STANDARD, secondOrder)).thenReturn(false)
+        val fresh = FreshEvmSubmissions(testScheduler.timeSource)
+        val initial = subject(fresh)
+        val release = CompletableDeferred<Unit>()
+        var broadcasts = 0
+        val signed = signedTransaction {
+            broadcasts++
+            release.await()
+            throw IllegalStateException("response lost")
+        }
+        val first = async(start = CoroutineStart.UNDISPATCHED) { initial.submit(signed, transfer, TransferPurpose.STANDARD, firstOrder) }
+        val concurrent = initial.submit(signed, transfer, TransferPurpose.STANDARD, secondOrder)
+        assertTrue(concurrent.exceptionOrNull() is IllegalStateException)
+        verify(tracking, never()).reserve(submission, transfer, TransferPurpose.STANDARD, secondOrder)
+        release.complete(Unit)
+        assertTrue(first.await().exceptionOrNull() is EvmSubmissionException.Pending)
+
+        val nextSession = FreshEvmSubmissions(testScheduler.timeSource)
+        val restarted = subject(nextSession)
+        val duplicate = restarted.submit(signed, transfer, TransferPurpose.STANDARD, secondOrder)
+        assertTrue(duplicate.exceptionOrNull() is IllegalStateException)
+        assertEquals(1, broadcasts)
+        verifyNoInteractions(secondOrder)
+        verify(tracking, never()).discardRejected(any(), any(), any())
+    }
+
+    @Test
+    fun `deposit callback cancellation aborts submission without returning an ordinary failure`() = runTest {
+        val callbacks = mock(ExtrinsicSubmissionCallbacks::class.java)
+        whenever(tracking.reserve(submission, transfer, TransferPurpose.STANDARD, callbacks)).thenThrow(CancellationException("closed"))
+        val fresh = FreshEvmSubmissions(testScheduler.timeSource)
+        val subject = subject(fresh)
+        val signed = signedTransaction { error("Unexpected broadcast") }
+
+        val failure = runCatching { subject.submit(signed, transfer, TransferPurpose.STANDARD, callbacks) }.exceptionOrNull()
+        assertTrue(failure is CancellationException)
+        assertTrue(fresh.backgroundKeys().first().isEmpty())
+    }
+
+    @Test
+    fun `failure to persist a definitive rejection keeps the deposit pending`() = runTest {
+        val callbacks = mock(EvmSubmissionCallbacks::class.java)
+        val storageFailure = IllegalStateException("database unavailable")
+        whenever(tracking.reserve(submission, transfer, TransferPurpose.STANDARD, callbacks)).thenReturn(true)
+        whenever(tracking.discardRejected(eq(ethereum.id), eq(hash), any())).thenThrow(storageFailure)
+        val fresh = FreshEvmSubmissions(testScheduler.timeSource)
+        val subject = subject(fresh)
+        val signed = signedTransaction { throw EvmSubmissionException.Rejected(hash, IllegalArgumentException()) }
+
+        val result = subject.submit(signed, transfer, TransferPurpose.STANDARD, callbacks)
+        val pending = result.exceptionOrNull() as EvmSubmissionException.Pending
+        assertEquals(hash, pending.hash)
+        assertEquals(storageFailure, pending.cause)
+        assertEquals(setOf(EvmTransferKey(chainId = ethereum.id, hash = hash)), fresh.backgroundKeys().first())
     }
 
     @Test

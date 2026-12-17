@@ -25,7 +25,8 @@ open class SwapFeeArgs(
     val executionPath: Path<SegmentExecuteArgs>,
     val direction: SwapDirection,
     val firstSegmentFees: FeePaymentCurrency,
-    val metaAccountId: Long? = null
+    val metaAccountId: Long? = null,
+    val depositAddress: String? = null,
 )
 
 class SegmentExecuteArgs(

@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.share
 
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.usesEvmTransfers
 import android.net.Uri
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.LiveData
@@ -15,7 +16,6 @@ import io.novafoundation.nova.common.utils.launchUnit
 import io.novafoundation.nova.common.utils.share.ImageWithTextSharing
 import io.novafoundation.nova.common.utils.write
 import io.novafoundation.nova.feature_gift_impl.domain.PreparedGiftClaim
-import io.novafoundation.nova.feature_gift_impl.domain.usesEvmTransfers
 import io.novafoundation.nova.feature_account_api.presenatation.chain.getAssetIconOrFallback
 import io.novafoundation.nova.feature_deep_linking.presentation.configuring.DeepLinkConfigurator
 import io.novafoundation.nova.feature_gift_impl.R

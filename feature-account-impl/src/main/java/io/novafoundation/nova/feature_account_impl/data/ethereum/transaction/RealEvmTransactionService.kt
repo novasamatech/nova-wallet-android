@@ -1,7 +1,7 @@
 package io.novafoundation.nova.feature_account_impl.data.ethereum.transaction
 
-import io.novafoundation.nova.runtime.ethereum.requireRpcResult
 import io.novafoundation.nova.common.utils.castOrNull
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.core.ethereum.Web3Api
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionBuilding
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionService
@@ -21,6 +21,7 @@ import io.novafoundation.nova.feature_account_api.domain.model.requireAccountIdI
 import io.novafoundation.nova.feature_account_api.domain.model.requireAddressIn
 import io.novafoundation.nova.runtime.ethereum.EvmRpcException
 import io.novafoundation.nova.runtime.ethereum.gas.GasPriceProviderFactory
+import io.novafoundation.nova.runtime.ethereum.requireRpcResult
 import io.novafoundation.nova.runtime.ethereum.sendSuspend
 import io.novafoundation.nova.runtime.ethereum.transaction.builder.EvmTransactionBuilder
 import io.novafoundation.nova.runtime.ethereum.transaction.signEvmTransaction
@@ -29,12 +30,16 @@ import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 import io.novafoundation.nova.runtime.multiNetwork.getCallEthereumApiOrThrow
+import kotlinx.coroutines.withTimeoutOrNull
 import org.web3j.crypto.Hash
 import org.web3j.protocol.core.DefaultBlockParameterName
 import org.web3j.protocol.core.methods.request.Transaction
-import kotlin.time.Duration
 import java.math.BigInteger
-import kotlinx.coroutines.CancellationException
+import java.net.SocketTimeoutException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+private val PRE_SIGNING_RPC_TIMEOUT = 15.seconds
 
 internal class RealEvmTransactionService(
     private val accountRepository: AccountRepository,
@@ -47,7 +52,7 @@ internal class RealEvmTransactionService(
     override suspend fun calculateFee(
         chainId: ChainId,
         origin: TransactionOrigin,
-        fallbackGasLimit: BigInteger,
+        fallbackGasLimit: BigInteger?,
         building: EvmTransactionBuilding
     ): Fee {
         val web3Api = chainRegistry.getCallEthereumApiOrThrow(chainId)
@@ -59,14 +64,11 @@ internal class RealEvmTransactionService(
         val txBuilder = EvmTransactionBuilder().apply(building)
         val txForFee = txBuilder.buildForFee(submittingAddress)
 
-        val gasPricing = gasPriceProviderFactory.createKnown(chainId).getGasPricing()
-        val gasLimit = web3Api.gasLimitOrDefault(txForFee, fallbackGasLimit)
-
-        return EvmFee(
-            gasLimit = gasLimit,
-            gasPricing = gasPricing,
+        return web3Api.estimateFee(
+            chain = chain,
             submissionOrigin = SubmissionOrigin.singleOrigin(submittingMetaAccount.requireAccountIdIn(chain)),
-            asset = chain.commissionAsset
+            transaction = txForFee,
+            fallbackGasLimit = fallbackGasLimit
         )
     }
 
@@ -76,7 +78,7 @@ internal class RealEvmTransactionService(
         origin: TransactionOrigin,
         fallbackGasLimit: BigInteger,
         building: EvmTransactionBuilding
-    ): Result<SignedEvmTransaction> = runCatching {
+    ): Result<SignedEvmTransaction> = runCatchingCancellable {
         val chain = chainRegistry.getChain(chainId)
         val wallet = accountRepository.requireMetaAccountFor(origin, chainId)
         val senderAddress = wallet.requireAddressIn(chain)
@@ -85,17 +87,12 @@ internal class RealEvmTransactionService(
         val api = chainRegistry.getCallEthereumApiOrThrow(chainId)
         val builder = EvmTransactionBuilder().apply(building)
 
-        val fee = presetFee?.castOrNull<EvmFee>() ?: run {
-            val pricing = gasPriceProviderFactory.createKnown(chainId).getGasPricing()
-            val gasLimit = api.gasLimitOrDefault(builder.buildForFee(senderAddress), fallbackGasLimit)
-
-            EvmFee(
-                gasLimit = gasLimit,
-                gasPricing = pricing,
-                submissionOrigin = submissionOrigin,
-                asset = chain.commissionAsset
-            )
-        }
+        val fee = presetFee?.castOrNull<EvmFee>() ?: api.estimateFee(
+            chain = chain,
+            submissionOrigin = submissionOrigin,
+            transaction = builder.buildForFee(senderAddress),
+            fallbackGasLimit = fallbackGasLimit
+        )
 
         val nonce = api.getNonce(senderAddress)
         val ethereumChainId = chain.addressPrefix.toLong()
@@ -113,8 +110,6 @@ internal class RealEvmTransactionService(
             submission = submission,
             broadcast = { api.broadcast(signedBytes, submission.hash) }
         )
-    }.onFailure { failure ->
-        if (failure is CancellationException || failure is Error) throw failure
     }
 
     override suspend fun confirmedNonce(chainId: ChainId, sender: String): BigInteger {
@@ -136,16 +131,46 @@ internal class RealEvmTransactionService(
         return watcher.trackTransfer(chain, hash, senderAddress, nonce, age, recheckStaleNonce)
     }
 
-    private suspend fun Web3Api.getNonce(address: String): BigInteger {
-        return ethGetTransactionCount(address, DefaultBlockParameterName.PENDING)
+    @Throws(SocketTimeoutException::class, EvmRpcException::class)
+    private suspend fun Web3Api.getNonce(address: String): BigInteger = readBeforeSigning {
+        ethGetTransactionCount(address, DefaultBlockParameterName.PENDING)
             .sendSuspend()
             .requireRpcResult()
             .transactionCount
     }
 
-    private suspend fun Web3Api.gasLimitOrDefault(tx: Transaction, default: BigInteger): BigInteger = try {
-        ethEstimateGas(tx).sendSuspend().amountUsed
-    } catch (rpcException: EvmRpcException) {
-        default
+    @Throws(SocketTimeoutException::class, EvmRpcException::class)
+    private suspend fun Web3Api.estimateFee(
+        chain: Chain,
+        submissionOrigin: SubmissionOrigin,
+        transaction: Transaction,
+        fallbackGasLimit: BigInteger?
+    ): EvmFee {
+        val gasProvider = gasPriceProviderFactory.createKnown(chain.id)
+        return readBeforeSigning {
+            val pricing = gasProvider.getGasPricing()
+            EvmFee(
+                gasLimit = gasLimitOrDefault(transaction, fallbackGasLimit),
+                gasPricing = pricing,
+                submissionOrigin = submissionOrigin,
+                asset = chain.commissionAsset
+            )
+        }
+    }
+
+    @Throws(SocketTimeoutException::class)
+    private suspend fun <T : Any> readBeforeSigning(query: suspend () -> T): T {
+        return withTimeoutOrNull(PRE_SIGNING_RPC_TIMEOUT) { query() }
+            ?: throw SocketTimeoutException("EVM RPC timed out before signing")
+    }
+
+    @Throws(EvmRpcException::class)
+    private suspend fun Web3Api.gasLimitOrDefault(tx: Transaction, default: BigInteger?): BigInteger {
+        return runCatchingCancellable {
+            ethEstimateGas(tx).sendSuspend().amountUsed
+        }.getOrElse { failure ->
+            if (failure !is EvmRpcException || default == null) throw failure
+            default
+        }
     }
 }

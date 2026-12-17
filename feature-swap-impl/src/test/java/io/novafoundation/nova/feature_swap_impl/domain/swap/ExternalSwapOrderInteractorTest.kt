@@ -42,6 +42,11 @@ import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDir
 import io.novafoundation.nova.feature_swap_impl.data.SwapTermsPreferences
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerACreatedOrderRemote
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAIncompleteOrder
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderKeyCipher
+import io.novafoundation.nova.infrastructure.crypto.AesEncryptionKey
+import io.novafoundation.nova.infrastructure.crypto.AesGcmCipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderStatusRemote
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRequest
@@ -71,6 +76,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.After
@@ -118,8 +124,21 @@ class ExternalSwapOrderInteractorTest {
 
     private val orderSessions = SwapOrderSessions()
 
+    private val encryptionKey = object : AesEncryptionKey {
+        private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+        override fun getOrCreate(): SecretKey = key
+
+        override fun existing(): SecretKey = key
+    }
+
+    private val cipher = AesGcmCipher(encryptionKey)
+
+    private val orderKeyCipher = ExchangerAOrderKeyCipher(cipher)
+
     private val orderRepository = ExchangerAOrderRepository(
         source = source,
+        orderKeyCipher = orderKeyCipher,
         orderDao = orderDao,
         amountConstraints = amountConstraints,
         showReceivedAssetUseCase = showReceivedAssetUseCase,
@@ -191,7 +210,7 @@ class ExternalSwapOrderInteractorTest {
             actualReceiveAmount = "0.118",
             depositAddress = payChain.addressOf(refundId),
         )
-        whenever(source.orderStatus(SIMULATED_ORDER_ID, scenario)).thenReturn(completed)
+        whenever(source.orderStatus(SIMULATED_ORDER_ID, ORDER_KEY, scenario)).thenReturn(completed)
         orderRepository.refreshExecution(key)
 
         val execution = requireNotNull(orderRepository.getExecution(key))
@@ -348,7 +367,7 @@ class ExternalSwapOrderInteractorTest {
 
         status = statusResponse(state = "awaiting_deposit")
         orderRepository.refreshExecution(key)
-        doAnswer { throw IOException("Order unavailable") }.`when`(source).orderStatus(ORDER_ID)
+        doAnswer { throw IOException("Order unavailable") }.`when`(source).orderStatus(ORDER_ID, ORDER_KEY)
         assertTrue(runCatching { orderRepository.refreshExecution(key) }.exceptionOrNull() is IOException)
         assertEquals(last, orderRepository.getExecution(key))
         reopened().confirm(quote())
@@ -472,7 +491,7 @@ class ExternalSwapOrderInteractorTest {
         doAnswer {
             orderDao.removeOrder(WALLET, REVIEW.value)
             statusResponse(state = "completed")
-        }.`when`(source).orderStatus(ORDER_ID)
+        }.`when`(source).orderStatus(ORDER_ID, ORDER_KEY)
 
         orderRepository.refreshExecution(key)
 
@@ -554,6 +573,40 @@ class ExternalSwapOrderInteractorTest {
         assertEquals(0, signingRequests)
         assertEquals(ExternalSwapOrderState.Created, subject.observeState(WALLET, REVIEW).first())
         verify(termsPreferences).markAccepted(SwapExchangeType.EXCHANGER_A)
+    }
+
+    @Test
+    fun `closing confirmation keeps incomplete instructions and their valid order key`() = runTest {
+        lateinit var confirmation: Job
+        setup {
+            confirmation.cancel()
+            throw ExchangerAIncompleteOrder(orderId = ORDER_ID, orderKey = ORDER_KEY)
+        }
+        confirmation = launch(start = CoroutineStart.LAZY) { subject.confirm(quote()) }
+        confirmation.start()
+        confirmation.join()
+
+        assertTrue(confirmation.isCancelled)
+        assertEquals(0, signingRequests)
+        assertEquals(ExternalSwapOrderState.DepositBlocked, reopened().observeState(WALLET, REVIEW).first())
+        val encrypted = requireNotNull(orderDao.find(WALLET, REVIEW.value)?.created?.encryptedOrderKey)
+        assertEquals(ORDER_KEY, orderKeyCipher.decrypt(ORDER_ID, encrypted))
+    }
+
+    @Test
+    fun `closing confirmation still removes a regionally refused attempt`() = runTest {
+        lateinit var confirmation: Job
+        setup {
+            confirmation.cancel()
+            throw SwapRegionUnavailableException()
+        }
+        confirmation = launch(start = CoroutineStart.LAZY) { subject.confirm(quote()) }
+        confirmation.start()
+        confirmation.join()
+
+        assertTrue(confirmation.isCancelled)
+        assertEquals(0, signingRequests)
+        assertEquals(ExternalSwapOrderState.NotStarted, reopened().observeState(WALLET, REVIEW).first())
     }
 
     @Test
@@ -652,8 +705,79 @@ class ExternalSwapOrderInteractorTest {
 
     @Test
     fun `an incomplete response with a known order ID stays blocked after reopening Review`() = runTest {
-        setup { throw ExchangerAIncompleteOrder(ORDER_ID) }
+        setup { throw ExchangerAIncompleteOrder(orderId = ORDER_ID) }
         assertBlockedAfterReopening(BlockReason.INCOMPLETE_RESPONSE)
+        val key = OrderAttemptKey(metaAccountId = WALLET, attemptId = REVIEW)
+        assertNull(orderRepository.getExecutionForTracking(key))
+        assertEquals(ExternalSwapExecution.Status.DEPOSIT_BLOCKED, orderRepository.getExecution(key)?.status)
+    }
+
+    @Test
+    fun `an order retains its encrypted key across submission and status refresh`() = runTest {
+        setup()
+        val key = OrderAttemptKey(metaAccountId = WALLET, attemptId = REVIEW)
+        subject.confirm(quote())
+        val created = requireNotNull(orderDao.find(WALLET, REVIEW.value)?.created)
+        val encrypted = requireNotNull(created.encryptedOrderKey)
+        assertFalse(encrypted.contains(ORDER_KEY))
+        assertFalse(created.toString().contains(encrypted))
+
+        orderRepository.refreshExecution(key)
+        verify(source).orderStatus(ORDER_ID, ORDER_KEY)
+        assertEquals(encrypted, orderDao.find(WALLET, REVIEW.value)?.created?.encryptedOrderKey)
+    }
+
+    @Test
+    fun `a missing or swapped key cannot refresh or fund a saved order`() = runTest {
+        setup()
+        val saved = saveLegacyOrder()
+        val created = requireNotNull(saved.created)
+        val foreignKey = orderKeyCipher.encrypt("otherorder1234", ORDER_KEY)
+        val key = OrderAttemptKey(metaAccountId = WALLET, attemptId = REVIEW)
+
+        for (unusable in listOf(null, foreignKey)) {
+            orderDao.update(saved.copy(created = created.copy(encryptedOrderKey = unusable)))
+            assertTrue(runCatching { orderRepository.refreshExecution(key) }.exceptionOrNull() is IOException)
+            assertTrue(runCatching { reopened().confirm(quote()) }.exceptionOrNull() is IOException)
+        }
+
+        assertEquals(0, statusRequests)
+        assertEquals(0, signingRequests)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun `a keystore failure cannot leave a payable order or sign a deposit`() = runTest {
+        setup()
+        val unavailable = mock(AesEncryptionKey::class.java)
+        doAnswer { throw IOException("Key unavailable") }.`when`(unavailable).getOrCreate()
+        val interactor = reopened(unavailable)
+
+        assertTrue(runCatching { interactor.confirm(quote()) }.exceptionOrNull() is IOException)
+        assertNull(orderDao.find(WALLET, REVIEW.value)?.created)
+        assertEquals(1, requests.size)
+        assertEquals(0, signingRequests)
+        verifyNoInteractions(termsPreferences)
+    }
+
+    @Test
+    fun `incomplete instructions keep a valid key without permitting a deposit`() = runTest {
+        setup { throw ExchangerAIncompleteOrder(orderId = ORDER_ID, orderKey = ORDER_KEY) }
+        assertBlockedAfterReopening(BlockReason.INCOMPLETE_RESPONSE)
+        val key = OrderAttemptKey(metaAccountId = WALLET, attemptId = REVIEW)
+        assertEquals(ORDER_ID, orderRepository.getExecutionForTracking(key)?.orderId)
+        val encrypted = requireNotNull(orderDao.find(WALLET, REVIEW.value)?.created?.encryptedOrderKey)
+        assertEquals(ORDER_KEY, orderKeyCipher.decrypt(ORDER_ID, encrypted))
+    }
+
+    @Test
+    fun `a blocked order with an unqueryable ID is never polled`() = runTest {
+        setup { throw ExchangerAIncompleteOrder(orderId = "Order-123", orderKey = ORDER_KEY) }
+        val key = OrderAttemptKey(metaAccountId = WALLET, attemptId = REVIEW)
+
+        assertEquals(ExternalSwapOrderState.DepositBlocked, subject.confirm(quote()))
+        assertNull(orderRepository.getExecutionForTracking(key))
+        assertEquals(0, signingRequests)
     }
 
     @Test
@@ -785,6 +909,29 @@ class ExternalSwapOrderInteractorTest {
         assertEquals(1, statusRequests)
         assertEquals(1, rpcCalls)
         assertEquals(ExternalSwapOrderState.DepositSubmitted, subject.observeState(WALLET, REVIEW).first())
+    }
+
+    @Test
+    fun `rolling back the local reservation before broadcast permits explicit retry on the same order`() = runTest {
+        setup()
+        val quote = quote()
+        val failure = IOException("Local transaction rolled back")
+        broadcast = { beforeBroadcast ->
+            val signing = requireNotNull(orderDao.find(WALLET, REVIEW.value))
+            beforeBroadcast(TX_HASH)
+            orderDao.update(signing)
+            throw failure
+        }
+
+        assertEquals(failure, runCatching { subject.confirm(quote) }.exceptionOrNull())
+        assertEquals(ExternalSwapOrderState.Created, subject.observeState(WALLET, REVIEW).first())
+        broadcast = { beforeBroadcast ->
+            beforeBroadcast(TX_HASH)
+            TX_HASH
+        }
+        subject.confirm(quote)
+        assertEquals(1, requests.size)
+        assertEquals(TX_HASH, orderDao.find(WALLET, REVIEW.value)?.submission?.transactionHash)
     }
 
     @Test
@@ -967,7 +1114,7 @@ class ExternalSwapOrderInteractorTest {
         doAnswer {
             orderDao.removeOrder(WALLET, REVIEW.value)
             statusResponse()
-        }.`when`(source).orderStatus(ORDER_ID)
+        }.`when`(source).orderStatus(ORDER_ID, ORDER_KEY)
 
         val failure = runCatching { subject.confirm(quote()) }.exceptionOrNull()
 
@@ -1106,7 +1253,12 @@ class ExternalSwapOrderInteractorTest {
             refundAddress = payChain.addressOf(refundId),
         )
         val deposit = ExchangerAOrderLocal.Deposit(30, payChain.addressOf(depositId))
-        val created = ExchangerAOrderLocal.Created(ORDER_ID, deposit, amounts = ExchangerAOrderLocal.Amounts("2.34", "0.118"))
+        val created = ExchangerAOrderLocal.Created(
+            orderId = ORDER_ID,
+            deposit = deposit,
+            amounts = ExchangerAOrderLocal.Amounts(payAmount = "2.34", receiveAmount = "0.118"),
+            encryptedOrderKey = orderKeyCipher.encrypt(ORDER_ID, ORDER_KEY)
+        )
         val legacyOrder = attempt.copy(created = created)
         assertTrue(orderDao.insertIfAbsent(legacyOrder))
         return legacyOrder
@@ -1190,7 +1342,7 @@ class ExternalSwapOrderInteractorTest {
         doAnswer {
             statusRequests++
             status ?: statusResponse(requests.last().payAmount)
-        }.`when`(source).orderStatus(ORDER_ID)
+        }.`when`(source).orderStatus(ORDER_ID, ORDER_KEY)
         doAnswer { invocation ->
             signedAmounts += invocation.getArgument<BigInteger>(4)
             assertEquals(wallet, invocation.getArgument<MetaAccount>(0))
@@ -1200,9 +1352,9 @@ class ExternalSwapOrderInteractorTest {
             val fee = invocation.getArgument<SubmissionFee>(5)
             assertEquals(submissionFee.asset, fee.asset)
             assertEquals(submissionFee.amount, fee.amount)
-            val beforeBroadcast = invocation.getArgument<suspend (String) -> Unit>(6)
+            val beforeBroadcast = invocation.getArgument<suspend (String) -> Unit>(7)
             runBlocking { broadcast(beforeBroadcast) }
-        }.`when`(depositSender).submit(any(), any(), any(), any(), any(), any(), any())
+        }.`when`(depositSender).submit(any(), any(), any(), any(), any(), any(), any(), any())
     }
 
     private fun statusResponse(
@@ -1237,10 +1389,13 @@ class ExternalSwapOrderInteractorTest {
         updatedAt = updatedAt,
     )
 
-    private fun reopened(): ExternalSwapOrderInteractor {
+    private fun reopened(encryptionKey: AesEncryptionKey = this.encryptionKey): ExternalSwapOrderInteractor {
         val sessions = SwapOrderSessions()
-        val repository = ExchangerAOrderRepository(
+        val cipher = AesGcmCipher(encryptionKey)
+        val orderKeyCipher = ExchangerAOrderKeyCipher(cipher)
+        val orderRepository = ExchangerAOrderRepository(
             source = source,
+            orderKeyCipher = orderKeyCipher,
             orderDao = orderDao,
             amountConstraints = amountConstraints,
             showReceivedAssetUseCase = showReceivedAssetUseCase,
@@ -1250,7 +1405,7 @@ class ExternalSwapOrderInteractorTest {
         return ExternalSwapOrderInteractor(
             accountRepository = accountRepository,
             chainRegistry = chainRegistry,
-            orderRepository = repository,
+            orderRepository = orderRepository,
             depositSender = depositSender,
             assetsValidationContextFactory = assetsValidationContextFactory,
             termsPreferences = termsPreferences,
@@ -1269,6 +1424,7 @@ class ExternalSwapOrderInteractorTest {
         orderId: String = ORDER_ID,
     ) = ExchangerACreatedOrderRemote(
         orderId = orderId,
+        orderKey = ORDER_KEY,
         state = state,
         pollAfterSeconds = 30,
         depositAddress = deposit,
@@ -1417,12 +1573,14 @@ class ExternalSwapOrderInteractorTest {
             val order = find(metaId, orderAttemptId) ?: return 0
             val submission = order.submission ?: return 0
             if (statuses.value[order.created?.orderId]?.depositClosed == true) return 0
+            if (submission.state != Submission.State.SIGNING || submission.transactionHash != null) return 0
             return updateRow(order.copy(submission = submission.copy(state = newState, transactionHash = signedHash)))
         }
 
         override suspend fun updateSubmissionStateRow(metaId: Long, orderAttemptId: String, newState: Submission.State): Int {
             val order = find(metaId, orderAttemptId) ?: return 0
             val submission = order.submission ?: return 0
+            if (newState == Submission.State.CANCELLED && (submission.state != Submission.State.SIGNING || submission.transactionHash != null)) return 1
             val preservedState = when (submission.state) {
                 Submission.State.SUBMITTED, Submission.State.REJECTED -> submission.state
                 else -> newState
@@ -1445,6 +1603,8 @@ class ExternalSwapOrderInteractorTest {
         val REVIEW = OrderAttemptId.fromString("review")
         const val SIMULATED_ORDER_ID = "simulated0123456789abcd"
         const val ORDER_ID = "0123456789abcd"
+
+        const val ORDER_KEY = "k1_iSKoOyjcf69wGVFavLgErQ"
         const val TX_HASH = "0x000000000000000000000000000000000000000000000000000000000000beef"
     }
 }

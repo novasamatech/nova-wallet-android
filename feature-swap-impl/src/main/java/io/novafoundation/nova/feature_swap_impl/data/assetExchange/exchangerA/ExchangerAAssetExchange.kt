@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA
 
+import java.net.SocketTimeoutException
+import io.novafoundation.nova.runtime.ethereum.EvmRpcException
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmissionResult
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionCorrection
@@ -108,6 +110,7 @@ class ExchangerAAssetExchange @Inject internal constructor(
 
             override val estimatedSwapLimit = args.estimatedSwapLimit
 
+            @Throws(SocketTimeoutException::class, EvmRpcException::class)
             override suspend fun estimateFee(isServiceCommissionOperation: Boolean) = depositFees.estimateFee(pair.assetIn, args)
 
             override suspend fun additionalMaxAmountDeduction() = depositFees.minimumBalance(pair.assetIn)

@@ -1,5 +1,10 @@
 package io.novafoundation.nova.feature_wallet_impl.domain.evm
 
+import android.util.Log
+import io.novafoundation.nova.common.utils.LOG_TAG
+import io.novafoundation.nova.common.utils.runCatchingCancellable
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
+import io.novafoundation.nova.feature_wallet_api.domain.EvmSubmissionCallbacks
 import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import io.novafoundation.nova.feature_wallet_impl.data.source.EvmTrackingSource
 import io.novafoundation.nova.common.di.scope.FeatureScope
@@ -30,76 +35,99 @@ class EvmTransferSubmission @Inject constructor(
 
     private val broadcasts = ConcurrentHashMap<EvmTransferKey, CompletableDeferred<Result<Unit>>>()
 
-    suspend fun submit(signed: SignedEvmTransaction, transfer: WeightedAssetTransfer, purpose: TransferPurpose): Result<ExtrinsicSubmission> {
+    suspend fun submit(
+        signed: SignedEvmTransaction,
+        transfer: WeightedAssetTransfer,
+        purpose: TransferPurpose,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
+    ): Result<ExtrinsicSubmission> {
         currentCoroutineContext().ensureActive()
-        val key = EvmTransferKey(chainId = transfer.originChain.id, hash = signed.submission.hash)
+        val key = EvmTransferKey(chainId = transfer.originChain.id, hash = signed.submission.hash.lowercase())
 
         // Screen cancellation cannot interrupt the durable reservation or the bounded initial handoff.
         return withContext(NonCancellable) {
-            singleBroadcast(key) { reserveAndBroadcast(key, signed, transfer, purpose) }.map { signed.submission }
+            singleBroadcast(
+                key = key,
+                allowJoining = submissionCallbacks == null,
+            ) {
+                reserveAndBroadcast(key, signed, transfer, purpose, submissionCallbacks)
+            }.map { signed.submission }
         }
     }
 
-    private suspend fun singleBroadcast(key: EvmTransferKey, action: suspend () -> Result<Unit>): Result<Unit> {
+    private suspend fun singleBroadcast(key: EvmTransferKey, allowJoining: Boolean, action: suspend () -> Result<Unit>): Result<Unit> {
         val result = CompletableDeferred<Result<Unit>>()
         val existing = broadcasts.putIfAbsent(key, result)
-        if (existing != null) return existing.await()
+        // A second journal must never claim another caller's hash or skip its own pre-broadcast check.
+        if (existing != null) return if (allowJoining) existing.await() else duplicateDeposit()
 
-        try {
-            val outcome = action()
-            result.complete(outcome)
-            return outcome
-        } catch (failure: Throwable) {
-            result.completeExceptionally(failure)
-            throw failure
+        return try {
+            runCatching { action() }
+                .onSuccess { result.complete(it) }
+                .onFailure { result.completeExceptionally(it) }
+                .getOrThrow()
         } finally {
             broadcasts.remove(key, result)
         }
+    }
+
+    private fun duplicateDeposit(): Result<Unit> {
+        return Result.failure(IllegalStateException("The signed EVM deposit was already reserved"))
     }
 
     private suspend fun reserveAndBroadcast(
         key: EvmTransferKey,
         signed: SignedEvmTransaction,
         transfer: WeightedAssetTransfer,
-        purpose: TransferPurpose
+        purpose: TransferPurpose,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
     ): Result<Unit> {
-        val reserved = try {
-            tracking.reserve(signed.submission, transfer, purpose)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            return Result.failure(failure)
-        }
+        val reserved = runCatchingCancellable {
+            tracking.reserve(signed.submission, transfer, purpose, submissionCallbacks)
+        }.getOrElse { return Result.failure(it) }
 
-        if (!reserved) return storedResult(key)
+        if (!reserved) return if (submissionCallbacks == null) storedResult(key) else duplicateDeposit()
         freshSubmissions.register(key, transfer.originChain.evmWatchTiming.waitBudget)
 
-        return try {
-            signed.broadcast()
-            Result.success(Unit)
-        } catch (rejected: EvmSubmissionException.Rejected) {
-            freshSubmissions.remove(key)
-            try {
-                if (!tracking.discardRejected(key.chainId, key.hash)) {
-                    // A receipt or indexed transfer may have won the race with this RPC response.
-                    return storedResult(key)
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                // The stored outcome is unknown. Keep the gift key until the tracker can reconcile it.
-                return Result.failure(EvmSubmissionException.Pending(key.hash, failure))
-            }
-            Result.failure(rejected)
-        } catch (pending: EvmSubmissionException.Pending) {
-            Result.failure(pending)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            Result.failure(EvmSubmissionException.Pending(key.hash, failure))
+        val broadcast = try {
+            runCatchingCancellable { signed.broadcast() }
         } finally {
             freshSubmissions.broadcastFinished(key)
         }
+
+        return when (val failure = broadcast.exceptionOrNull()) {
+            null, is EvmSubmissionException.Pending -> broadcast
+            is EvmSubmissionException.Rejected -> handleRejection(key, signed.submission, submissionCallbacks, failure)
+            else -> Result.failure(EvmSubmissionException.Pending(key.hash, failure))
+        }
+    }
+
+    private suspend fun handleRejection(
+        key: EvmTransferKey,
+        submission: ExtrinsicSubmission.Evm,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
+        rejection: EvmSubmissionException.Rejected,
+    ): Result<Unit> {
+        val discarded = runCatchingCancellable {
+            if (submissionCallbacks is EvmSubmissionCallbacks) {
+                tracking.discardRejected(
+                    chainId = key.chainId,
+                    hash = key.hash,
+                ) {
+                    submissionCallbacks.onRejected(submission)
+                }
+            } else {
+                tracking.discardRejected(key.chainId, key.hash)
+            }
+        }.getOrElse { failure ->
+            Log.w(LOG_TAG, "Could not persist the EVM rejection (${failure.javaClass.simpleName})")
+            return Result.failure(EvmSubmissionException.Pending(key.hash, failure))
+        }
+
+        // A receipt or indexed transfer may have won the race with this RPC response.
+        if (!discarded) return storedResult(key)
+        freshSubmissions.remove(key)
+        return Result.failure(rejection)
     }
 
     private suspend fun storedResult(key: EvmTransferKey): Result<Unit> {

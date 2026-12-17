@@ -57,6 +57,7 @@ class SwapFeeMappingTest {
             val local = mapSwapFeeToLocal(fee)
 
             assertEquals("0", local.amountInPlanks)
+            assertNull(local.displayAmountInPlanks)
             assertEquals(localKind, local.kind)
             assertNull(local.executingAccount)
             assertNull(local.signingAccount)

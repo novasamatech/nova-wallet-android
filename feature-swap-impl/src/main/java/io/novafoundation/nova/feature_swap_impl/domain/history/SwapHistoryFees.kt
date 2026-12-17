@@ -17,6 +17,7 @@ private fun FeeBase.historyFee(segmentIndex: Int, kind: CreateSwapHistoryEntryPa
         segmentIndex = segmentIndex,
         asset = asset.fullId,
         amountInPlanks = amount,
+        displayAmountInPlanks = displayAmount,
         kind = kind,
         submissionOrigin = (this as? SubmissionFee)?.submissionOrigin,
     )

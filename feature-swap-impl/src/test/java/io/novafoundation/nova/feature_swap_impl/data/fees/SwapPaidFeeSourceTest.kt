@@ -7,8 +7,10 @@ import io.novafoundation.nova.core_db.model.SwapFeeLocal
 import io.novafoundation.nova.core_db.model.SwapRouteEdgeLocal
 import io.novafoundation.nova.core_db.model.SwapStepExecutionLocal
 import io.novafoundation.nova.core_db.model.SwapStepLocal
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
 import io.novafoundation.nova.feature_swap_impl.data.SwapTransactionBlockSource
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
+import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.runtime.ext.addressOf
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
@@ -43,12 +45,15 @@ class SwapPaidFeeSourceTest {
 
     private val crossChainFeeSource = mock(SwapCrossChainFeeSource::class.java)
 
+    private val walletRepository = mock(WalletRepository::class.java)
+
     private val source = SwapPaidFeeSource(
         chainRegistry = chainRegistry,
         blockSource = blockSource,
         eventsRepository = eventsRepository,
         submissionFeeBinding = submissionFeeBinding,
         crossChainFeeSource = crossChainFeeSource,
+        walletRepository = walletRepository,
     )
 
     private val chain = mock(Chain::class.java)
@@ -176,6 +181,54 @@ class SwapPaidFeeSourceTest {
     }
 
     @Test
+    fun `ERC20 deposit pays the native gas fee for our signed hash including on revert`() = runTest {
+        val tokenStep = evmDeposit(token = true)
+        val nativeFee = evmFee()
+        val tokenFee = nativeFee.copy(asset = tokenStep.route.single().assetIn)
+        val estimates = listOf(nativeFee, tokenFee.copy(kind = SwapFeeLocal.Kind.PAID_FROM_AMOUNT))
+        val included = EvmTransferOutcome.Included(successful = true, fee = BigInteger.TEN, blockHash = "block", blockNumber = BigInteger.ONE)
+        whenever(walletRepository.resolvedEvmSubmission("origin", "signed")).thenReturn(included, included.copy(successful = false))
+
+        repeat(2) {
+            assertEquals(listOf(nativeFee.paid("10")), source.paidFees(tokenStep, estimates, order))
+        }
+        assertTrue(source.paidFees(tokenStep, listOf(tokenFee), order).isEmpty())
+        assertTrue(source.paidFees(tokenStep, listOf(nativeFee.copy(signingAccount = signer.toHexString())), order).isEmpty())
+        verifyNoInteractions(blockSource, eventsRepository, submissionFeeBinding, crossChainFeeSource)
+    }
+
+    @Test
+    fun `native deposit can settle after the provider when the tracker catches up`() = runTest {
+        val nativeStep = evmDeposit(token = false)
+        val nativeFee = evmFee()
+        val included = EvmTransferOutcome.Included(successful = true, fee = BigInteger.TEN, blockHash = "block", blockNumber = BigInteger.ONE)
+        whenever(walletRepository.resolvedEvmSubmission("origin", "signed")).thenReturn(null, included)
+
+        assertEquals(listOf(nativeFee.paid("10")), source.paidFees(nativeStep, listOf(nativeFee), order))
+        verify(walletRepository, times(2)).resolvedEvmSubmission("origin", "signed")
+        verifyNoInteractions(blockSource, eventsRepository)
+    }
+
+    @Test
+    fun `missing unresolved dropped or incomplete EVM receipts keep the estimate`() = runTest {
+        val nativeStep = evmDeposit(token = false)
+        val estimates = listOf(evmFee())
+        val incomplete = EvmTransferOutcome.Included(successful = true, fee = null, blockHash = "block", blockNumber = null)
+        whenever(walletRepository.resolvedEvmSubmission("origin", "signed")).thenReturn(
+            null,
+            null,
+            null,
+            EvmTransferOutcome.Dropped,
+            incomplete,
+            incomplete.copy(fee = BigInteger.ONE, blockHash = null)
+        )
+
+        repeat(4) { assertTrue(source.paidFees(nativeStep, estimates, order).isEmpty()) }
+        verify(walletRepository, times(6)).resolvedEvmSubmission("origin", "signed")
+        verifyNoInteractions(blockSource, eventsRepository)
+    }
+
+    @Test
     fun `provider status without a signed transaction and simulation never produce paid fees`() = runTest {
         whenever(order.depositTxHash).thenReturn("provider")
         assertTrue(source.paidFees(external, listOf(fee), order).isEmpty())
@@ -193,6 +246,30 @@ class SwapPaidFeeSourceTest {
         val failure = runCatching { source.paidFees(step, listOf(fee), null) }.exceptionOrNull()
 
         assertSame(cancellation, failure)
+    }
+
+    private fun evmFee(): SwapFeeLocal {
+        val accountId = ByteArray(20) { 1 }.toHexString()
+        return fee.copy(signingAccount = accountId, executingAccount = accountId)
+    }
+
+    private fun evmDeposit(token: Boolean): SwapStepLocal {
+        whenever(chain.isEthereumBased).thenReturn(true)
+        whenever(asset.type).thenReturn(Chain.Asset.Type.EvmNative)
+        val tokenAsset = mock(Chain.Asset::class.java)
+        whenever(tokenAsset.chainId).thenReturn("origin")
+        whenever(tokenAsset.id).thenReturn(1)
+        whenever(tokenAsset.type).thenReturn(Chain.Asset.Type.EvmErc20(contractAddress = "0x" + "03".repeat(20)))
+        whenever(chain.assetsById).thenReturn(mapOf(0 to asset, 1 to tokenAsset))
+        val payAsset = if (token) tokenAsset.fullId else asset.fullId
+        val address = "0x" + "01".repeat(20)
+        whenever(order.payAsset).thenReturn(payAsset)
+        whenever(order.signedHash).thenReturn("signed")
+        whenever(order.depositTxHash).thenReturn("provider")
+        whenever(order.signingAddress).thenReturn(address)
+        whenever(order.refundAddress).thenReturn(address)
+        val route = external.route.single().copy(assetIn = AssetAndChainId(chainId = payAsset.chainId, assetId = payAsset.assetId))
+        return external.copy(route = listOf(route))
     }
 
     private fun SwapFeeLocal.paid(amount: String) = copy(payment = SwapFeeLocal.Payment(transactionHash = "signed", amountInPlanks = amount))

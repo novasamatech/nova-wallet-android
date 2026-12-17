@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.domain
 
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.usesEvmTransfers
 import android.util.Log
 import io.novafoundation.nova.common.utils.LOG_TAG
 import io.novafoundation.nova.common.address.AccountIdKey
@@ -33,7 +34,6 @@ import io.novafoundation.nova.runtime.ext.accountIdOf
 import io.novafoundation.nova.runtime.ext.accountIdOrNull
 import io.novafoundation.nova.runtime.ext.addressOf
 import io.novafoundation.nova.runtime.ext.emptyAccountId
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novasama.substrate_sdk_android.runtime.AccountId
 import kotlinx.coroutines.CancellationException
@@ -261,5 +261,3 @@ class RealClaimGiftInteractor(
         )
     }
 }
-
-internal fun Chain.Asset.usesEvmTransfers(): Boolean = type == Chain.Asset.Type.EvmNative || type is Chain.Asset.Type.EvmErc20

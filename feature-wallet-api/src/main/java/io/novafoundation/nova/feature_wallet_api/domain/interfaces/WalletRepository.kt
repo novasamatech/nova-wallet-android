@@ -69,6 +69,9 @@ interface WalletRepository {
 
     suspend fun pendingEvmSubmission(chainId: ChainId, sender: String): PendingEvmSubmission?
 
+    /** Reads the current tracker result without waiting for a pending or missing transaction. */
+    suspend fun resolvedEvmSubmission(chainId: ChainId, hash: String): EvmTransferOutcome?
+
     suspend fun awaitEvmSubmission(chainId: ChainId, hash: String): EvmTransferOutcome
 
     suspend fun clearAssets(assetIds: List<FullChainAssetId>)

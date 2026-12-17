@@ -9,6 +9,7 @@ fun mapSwapFeeToLocal(fee: CreateSwapHistoryEntryParams.Fee) = SwapFeeLocal(
     segmentIndex = fee.segmentIndex,
     asset = AssetAndChainId(chainId = fee.asset.chainId, assetId = fee.asset.assetId),
     amountInPlanks = fee.amountInPlanks.toString(),
+    displayAmountInPlanks = fee.displayAmountInPlanks.takeUnless { it == fee.amountInPlanks }?.toString(),
     kind = when (fee.kind) {
         CreateSwapHistoryEntryParams.Fee.Kind.SUBMISSION -> SwapFeeLocal.Kind.SUBMISSION
         CreateSwapHistoryEntryParams.Fee.Kind.PAID_BY_ACCOUNT -> SwapFeeLocal.Kind.PAID_BY_ACCOUNT

@@ -36,6 +36,7 @@ data class ExchangerAOrderLocal(
         @Embedded val deposit: Deposit?,
         val blockReason: BlockReason? = null,
         @Embedded val amounts: Amounts? = null,
+        val encryptedOrderKey: String? = null,
     ) {
         init {
             // A later refusal can close a previously usable order. Keep the original instructions for history.
@@ -47,6 +48,8 @@ data class ExchangerAOrderLocal(
             }
             require(valid) { "Inconsistent deposit instructions and amounts for block reason $blockReason" }
         }
+
+        override fun toString(): String = "Created(<redacted>)"
     }
 
     data class Deposit(

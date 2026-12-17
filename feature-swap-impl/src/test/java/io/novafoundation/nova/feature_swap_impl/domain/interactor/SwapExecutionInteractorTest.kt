@@ -7,6 +7,8 @@ import io.novafoundation.nova.common.utils.Fraction
 import io.novafoundation.nova.common.utils.TokenSymbol
 import io.novafoundation.nova.common.utils.asPrecision
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
 import io.novafoundation.nova.feature_account_api.data.signer.SubmissionHierarchy
@@ -318,8 +320,9 @@ class SwapExecutionInteractorTest {
     }
 
     @Test
-    fun `external execution is cold and reserves the reviewed deposit only when collected`() = runTest {
-        val payload = payload(external = true)
+    fun `external execution is cold and passes the reviewed EVM fee to the deposit without its display label`() = runTest {
+        val fee = evmDepositFee()
+        val payload = payload(external = true, evmFee = fee)
         val limit = payload.reviewedSwapLimit()
         whenever(submitDeposit(payload)).thenReturn(ExternalSwapOrderState.Created)
 
@@ -335,8 +338,22 @@ class SwapExecutionInteractorTest {
             attemptId = OrderAttemptId.fromString("attempt"),
             quote = payload.swapQuote,
             reviewedLimit = limit,
-            fee = payload.fee.initialSubmissionFee,
+            fee = fee,
         )
+        verifyNoInteractions(historyInteractor, swapService, executionJournalFactory)
+    }
+
+    @Test
+    fun `gas recheck failure after order creation offers review of the same unpaid order`() = runTest {
+        val payload = payload(external = true, evmFee = evmDepositFee())
+        val attempt = OrderAttemptId.fromString("attempt")
+        whenever(submitDeposit(payload)).thenThrow(IllegalStateException("Gas limit changed"))
+        whenever(orderInteractor.observeState(7, attempt)).thenReturn(flowOf(ExternalSwapOrderState.Created))
+
+        val result = interactor.startSwap(payload, visible = flowOf(true)).toList().single() as SwapExecutionProgress.ReviewOrder
+
+        assertEquals(SwapExecutionProgress.ReviewOrder.Reason.UNPAID, result.reason)
+        assertEquals(SwapHistoryItemId(metaAccountId = 7, swapId = session.swapId), result.id)
         verifyNoInteractions(historyInteractor, swapService, executionJournalFactory)
     }
 
@@ -359,7 +376,7 @@ class SwapExecutionInteractorTest {
             attemptId = OrderAttemptId.fromString("attempt"),
             quote = payload.swapQuote,
             reviewedLimit = limit,
-            fee = payload.fee.initialSubmissionFee,
+            fee = payload.fee.initialSubmissionFee.fee,
         )
         order.verify(historyInteractor).observeDetails(key.metaAccountId, session.swapId)
     }
@@ -423,7 +440,7 @@ class SwapExecutionInteractorTest {
             attemptId = key.attemptId,
             quote = payload.swapQuote,
             reviewedLimit = limit,
-            fee = payload.fee.initialSubmissionFee,
+            fee = payload.fee.initialSubmissionFee.fee,
         )
         verify(historyInteractor, times(2)).observeDetails(key.metaAccountId, session.swapId)
         collection.cancelAndJoin()
@@ -501,7 +518,7 @@ class SwapExecutionInteractorTest {
             attemptId = key.attemptId,
             quote = payload.swapQuote,
             reviewedLimit = limit,
-            fee = payload.fee.initialSubmissionFee,
+            fee = payload.fee.initialSubmissionFee.fee,
         )
     }
 
@@ -1060,7 +1077,7 @@ class SwapExecutionInteractorTest {
         whenever(continuationInteractor.review(eq(id), any())).thenReturn(Result.success(review))
         whenever(continuationInteractor.acceptsDeposit(original, deposit)).thenReturn(true)
         whenever(
-            orderInteractor.submitDeposit(7, step, session.orderAttemptId, deposit.swapQuote, deposit.reviewedSwapLimit(), deposit.fee.initialSubmissionFee)
+            orderInteractor.submitDeposit(7, step, session.orderAttemptId, deposit.swapQuote, deposit.reviewedSwapLimit(), deposit.fee.initialSubmissionFee.fee)
         ).thenReturn(orderState)
         whenever(historyInteractor.observeDetails(key.metaAccountId, session.swapId)).thenReturn(flowOf(record))
 
@@ -1088,7 +1105,7 @@ class SwapExecutionInteractorTest {
             attemptId = session.orderAttemptId,
             quote = deposit.swapQuote,
             reviewedLimit = deposit.reviewedSwapLimit(),
-            fee = deposit.fee.initialSubmissionFee
+            fee = deposit.fee.initialSubmissionFee.fee
         )
         verifyNoInteractions(showReceivedAssetUseCase)
     }
@@ -1159,7 +1176,7 @@ class SwapExecutionInteractorTest {
         attemptId = OrderAttemptId.fromString("attempt"),
         quote = payload.swapQuote,
         reviewedLimit = payload.reviewedSwapLimit(),
-        fee = payload.fee.initialSubmissionFee,
+        fee = payload.fee.initialSubmissionFee.fee,
     )
 
     private fun externalExecution() = ExternalSwapExecution(
@@ -1254,6 +1271,13 @@ class SwapExecutionInteractorTest {
         return SwapHistoryStep.Asset(id = chainAsset.fullId, chainAsset = chainAsset)
     }
 
+    private fun evmDepositFee() = EvmFee(
+        gasLimit = 21_000.toBigInteger(),
+        gasPricing = GasPricing.Eip1559.fromBaseFee(BigInteger.TEN, BigInteger.ONE),
+        submissionOrigin = SubmissionOrigin.singleOrigin(ByteArray(20) { 7 }),
+        asset = asset(0).copy(type = Chain.Asset.Type.EvmNative),
+    )
+
     private fun payload(
         edges: Int = 1,
         segments: Int = 1,
@@ -1261,10 +1285,11 @@ class SwapExecutionInteractorTest {
         firstAsset: Int = 0,
         simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
         receiveChainId: String = "chain",
+        evmFee: EvmFee? = null,
     ): SwapPayload {
         val lastAsset = firstAsset + edges
         val assets = (firstAsset..lastAsset).map { id ->
-            val asset = asset(id)
+            val asset = if (id == firstAsset && evmFee != null) evmFee.asset else asset(id)
             if (id == lastAsset) asset.copy(chainId = receiveChainId) else asset
         }
         val route = (0 until edges).map { index ->
@@ -1279,7 +1304,7 @@ class SwapExecutionInteractorTest {
             edge
         }
         val origin = SubmissionOrigin.singleOrigin(byteArrayOf(7))
-        val submissionFee = SubstrateFee(amount = BigInteger.ONE, submissionOrigin = origin, asset = assets.first())
+        val submissionFee = evmFee ?: SubstrateFee(amount = BigInteger.ONE, submissionOrigin = origin, asset = assets.first())
         val segmentFee = SubmissionOnlyAtomicSwapOperationFee(submissionFee)
         val operations = (0 until segments).map { index ->
             val operation = mock(AtomicSwapOperation::class.java)

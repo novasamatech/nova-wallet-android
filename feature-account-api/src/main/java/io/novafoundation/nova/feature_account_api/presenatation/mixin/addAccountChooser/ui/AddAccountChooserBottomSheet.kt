@@ -1,12 +1,12 @@
-package io.novafoundation.nova.feature_account_impl.presentation.common.mixin.addAccountChooser.ui
+package io.novafoundation.nova.feature_account_api.presenatation.mixin.addAccountChooser.ui
 
 import android.content.Context
 import android.os.Bundle
 import io.novafoundation.nova.common.databinding.BottomSheeetFixedListBinding
 import io.novafoundation.nova.common.view.bottomSheet.list.fixed.FixedListBottomSheet
 import io.novafoundation.nova.common.view.bottomSheet.list.fixed.textItem
-import io.novafoundation.nova.feature_account_impl.R
-import io.novafoundation.nova.feature_account_impl.presentation.common.mixin.addAccountChooser.AddAccountLauncherMixin
+import io.novafoundation.nova.feature_account_api.R
+import io.novafoundation.nova.feature_account_api.presenatation.mixin.addAccountChooser.AddAccountLauncherMixin
 
 class AddAccountChooserBottomSheet(
     context: Context,

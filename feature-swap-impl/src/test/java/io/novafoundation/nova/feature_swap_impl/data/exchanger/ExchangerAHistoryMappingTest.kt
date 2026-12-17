@@ -1,5 +1,9 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrder
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import io.novafoundation.nova.feature_swap_impl.domain.history.createHistoryAsset
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.BlockReason
@@ -25,6 +29,60 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExchangerAHistoryMappingTest {
+
+    @Test
+    fun `a zero EVM destination blocks both a new provider order and an unpaid order on retry`() {
+        val chain = mock(Chain::class.java)
+        `when`(chain.isEthereumBased).thenReturn(true)
+        val pay = mock(Chain.Asset::class.java)
+        `when`(pay.type).thenReturn(Chain.Asset.Type.EvmNative)
+        val zero = "0x" + "00".repeat(20)
+        val saved = order()
+        val created = requireNotNull(saved.created)
+        val invalid = saved.copy(created = created.copy(deposit = ExchangerAOrderLocal.Deposit(10, zero)))
+        val response = ExchangerACreatedOrderRemote(
+            orderId = created.orderId,
+            orderKey = "k1_iSKoOyjcf69wGVFavLgErQ",
+            state = "awaiting_deposit",
+            pollAfterSeconds = 10,
+            depositAddress = zero,
+            payAmount = saved.payAmount,
+            receiveAmount = saved.estimatedReceiveAmount,
+            payoutAddress = saved.payoutAddress,
+            refundAddress = saved.refundAddress
+        )
+        val status = ExchangerAOrderStatusRemote(
+            orderId = created.orderId,
+            state = response.state,
+            pollAfterSeconds = response.pollAfterSeconds,
+            payAmount = ExchangerAOrderStatusRemote.Amount(expected = response.payAmount, actual = null),
+            receiveAmount = ExchangerAOrderStatusRemote.Amount(expected = response.receiveAmount, actual = null),
+            depositAddress = zero,
+            payoutAddress = response.payoutAddress,
+            refundAddress = response.refundAddress,
+            depositTxHash = null,
+            payoutTxHash = null,
+            refund = ExchangerAOrderStatusRemote.Refund(amount = null, txHash = null),
+            createdAt = null,
+            updatedAt = null
+        )
+
+        val orders = listOf(response.mapToCreatedOrder(saved, chain), status.mapToCreatedOrder(invalid, pay))
+        orders.forEach { order ->
+            assertEquals(ExternalSwapOrder.BlockReason.INVALID_DEPOSIT_ADDRESS, (order as ExternalSwapOrder.Blocked).reason)
+        }
+    }
+
+    @Test
+    fun `only equivalent Ethereum addresses can differ in case`() {
+        val lower = "0x52908400098527886e0f7030069857d2e4169ee7"
+        val checksum = "0x52908400098527886E0F7030069857D2E4169EE7"
+        assertTrue(lower.matchesOrderAddress(checksum))
+        assertFalse(lower.matchesOrderAddress(checksum.dropLast(1) + "8"))
+        val ss58 = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"
+        assertTrue(ss58.matchesOrderAddress(ss58))
+        assertFalse(ss58.matchesOrderAddress(ss58.lowercase()))
+    }
 
     @Test
     fun `unpaid signing and uncertain submissions remain explicit in execution`() {

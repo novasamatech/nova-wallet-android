@@ -140,7 +140,7 @@ class SwapRouteDetailsFormatter @Inject constructor(
         val amount = fiat?.let { fiatFormatter.formatFiat(it.price, it.currency) } ?: segment.fee.allBasicFees()
             .groupBy { it.asset.fullId }
             .values.joinToString(" + ") { fees ->
-                tokenFormatter.formatToken(fees.sumOf { it.amount }, fees.first().asset)
+                tokenFormatter.formatToken(fees.sumOf { it.displayAmount }, fees.first().asset)
             }
         return resourceManager.getString(R.string.common_fee_with_label, amount)
     }

@@ -2420,6 +2420,7 @@ claimed</string>
     <string name="account_wallet_nickname">Wallet nickname</string>
     <string name="accounts_add_chain_account">Add %s account</string>
     <string name="accounts_add_wallet">Add wallet</string>
+    <string name="accounts_chain_account_title">%s account</string>
     <string name="accounts_change_chain_account">Change %s account</string>
     <string name="accounts_change_chain_secrets">Change account</string>
     <string name="buy_completed">Purchase initiated! Please wait up to 60 minutes. You can track status on the email.</string>
@@ -3312,6 +3313,13 @@ claimed</string>
     <string name="swap_slippage_custom_hint">Custom, %</string>
     <string name="swap_select_balance_unavailable">—</string>
     <string name="swap_select_back">Back to tokens</string>
+    <string name="swap_account_missing_title">No %s account in this wallet</string>
+    <string name="swap_account_pay">pay with %s</string>
+    <string name="swap_account_receive">receive %s</string>
+    <string name="swap_account_ledger">This wallet is connected to Ledger, so its accounts are added from the device. Add an account for %1$s in wallet details, or switch to another wallet to %2$s.</string>
+    <string name="swap_account_vault">This wallet is connected to %1$s, so its accounts are added from %1$s. Add an account for %2$s in wallet details, or switch to another wallet to %3$s.</string>
+    <string name="swap_account_watch_only">This wallet is watch-only. It has no keys, so it can’t add accounts or sign a swap. Switch to another wallet to %s.</string>
+    <string name="swap_account_unavailable">This wallet can’t add accounts. Switch to another wallet to %s.</string>
     <string name="swap_select_pay_title">Select a token to pay</string>
     <string name="swap_select_receive_title">Select a token to receive</string>
     <string name="swap_select_search_hint">Search by network or token</string>

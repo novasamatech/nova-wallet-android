@@ -213,6 +213,10 @@ class WalletRepositoryImpl(
         return evmTracking.pendingGiftSpend(chainId, sender)
     }
 
+    override suspend fun resolvedEvmSubmission(chainId: ChainId, hash: String): EvmTransferOutcome? {
+        return evmTracking.resolvedOutcome(chainId, hash)
+    }
+
     override suspend fun awaitEvmSubmission(chainId: ChainId, hash: String): EvmTransferOutcome {
         return evmTracking.awaitOutcome(chainId, hash)
     }

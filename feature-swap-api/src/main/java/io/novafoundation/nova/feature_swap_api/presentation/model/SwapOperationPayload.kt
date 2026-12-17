@@ -96,6 +96,7 @@ data class SwapFeeAmountPayload(
     val executingAccount: ByteArray? = null,
     val signingAccount: ByteArray? = null,
     val label: String? = null,
+    val gas: SwapGasPayload? = null,
 ) : Parcelable
 
 @Parcelize

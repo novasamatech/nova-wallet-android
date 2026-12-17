@@ -30,6 +30,7 @@ import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import java.math.BigInteger
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -246,7 +247,12 @@ class EvmTransferTrackerTest {
     fun `on restart all transfer types only resume observation of the stored hash`() = runTest {
         val funding = row.copy(hash = "funding", purpose = EvmTransferTrackingLocal.Purpose.GIFT_FUNDING)
         val spend = row.copy(hash = "spend", purpose = EvmTransferTrackingLocal.Purpose.GIFT_SPEND)
-        tracked.value = listOf(row, funding, spend)
+        val deposit = row.copy(
+            hash = "deposit",
+            purpose = EvmTransferTrackingLocal.Purpose.SWAP_DEPOSIT,
+            submittedAt = row.submittedAt - 25.hours.inWholeMilliseconds,
+        )
+        tracked.value = listOf(row, funding, spend, deposit)
         chains.value = mapOf(row.chainId to ethereum)
         val fresh = FreshEvmSubmissions(testScheduler.timeSource)
         val watched = mutableListOf<String>()
@@ -261,7 +267,8 @@ class EvmTransferTrackerTest {
         backgroundScope.launch { tracker.run() }
         runCurrent()
 
-        assertEquals(listOf(row.hash, funding.hash, spend.hash), watched)
+        assertEquals(listOf(row.hash, funding.hash, spend.hash, deposit.hash), watched)
+        assertEquals(listOf(spend.hash, deposit.hash), service.staleNonceChecks)
         verifyNoInteractions(serviceDelegate)
     }
 
@@ -278,6 +285,8 @@ class EvmTransferTrackerTest {
 
         val nonces = mutableListOf<BigInteger?>()
 
+        val staleNonceChecks = mutableListOf<String>()
+
         override suspend fun trackTransfer(
             chain: Chain,
             hash: String,
@@ -288,6 +297,7 @@ class EvmTransferTrackerTest {
         ): EvmTransferOutcome? {
             onWatch(hash)
             nonces += nonce
+            if (recheckStaleNonce) staleNonceChecks += hash
             return outcome
         }
     }

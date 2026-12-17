@@ -5,12 +5,14 @@ import io.novafoundation.nova.common.di.scope.FeatureScope
 import io.novafoundation.nova.common.utils.LOG_TAG
 import io.novafoundation.nova.core_db.dao.OperationDao
 import io.novafoundation.nova.core_db.model.operation.EvmTransferTrackingLocal
+import io.novafoundation.nova.core_db.model.operation.EvmTransferTrackingLocal.Purpose
 import io.novafoundation.nova.core_db.model.operation.OperationBaseLocal
 import io.novafoundation.nova.core_db.model.operation.OperationLocal
 import io.novafoundation.nova.core_db.model.operation.TransferOperationJoin
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.domain.model.requireAddressIn
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.WeightedAssetTransfer
 import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
@@ -35,7 +37,7 @@ internal class TrackedEvmTransfer(
     val sender: String,
     val nonce: BigInteger?,
     val submittedAt: Long,
-    val isGiftSpend: Boolean
+    val recheckStaleNonce: Boolean
 )
 
 @FeatureScope
@@ -44,7 +46,13 @@ class EvmTrackingSource @Inject constructor(
     private val chainRegistry: ChainRegistry
 ) {
 
-    internal suspend fun reserve(submission: ExtrinsicSubmission.Evm, transfer: WeightedAssetTransfer, purpose: TransferPurpose): Boolean {
+    internal suspend fun reserve(
+        submission: ExtrinsicSubmission.Evm,
+        transfer: WeightedAssetTransfer,
+        purpose: TransferPurpose,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
+    ): Boolean {
+        require(submissionCallbacks == null || purpose == TransferPurpose.STANDARD)
         val chain = transfer.originChain
         val hash = submission.hash.lowercase()
         val tracking = EvmTransferTrackingLocal(
@@ -55,9 +63,9 @@ class EvmTrackingSource @Inject constructor(
             submittedAt = System.currentTimeMillis(),
             recipient = transfer.recipient.takeUnless { purpose == TransferPurpose.STANDARD },
             purpose = when (purpose) {
-                TransferPurpose.STANDARD -> EvmTransferTrackingLocal.Purpose.NORMAL
-                TransferPurpose.GIFT_FUNDING -> EvmTransferTrackingLocal.Purpose.GIFT_FUNDING
-                TransferPurpose.GIFT_SPEND -> EvmTransferTrackingLocal.Purpose.GIFT_SPEND
+                TransferPurpose.STANDARD -> if (submissionCallbacks == null) Purpose.NORMAL else Purpose.SWAP_DEPOSIT
+                TransferPurpose.GIFT_FUNDING -> Purpose.GIFT_FUNDING
+                TransferPurpose.GIFT_SPEND -> Purpose.GIFT_SPEND
             }
         )
 
@@ -71,11 +79,18 @@ class EvmTrackingSource @Inject constructor(
             trackEvm = true,
             submittedAt = tracking.submittedAt
         )
-        return operations.reserveEvmTransfer(tracking, draft)
+        if (submissionCallbacks == null) return operations.reserveEvmTransfer(tracking, draft)
+
+        return operations.reserveEvmDeposit(
+            tracking = tracking,
+            draft = draft,
+        ) {
+            submissionCallbacks.onBeforeBroadcast(submission)
+        }
     }
 
-    internal suspend fun discardRejected(chainId: ChainId, hash: String): Boolean {
-        return operations.discardRejectedEvmSubmission(chainId, hash.lowercase())
+    internal suspend fun discardRejected(chainId: ChainId, hash: String, recordRejection: (suspend () -> Unit)? = null): Boolean {
+        return operations.discardRejectedEvmSubmission(chainId, hash.lowercase(), recordRejection)
     }
 
     internal suspend fun resolvedOutcome(chainId: ChainId, hash: String): EvmTransferOutcome? {
@@ -120,7 +135,10 @@ class EvmTrackingSource @Inject constructor(
                 sender = row.sender,
                 nonce = row.nonce,
                 submittedAt = row.submittedAt,
-                isGiftSpend = row.purpose == EvmTransferTrackingLocal.Purpose.GIFT_SPEND
+                recheckStaleNonce = when (row.purpose) {
+                    Purpose.GIFT_SPEND, Purpose.SWAP_DEPOSIT -> row.nonce != null
+                    Purpose.NORMAL, Purpose.GIFT_FUNDING -> false
+                }
             )
         }
     }

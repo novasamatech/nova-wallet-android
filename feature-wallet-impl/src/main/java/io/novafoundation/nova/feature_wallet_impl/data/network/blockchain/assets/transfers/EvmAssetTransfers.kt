@@ -1,10 +1,12 @@
 package io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.transfers
 
+import io.novafoundation.nova.common.utils.rethrowIfCancelled
 import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EthereumTransactionExecution
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionService
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.intoOrigin
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.model.Fee
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransfer
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransfers
@@ -24,6 +26,14 @@ abstract class EvmAssetTransfers(
     protected abstract fun EvmTransactionBuilder.buildTransfer(transfer: AssetTransfer)
 
     override suspend fun calculateFee(transfer: AssetTransfer, coroutineScope: CoroutineScope): Fee {
+        return estimateFee(transfer, fallbackGasLimit)
+    }
+
+    override suspend fun calculateFeeForSubmission(transfer: AssetTransfer, coroutineScope: CoroutineScope): Fee {
+        return estimateFee(transfer, fallbackGasLimit = null)
+    }
+
+    private suspend fun estimateFee(transfer: AssetTransfer, fallbackGasLimit: BigInteger?): Fee {
         return evmTransactionService.calculateFee(
             chainId = transfer.originChain.id,
             origin = transfer.sender.intoOrigin(),
@@ -34,7 +44,15 @@ abstract class EvmAssetTransfers(
     }
 
     override suspend fun performTransfer(transfer: WeightedAssetTransfer, coroutineScope: CoroutineScope): Result<ExtrinsicSubmission> {
-        return submit(transfer, purpose = TransferPurpose.STANDARD)
+        return performTransfer(transfer, coroutineScope, submissionCallbacks = null)
+    }
+
+    override suspend fun performTransfer(
+        transfer: WeightedAssetTransfer,
+        coroutineScope: CoroutineScope,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
+    ): Result<ExtrinsicSubmission> {
+        return submit(transfer, TransferPurpose.STANDARD, submissionCallbacks)
     }
 
     override suspend fun performTransferAndAwaitExecution(
@@ -48,7 +66,11 @@ abstract class EvmAssetTransfers(
         }
     }
 
-    private suspend fun submit(transfer: WeightedAssetTransfer, purpose: TransferPurpose): Result<ExtrinsicSubmission> {
+    private suspend fun submit(
+        transfer: WeightedAssetTransfer,
+        purpose: TransferPurpose,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
+    ): Result<ExtrinsicSubmission> {
         val signed = evmTransactionService.signTransaction(
             chainId = transfer.originChain.id,
             presetFee = transfer.fee.submissionFee,
@@ -56,8 +78,11 @@ abstract class EvmAssetTransfers(
             fallbackGasLimit = fallbackGasLimit
         ) {
             buildTransfer(transfer)
-        }.getOrElse { return Result.failure(it) }
+        }.getOrElse { failure ->
+            failure.rethrowIfCancelled()
+            return Result.failure(failure)
+        }
 
-        return trackedSubmission.submit(signed, transfer, purpose)
+        return trackedSubmission.submit(signed, transfer, purpose, submissionCallbacks)
     }
 }

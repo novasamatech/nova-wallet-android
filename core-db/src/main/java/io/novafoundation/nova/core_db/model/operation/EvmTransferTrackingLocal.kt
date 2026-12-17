@@ -25,5 +25,5 @@ data class EvmTransferTrackingLocal(
     @ColumnInfo(defaultValue = "0") val dropped: Boolean = false
 ) {
 
-    enum class Purpose { NORMAL, GIFT_FUNDING, GIFT_SPEND }
+    enum class Purpose { NORMAL, GIFT_FUNDING, GIFT_SPEND, SWAP_DEPOSIT }
 }

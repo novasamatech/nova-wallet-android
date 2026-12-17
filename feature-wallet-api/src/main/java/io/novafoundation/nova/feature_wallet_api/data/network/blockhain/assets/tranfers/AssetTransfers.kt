@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers
 
+import java.net.SocketTimeoutException
+import io.novafoundation.nova.runtime.ethereum.EvmRpcException
 import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import android.util.Log
 import io.novafoundation.nova.common.address.AccountIdKey
@@ -157,11 +159,19 @@ fun AssetTransfer.recipientOrNull(): AccountId? {
 val AssetTransfer.senderAccountId: AccountIdKey
     get() = sender.requireAccountIdKeyIn(originChain)
 
+fun Chain.Asset.usesEvmTransfers(): Boolean = type == Chain.Asset.Type.EvmNative || type is Chain.Asset.Type.EvmErc20
+
 interface AssetTransfers {
 
     fun getValidationSystem(coroutineScope: CoroutineScope): AssetTransfersValidationSystem
 
     suspend fun calculateFee(transfer: AssetTransfer, coroutineScope: CoroutineScope): Fee
+
+    /** Recheck a concrete transfer before signing, without an estimated fallback on RPC failure. */
+    @Throws(SocketTimeoutException::class, EvmRpcException::class)
+    suspend fun calculateFeeForSubmission(transfer: AssetTransfer, coroutineScope: CoroutineScope): Fee {
+        return calculateFee(transfer, coroutineScope)
+    }
 
     suspend fun performTransfer(transfer: WeightedAssetTransfer, coroutineScope: CoroutineScope): Result<ExtrinsicSubmission>
 

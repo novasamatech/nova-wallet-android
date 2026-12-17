@@ -10,6 +10,8 @@ import io.novafoundation.nova.feature_swap_api.domain.swap.SwapFlowSession
 import io.novafoundation.nova.common.data.memory.LazyAsyncCache
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapRouteEdgeId
 import android.util.Log
+import io.novafoundation.nova.common.address.AccountIdKey
+import io.novafoundation.nova.common.address.intoKey
 import io.novafoundation.nova.common.data.memory.ComputationalCache
 import io.novafoundation.nova.common.data.memory.SharedFlowCache
 import io.novafoundation.nova.common.data.network.runtime.binding.BlockNumber
@@ -141,6 +143,7 @@ import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.MathContext
+import java.util.UUID
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -148,6 +151,7 @@ import kotlin.time.Duration.Companion.seconds
 private const val EXCHANGES_CACHE = "RealSwapService.EXCHANGES"
 private const val EXTRINSIC_SERVICE_CACHE = "RealSwapService.ExtrinsicService"
 private const val QUOTER_CACHE = "RealSwapService.QUOTER"
+private const val ROUTE_ACCOUNTS = "RealSwapService.RouteAccounts"
 private const val NODE_VISIT_FILTER = "RealSwapService.NodeVisitFilter"
 private const val SHARED_SUBSCRIPTIONS = "RealSwapService.SharedSubscriptions"
 
@@ -261,7 +265,12 @@ internal class RealSwapService(
     ): Flow<SwapSelectionAvailability> {
         return exchangeRegistry(computationScope).catalogue(computationScope).map { catalogue ->
             withContext(Dispatchers.Default) {
-                catalogue.selectionAvailability(oppositeAsset, selectingPay) { nodeVisitFilter(computationScope, metaAccountId) }
+                catalogue.selectionAvailability(
+                    opposite = oppositeAsset,
+                    selectingPay = selectingPay
+                ) {
+                    nodeVisitFilter(computationScope, metaAccountId).forSelection(selectingPay)
+                }
             }
         }
     }
@@ -472,7 +481,8 @@ internal class RealSwapService(
                 slippage = slippage,
                 isFirstSegment = index == 0,
                 firstSegmentFees = firstSegmentFees,
-                metaAccountId = metaAccountId
+                metaAccountId = metaAccountId,
+                depositAddress = depositAddress,
             )
 
             // Initial case - begin first operation
@@ -502,12 +512,14 @@ internal class RealSwapService(
         slippage: Fraction,
         isFirstSegment: Boolean,
         firstSegmentFees: FeePaymentCurrency,
-        metaAccountId: Long?
+        metaAccountId: Long?,
+        depositAddress: String? = null,
     ): AtomicSwapOperationArgs {
         return AtomicSwapOperationArgs(
             estimatedSwapLimit = SwapLimit(direction = direction, amount = quotedAmount, slippage = slippage, quotedBalance = quote),
             feePaymentCurrency = edge.identifySegmentCurrency(isFirstSegment, firstSegmentFees),
-            metaAccountId = metaAccountId
+            metaAccountId = metaAccountId,
+            depositAddress = depositAddress,
         )
     }
 
@@ -642,11 +654,30 @@ internal class RealSwapService(
 
     private suspend fun nodeVisitFilter(computationScope: CoroutineScope, metaAccountId: Long? = null): NodeVisitFilter {
         val account = metaAccountId?.let { accountRepository.getMetaAccount(it) } ?: accountRepository.getSelectedMetaAccount()
-        return computationalCache.useCache("$NODE_VISIT_FILTER:${account.id}", computationScope) {
+
+        // ComputationalCache logs its keys. Keep the actual account IDs inside the scoped lookup.
+        val namespaces = computationalCache.useCache(
+            ROUTE_ACCOUNTS,
+            computationScope
+        ) {
+            LazyAsyncCache<RouteAccounts, String>(this) { UUID.randomUUID().toString() }
+        }
+        val accounts = RouteAccounts(
+            metaId = account.id,
+            substrate = account.substrateAccountId?.intoKey(),
+            ethereum = account.ethereumAddress?.intoKey(),
+            chainAccounts = account.chainAccounts.mapValues { it.value.accountId.intoKey() },
+        )
+        val namespace = namespaces.getOrCompute(accounts)
+        return computationalCache.useCache(
+            "$NODE_VISIT_FILTER:$namespace",
+            computationScope
+        ) {
             NodeVisitFilter(
                 computationScope = this,
                 chainsById = chainRegistry.chainsById(),
-                selectedAccount = account
+                selectedAccount = account,
+                namespace = namespace,
             )
         }
     }
@@ -724,20 +755,20 @@ internal class RealSwapService(
         metaAccountId: Long? = null,
         includeServiceCommission: Boolean = true
     ): QuotedTrade {
-        val account = metaAccountId?.let { accountRepository.getMetaAccount(it) } ?: accountRepository.getSelectedMetaAccount()
+        val visitFilter = nodeVisitFilter(computationSharingScope, metaAccountId)
         val pay = chainAssetIn.fullId
         val receive = chainAssetOut.fullId
         val session = computationSharingScope.coroutineContext[SwapFlowSession]?.id
-        val key = "$QUOTER_CACHE:${account.id}:$session:$pay:$receive:$routeScope:$includeServiceCommission"
+        val key = "$QUOTER_CACHE:${visitFilter.namespace}:$session:$pay:$receive:$routeScope:$includeServiceCommission"
         val quoter = computationalCache.useCache(key, computationSharingScope) {
-            val filter = nodeVisitFilter(computationSharingScope, account.id).forRoutes(routeScope)
+            val filter = visitFilter.forRoutes(routeScope)
             val graph = when (routeScope) {
                 RouteScope.All -> catalogueForPair(pay, receive, filter, computationSharingScope).map { it.graphForPair(pay, receive, filter) }
                 RouteScope.OnChain -> directionsGraph(computationSharingScope)
                 is RouteScope.Selected -> exchangeRegistry(computationSharingScope).catalogue(computationSharingScope)
                     .mapNotNull { it.graphForSelectedRouteOrNull(routeScope.route) }
             }
-            val feeEstimator = SwapPathFeeEstimator(includeServiceCommission = includeServiceCommission, metaAccountId = account.id)
+            val feeEstimator = SwapPathFeeEstimator(includeServiceCommission = includeServiceCommission, metaAccountId = visitFilter.selectedAccount.id)
             quoterFactory.create(graph, this, feeEstimator, filter)
         }
         val bestPathQuote = quoter.findBestPath(chainAssetIn, chainAssetOut, amount, swapDirection)
@@ -771,7 +802,7 @@ internal class RealSwapService(
 
             val prices = getTokens(assetIn = assetIn, assetOut = assetOut, usdTiedAsset = usdtOnAssetHub, fees = feeAssets)
             val onChainFiat = operationPrototypes.estimateTotalFeeInFiat(prices, usdtOnAssetHub.fullId)
-            val depositFiat = depositFee?.let { prices[it.asset.fullId]?.planksToFiat(it.amount) }.orZero()
+            val depositFiat = depositFee?.let { prices[it.asset.fullId]?.planksToFiat(it.displayAmount) }.orZero()
             val totalFiat = onChainFiat + depositFiat
 
             return PathRoughFeeEstimation(
@@ -1039,16 +1070,22 @@ internal class RealSwapService(
         }
     }
 
-    /**
-     * Check that it is possible to pay fees in moving asset
-     */
+    private data class RouteAccounts(
+        val metaId: Long,
+        val substrate: AccountIdKey?,
+        val ethereum: AccountIdKey?,
+        val chainAccounts: Map<ChainId, AccountIdKey>,
+    )
+
     private inner class NodeVisitFilter(
         val computationScope: CoroutineScope,
         val chainsById: ChainsById,
         val selectedAccount: MetaAccount,
+        val namespace: String,
     ) : EdgeVisitFilter<SwapGraphEdge> {
 
         private val feePaymentCapabilityCache: MutableMap<ChainId, FastLookupCustomFeeCapability> = mutableMapOf()
+
         private val callExecutionType = lazyAsync {
             signerProvider.rootSignerFor(selectedAccount)
                 .callExecutionType()
@@ -1058,11 +1095,23 @@ internal class RealSwapService(
             getFeeCustomFeeCapability(chainId)
         }
 
+        fun forSelection(selectingPay: Boolean): EdgeVisitFilter<SwapGraphEdge> {
+            val role = if (selectingPay) SwapAssetRole.PAY else SwapAssetRole.RECEIVE
+            return EdgeVisitFilter { edge, previous -> canVisit(edge, previous, role) }
+        }
+
         override suspend fun shouldVisit(edge: SwapGraphEdge, pathPredecessor: SwapGraphEdge?): Boolean {
+            return canVisit(edge, pathPredecessor, selecting = null)
+        }
+
+        private suspend fun canVisit(edge: SwapGraphEdge, pathPredecessor: SwapGraphEdge?, selecting: SwapAssetRole?): Boolean {
+            val chainAndAssetIn = chainsById.chainWithAssetOrNull(edge.from) ?: return false
             val chainAndAssetOut = chainsById.chainWithAssetOrNull(edge.to) ?: return false
 
-            // User should have account on destination
-            if (!selectedAccount.hasAccountIn(chainAndAssetOut.chain)) return false
+            // The picker can add the selected endpoint. Continuing past it would require an existing intermediate account.
+            val selectingOrigin = pathPredecessor == null && selecting == SwapAssetRole.PAY
+            if (!canUseAccount(chainAndAssetIn.chain, selectingOrigin)) return false
+            if (!canUseAccount(chainAndAssetOut.chain, selecting == SwapAssetRole.RECEIVE)) return false
 
             // First path segments don't have any extra restrictions
             if (pathPredecessor == null) return true
@@ -1079,8 +1128,6 @@ internal class RealSwapService(
             // Destination asset must be sufficient
             if (!isSufficient(chainAndAssetOut)) return false
 
-            val chainAndAssetIn = chainsById.chainWithAssetOrNull(edge.from) ?: return false
-
             // Since we allow insufficient asset out in paths with length 1, we want to reject paths with length > 1
             // by checking sufficiency of assetIn (which was assetOut in the previous segment)
             if (!isSufficient(chainAndAssetIn)) return false
@@ -1095,6 +1142,10 @@ internal class RealSwapService(
 
             return feeCapability.canPayFeeInNonUtilityToken(edge.from.assetId) &&
                 edge.canPayNonNativeFeesInIntermediatePosition()
+        }
+
+        private suspend fun canUseAccount(chain: Chain, selecting: Boolean): Boolean {
+            return selectedAccount.hasAccountIn(chain) || selecting && selectedAccount.supportsAddingChainAccount(chain)
         }
 
         private suspend fun canExecuteIntermediateEdgeSequentially(edge: SwapGraphEdge, predecessor: SwapGraphEdge): Boolean {
