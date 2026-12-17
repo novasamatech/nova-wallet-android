@@ -1,0 +1,244 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_swap_screen">
+
+    <io.novafoundation.nova.common.view.Toolbar
+        android:id="@+id/swapHistoryDetailsToolbar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        app:dividerVisible="false"
+        app:contentBackground="@android:color/transparent"
+        app:homeButtonVisible="false"
+        app:layout_constraintTop_toTopOf="parent"
+        tools:titleText="Nov 10, 2026 at 14:54:13"
+        app:titleTextAppearance="@style/TextAppearance.NovaFoundation.Regular.Footnote.Secondary" />
+
+    <FrameLayout
+        android:id="@+id/swapHistoryDetailsClose"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_marginStart="14dp"
+        android:contentDescription="@string/common_close"
+        android:focusable="true"
+        app:layout_constraintBottom_toBottomOf="@id/swapHistoryDetailsToolbar"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="@id/swapHistoryDetailsToolbar">
+
+        <ImageView
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_chip_circle_ripple"
+            android:duplicateParentState="true"
+            android:importantForAccessibility="no"
+            android:padding="11dp"
+            android:src="@drawable/ic_swap_result_close" />
+
+    </FrameLayout>
+
+    <ScrollView
+        android:id="@+id/swapHistoryDetailsContent"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:clipToPadding="false"
+        android:visibility="gone"
+        android:paddingBottom="24dp"
+        app:layout_constraintBottom_toTopOf="@id/swapHistoryDetailsActions"
+        app:layout_constraintTop_toBottomOf="@+id/swapHistoryDetailsToolbar">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/swapHistoryDetailsTransferDirection"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_marginTop="4dp"
+                android:padding="18dp"
+                android:background="@drawable/bg_icon_container_on_color"
+                android:src="@drawable/ic_swap_history"
+                android:importantForAccessibility="no"
+                app:tint="@color/icon_secondary" />
+
+            <TextView
+                android:id="@+id/swapHistoryDetailsAmount"
+                style="@style/TextAppearance.NovaFoundation.Bold.Title1"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:textColor="@color/text_primary"
+                tools:text="+0.6151 ETH" />
+
+            <TextView
+                android:id="@+id/swapHistoryDetailsFiat"
+                style="@style/TextAppearance.NovaFoundation.SemiBold.Title3"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:textColor="@color/text_secondary"
+                tools:text="$2,079.03" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ProgressBar
+                    android:id="@+id/swapHistoryDetailsPending"
+                    style="@style/Widget.Nova.ProgressBar.Indeterminate"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:layout_marginEnd="4dp"
+                    android:indeterminateTint="@color/button_text_accent"
+                    android:importantForAccessibility="no"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/swapHistoryDetailsStatus"
+                    style="@style/TextAppearance.NovaFoundation.SemiBold.Caps1"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:includeFontPadding="false"
+                    tools:text="Completed" />
+
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/swapHistoryDetailsMessage"
+                style="@style/TextAppearance.NovaFoundation.Regular.SubHeadline"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:textColor="@color/text_secondary"
+                android:visibility="gone" />
+
+            <io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetsView
+                android:id="@+id/swapHistoryDetailsAssets"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="18dp" />
+
+            <io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapTimelineView
+                android:id="@+id/swapHistoryDetailsTimeline"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="12dp"
+                android:visibility="gone" />
+
+            <io.novafoundation.nova.common.view.AlertView
+                android:id="@+id/swapHistoryDetailsWarning"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="12dp"
+                android:visibility="gone"
+                app:alertMode="warning" />
+
+            <io.novafoundation.nova.common.view.TableView
+                android:id="@+id/swapHistoryDetailsSummary"
+                style="@style/SwapHistoryDetailCard">
+
+                <io.novafoundation.nova.common.view.TableCellView
+                    android:id="@+id/swapHistoryDetailsRate"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:dividerVisible="false"
+                    app:title="@string/swap_rate_title"
+                    app:titleIcon="@drawable/ic_info" />
+
+                <io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteTableCellView
+                    android:id="@+id/swapHistoryDetailsRoute"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:titleIcon="@drawable/ic_info" />
+
+                <io.novafoundation.nova.feature_wallet_api.presentation.view.FeeView
+                    android:id="@+id/swapHistoryDetailsNetworkFee"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:title="@string/swap_network_fees_label"
+                    app:titleIcon="@drawable/ic_info" />
+
+            </io.novafoundation.nova.common.view.TableView>
+
+            <io.novafoundation.nova.common.view.TableView
+                android:id="@+id/swapHistoryDetailsAccounts"
+                style="@style/SwapHistoryDetailCard" />
+
+            <io.novafoundation.nova.common.view.TableView
+                android:id="@+id/swapHistoryDetailsTransactions"
+                style="@style/SwapHistoryDetailCard" />
+        </LinearLayout>
+
+    </ScrollView>
+
+    <ProgressBar
+        android:id="@+id/swapHistoryDetailsLoading"
+        style="@style/Widget.Nova.ProgressBar.Indeterminate"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/swapHistoryDetailsToolbar" />
+
+    <TextView
+        android:id="@+id/swapHistoryDetailsMissing"
+        style="@style/TextAppearance.NovaFoundation.Regular.Body"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="32dp"
+        android:gravity="center"
+        android:text="@string/swap_history_order_missing"
+        android:textColor="@color/text_secondary"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/swapHistoryDetailsToolbar" />
+
+    <LinearLayout
+        android:id="@+id/swapHistoryDetailsActions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="16dp"
+        android:paddingBottom="16dp"
+        android:orientation="vertical"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent">
+
+        <io.novafoundation.nova.common.view.PrimaryButton
+            android:id="@+id/swapHistoryDetailsSupport"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:visibility="gone"
+            app:appearance="secondary" />
+
+        <io.novafoundation.nova.common.view.PrimaryButton
+            android:id="@+id/swapHistoryDetailsAction"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>

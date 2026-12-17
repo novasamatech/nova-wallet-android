@@ -1,5 +1,8 @@
 package io.novafoundation.nova.feature_wallet_impl.domain
 
+import android.util.Log
+import io.novafoundation.nova.common.utils.LOG_TAG
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.feature_wallet_impl.domain.evm.EvmTransferSubmission
@@ -12,6 +15,7 @@ import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.t
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.WeightedAssetTransfer
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.isCrossChain
 import io.novafoundation.nova.feature_wallet_api.domain.SendUseCase
+import io.novafoundation.nova.feature_wallet_api.domain.TransferSubmissionMode
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import java.security.InvalidParameterException
 import kotlinx.coroutines.CoroutineScope
@@ -27,17 +31,31 @@ class RealSendUseCase(
     override suspend fun performOnChainTransfer(
         transfer: WeightedAssetTransfer,
         fee: SubmissionFee,
-        coroutineScope: CoroutineScope
+        coroutineScope: CoroutineScope,
+        submissionMode: TransferSubmissionMode,
     ): Result<ExtrinsicSubmission> = withContext(Dispatchers.Default) {
         if (transfer.isCrossChain) throw InvalidParameterException("Cross chain transfers are not supported")
-        getAssetTransfers(transfer).performTransfer(transfer, coroutineScope)
-            .onSuccess { submission ->
-                // EVM transfers register history at the broadcast boundary.
-                if (submission is ExtrinsicSubmission.Substrate && submission.callExecutionType.isImmediate()) {
-                    // Insert used fee regardless of who paid it
-                    walletRepository.insertPendingTransfer(submission.hash, transfer, fee)
+        val callbacks = when (submissionMode) {
+            TransferSubmissionMode.Standard -> null
+            is TransferSubmissionMode.RecordedBeforeBroadcast -> submissionMode.callbacks
+        }
+        val result = getAssetTransfers(transfer).performTransfer(transfer, coroutineScope, callbacks)
+        result.onSuccess { submission ->
+            // EVM tracking already reserves the history entry before broadcast.
+            val needsPendingTransfer = submission is ExtrinsicSubmission.Substrate && submission.callExecutionType.isImmediate()
+            if (!needsPendingTransfer) return@onSuccess
+
+            runCatchingCancellable {
+                walletRepository.insertPendingTransfer(submission.hash, transfer, fee)
+            }.onFailure { failure ->
+                when (submissionMode) {
+                    TransferSubmissionMode.Standard -> throw failure
+                    is TransferSubmissionMode.RecordedBeforeBroadcast -> {
+                        Log.w(LOG_TAG, "Could not save the pending wallet history entry for a submitted transfer")
+                    }
                 }
             }
+        }
     }
 
     override suspend fun performOnChainTransferAndAwaitExecution(

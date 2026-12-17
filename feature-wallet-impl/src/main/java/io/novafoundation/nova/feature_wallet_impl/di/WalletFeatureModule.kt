@@ -374,6 +374,7 @@ class WalletFeatureModule {
         chainRegistry: ChainRegistry,
         dynamic: DynamicCrossChainTransactor,
         legacy: LegacyCrossChainTransactor,
+        rpcCalls: io.novafoundation.nova.runtime.network.rpc.RpcCalls,
     ): CrossChainTransactor = RealCrossChainTransactor(
         assetSourceRegistry = assetSourceRegistry,
         eventsRepository = eventsRepository,
@@ -381,6 +382,7 @@ class WalletFeatureModule {
         chainRegistry = chainRegistry,
         dynamic = dynamic,
         legacy = legacy,
+        rpcCalls = rpcCalls,
     )
 
     @Provides

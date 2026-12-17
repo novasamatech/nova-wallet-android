@@ -15,8 +15,8 @@ class EvmTrackingMigrationTest {
 
     @Test
     fun preservesTheNominalAmountOfGiftsWithoutAFundingQuote() {
-        val databaseName = "evm-gift-76-77"
-        migrationHelper.createDatabase(databaseName, 76).use { db ->
+        val databaseName = "evm-gift-79-80"
+        migrationHelper.createDatabase(databaseName, 79).use { db ->
             db.execSQL(
                 """
                 INSERT INTO meta_accounts(id, name, isSelected, position, type, globallyUniqueId)
@@ -43,7 +43,7 @@ class EvmTrackingMigrationTest {
             )
         }
 
-        migrationHelper.runMigrationsAndValidate(databaseName, 77, true, *AppDatabase.migrations).use { db ->
+        migrationHelper.runMigrationsAndValidate(databaseName, 80, true, *AppDatabase.migrations).use { db ->
             db.query("SELECT amount, expectedFundingAmount, status FROM gifts").use { rows ->
                 assertTrue(rows.moveToFirst())
                 assertEquals("10000000000000000000", rows.getString(0))
@@ -55,8 +55,8 @@ class EvmTrackingMigrationTest {
 
     @Test
     fun preservesPendingHistoryAndCreatesEmptyTrackingTable() {
-        val databaseName = "evm-tracking-76-77"
-        migrationHelper.createDatabase(databaseName, 76).use { db ->
+        val databaseName = "evm-tracking-79-80"
+        migrationHelper.createDatabase(databaseName, 79).use { db ->
             db.execSQL(
                 """
                 INSERT INTO operations(id, address, time, status, source, hash, chainId, assetId)
@@ -71,7 +71,7 @@ class EvmTrackingMigrationTest {
             )
         }
 
-        migrationHelper.runMigrationsAndValidate(databaseName, 77, true, *AppDatabase.migrations).use { db ->
+        migrationHelper.runMigrationsAndValidate(databaseName, 80, true, *AppDatabase.migrations).use { db ->
             db.query("SELECT hash, status FROM operations WHERE id = 'transfer'").use { rows ->
                 assertTrue(rows.moveToFirst())
                 assertEquals("0x1234", rows.getString(0))

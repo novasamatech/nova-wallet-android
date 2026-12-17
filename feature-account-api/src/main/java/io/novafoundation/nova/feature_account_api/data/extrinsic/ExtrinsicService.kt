@@ -24,6 +24,12 @@ import java.math.BigInteger
 typealias FormExtrinsicWithOrigin = suspend ExtrinsicBuilder.(context: ExtrinsicBuildingContext) -> Unit
 typealias FormMultiExtrinsicWithOrigin = suspend CallBuilder.(context: ExtrinsicBuildingContext) -> Unit
 
+/** Runs after signing and before submission to the node. Throwing prevents broadcast. */
+fun interface ExtrinsicSubmissionCallbacks {
+
+    suspend fun onBeforeBroadcast(submission: ExtrinsicSubmission)
+}
+
 sealed interface ExtrinsicSubmission {
 
     val hash: String
@@ -93,6 +99,7 @@ interface ExtrinsicService {
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions = SubmissionOptions(),
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
         formExtrinsic: FormExtrinsicWithOrigin
     ): Result<ExtrinsicSubmission>
 
@@ -100,6 +107,7 @@ interface ExtrinsicService {
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions = SubmissionOptions(),
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
         formExtrinsic: FormExtrinsicWithOrigin
     ): Result<Flow<ExtrinsicWatchResult<ExtrinsicStatus>>>
 
@@ -107,6 +115,7 @@ interface ExtrinsicService {
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions = SubmissionOptions(),
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
         formExtrinsic: FormExtrinsicWithOrigin
     ): Result<ExtrinsicExecutionResult>
 

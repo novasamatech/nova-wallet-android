@@ -66,6 +66,7 @@ dependencies {
 
     testImplementation jUnitDep
     testImplementation mockitoDep
+    testImplementation coroutinesTestDep
 
     implementation gsonDep
 

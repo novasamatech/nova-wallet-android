@@ -421,6 +421,7 @@ inline fun <T> EditText.bindTo(
     flow: MutableSharedFlow<T>,
     scope: CoroutineScope,
     moveSelectionToEndOnInsertion: Boolean = false,
+    crossinline renderText: (String) -> Unit = { setText(it) },
     crossinline toT: suspend (String) -> T,
     crossinline fromT: suspend (T) -> String?,
 ) {
@@ -435,7 +436,7 @@ inline fun <T> EditText.bindTo(
             val inputString = fromT(input)
             if (inputString != null && text.toString() != inputString) {
                 removeTextChangedListener(textWatcher)
-                setText(inputString)
+                renderText(inputString)
                 if (moveSelectionToEndOnInsertion) {
                     moveSelectionToTheEnd()
                 }

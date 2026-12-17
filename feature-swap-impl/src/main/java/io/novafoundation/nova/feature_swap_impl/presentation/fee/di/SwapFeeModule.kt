@@ -8,12 +8,9 @@ import dagger.Provides
 import dagger.multibindings.IntoMap
 import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
-import io.novafoundation.nova.common.resources.ResourceManager
-import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
-import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownLoader
+import io.novafoundation.nova.feature_swap_impl.presentation.fee.SwapFeeDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.fee.SwapFeeViewModel
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.AmountFormatter
-import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 
 @Module(includes = [ViewModelModule::class])
 class SwapFeeModule {
@@ -21,20 +18,11 @@ class SwapFeeModule {
     @Provides
     @IntoMap
     @ViewModelKey(SwapFeeViewModel::class)
-    fun provideViewModel(
-        swapInteractor: SwapInteractor,
-        chainRegistry: ChainRegistry,
-        resourceManager: ResourceManager,
-        operationLoader: SwapOperationLoader,
-        amountFormatter: AmountFormatter
+    internal fun provideViewModel(
+        breakdownLoader: SwapBreakdownLoader,
+        formatter: SwapFeeDetailsFormatter,
     ): ViewModel {
-        return SwapFeeViewModel(
-            swapInteractor = swapInteractor,
-            chainRegistry = chainRegistry,
-            resourceManager = resourceManager,
-            operationLoader = operationLoader,
-            amountFormatter = amountFormatter
-        )
+        return SwapFeeViewModel(breakdownLoader = breakdownLoader, formatter = formatter)
     }
 
     @Provides

@@ -16,21 +16,26 @@ import io.novafoundation.nova.feature_account_api.data.model.Fee
 import io.novafoundation.nova.feature_account_api.data.signer.CallExecutionType
 import io.novafoundation.nova.feature_account_api.data.signer.SubmissionHierarchy
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSource
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.TransactionExecution
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.WeightedAssetTransfer
+import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.feature_wallet_api.domain.model.OriginFee
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.transfers.evmErc20.EvmErc20AssetTransfers
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.transfers.evmNative.EvmNativeAssetTransfers
+import io.novafoundation.nova.feature_wallet_impl.domain.RealSendUseCase
 import io.novafoundation.nova.feature_wallet_impl.domain.evm.EvmTransferSubmission
 import io.novafoundation.nova.runtime.ethereum.contract.erc20.Erc20Standard
 import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.ethereum.transaction.builder.RealEvmTransactionBuilder
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.test_shared.whenever
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
@@ -38,7 +43,6 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.verifyNoMoreInteractions
-import org.mockito.Mockito.`when`
 import org.web3j.utils.Numeric
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -54,8 +58,8 @@ class EvmAssetTransfersTest(private val erc20: Boolean) {
     }
 
     private val chain = mock(Chain::class.java).apply {
-        `when`(id).thenReturn("ethereum")
-        `when`(isEthereumBased).thenReturn(true)
+        whenever(id).thenReturn("ethereum")
+        whenever(isEthereumBased).thenReturn(true)
     }
 
     private val sender = mock(MetaAccount::class.java)
@@ -162,11 +166,41 @@ class EvmAssetTransfersTest(private val erc20: Boolean) {
 
     @Test
     fun `ordinary send records history and returns the hash immediately`() = runBlocking {
-        `when`(tracked.submit(signed, transfer, TransferPurpose.STANDARD)).thenReturn(Result.success(submission))
+        whenever(tracked.submit(signed, transfer, TransferPurpose.STANDARD)).thenReturn(Result.success(submission))
 
         assertSame(submission, transfers.performTransfer(transfer, this).getOrThrow())
         verify(tracked).submit(signed, transfer, TransferPurpose.STANDARD)
         verifyNoMoreInteractions(tracked)
+    }
+
+    @Test
+    fun `ordinary wallet send leaves the pending history entry to the EVM tracker`() = runBlocking {
+        val source = mock(AssetSource::class.java)
+        val walletRepository = mock(WalletRepository::class.java)
+        whenever(sources.sourceFor(asset)).thenReturn(source)
+        whenever(source.transfers).thenReturn(transfers)
+        whenever(tracked.submit(signed, transfer, TransferPurpose.STANDARD)).thenReturn(Result.success(submission))
+        val sendUseCase = RealSendUseCase(
+            walletRepository = walletRepository,
+            assetSourceRegistry = sources,
+            evmTransferSubmission = tracked,
+        )
+
+        assertSame(submission, sendUseCase.performOnChainTransfer(transfer, fee, this).getOrThrow())
+        verify(tracked).submit(signed, transfer, TransferPurpose.STANDARD)
+        verifyNoInteractions(walletRepository)
+    }
+
+    @Test
+    fun `a required journal cannot be silently skipped by an EVM transfer`() = runBlocking {
+        val result = transfers.performTransfer(
+            transfer = transfer,
+            coroutineScope = this,
+            submissionCallbacks = { error("No supported journal for this source") },
+        )
+
+        assertTrue(result.exceptionOrNull() is UnsupportedOperationException)
+        verifyNoInteractions(tracked)
     }
 
     @Test
@@ -181,8 +215,8 @@ class EvmAssetTransfersTest(private val erc20: Boolean) {
 
     private suspend fun CoroutineScope.assertGiftSubmission(purpose: TransferPurpose) {
         val inclusion = EvmTransferOutcome.Included(successful = true, fee = BigInteger.TEN, blockHash = "0xba", blockNumber = BigInteger.ONE)
-        `when`(tracked.submit(signed, transfer, purpose)).thenReturn(Result.success(submission))
-        `when`(tracked.awaitInclusion(chain, submission.hash)).thenReturn(Result.success(inclusion))
+        whenever(tracked.submit(signed, transfer, purpose)).thenReturn(Result.success(submission))
+        whenever(tracked.awaitInclusion(chain, submission.hash)).thenReturn(Result.success(inclusion))
 
         val result = transfers.performTransferAndAwaitExecution(transfer, this, purpose).getOrThrow() as TransactionExecution.Ethereum
         assertEquals(submission.hash, result.ethereumTransactionExecution.extrinsicHash)

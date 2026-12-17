@@ -2,12 +2,14 @@ package io.novafoundation.nova.feature_swap_impl.domain.validation
 
 import io.novafoundation.nova.common.utils.atLeastZero
 import io.novafoundation.nova.common.validation.Validation
+import io.novafoundation.nova.common.validation.ValidationStatus
 import io.novafoundation.nova.common.validation.ValidationSystem
 import io.novafoundation.nova.common.validation.ValidationSystemBuilder
 import io.novafoundation.nova.feature_account_api.data.model.amountByExecutingAccount
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapService
 import io.novafoundation.nova.feature_swap_impl.domain.SwapInputReserve
 import io.novafoundation.nova.feature_swap_impl.domain.swap.PriceImpactThresholds
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.swapMaxFeeMargin
 import io.novafoundation.nova.feature_swap_impl.domain.swapMaximum
 import io.novafoundation.nova.feature_swap_impl.domain.validation.utils.SharedQuoteValidationRetriever
@@ -27,13 +29,14 @@ import io.novafoundation.nova.feature_wallet_api.domain.validation.positiveAmoun
 import io.novafoundation.nova.feature_wallet_api.domain.validation.sufficientBalanceConsideringConsumersValidation
 import io.novafoundation.nova.feature_wallet_api.domain.validation.sufficientBalanceGeneric
 
-typealias SwapValidationSystem = ValidationSystem<SwapValidationPayload, SwapValidationFailure>
-typealias SwapValidation = Validation<SwapValidationPayload, SwapValidationFailure>
-typealias SwapValidationSystemBuilder = ValidationSystemBuilder<SwapValidationPayload, SwapValidationFailure>
+typealias SwapValidationSystem = ValidationSystem<SwapPayload, SwapValidationFailure>
+typealias SwapValidation = Validation<SwapPayload, SwapValidationFailure>
+typealias SwapValidationSystemBuilder = ValidationSystemBuilder<SwapPayload, SwapValidationFailure>
 
 fun SwapValidationSystemBuilder.priceImpactValidation(
-    priceImpactThresholds: PriceImpactThresholds
-) = validate(SwapPriceImpactValidation(priceImpactThresholds))
+    priceImpactThresholds: PriceImpactThresholds,
+    acknowledged: Set<SwapValidationFailure> = emptySet(),
+) = validate(SwapPriceImpactValidation(priceImpactThresholds).unlessAcknowledged(acknowledged))
 
 fun SwapValidationSystemBuilder.availableSlippage(
     swapService: SwapService
@@ -44,10 +47,20 @@ fun SwapValidationSystemBuilder.swapFeeSufficientBalance(
 ) = validate(SwapCanPayExtraFeesValidation(assetsValidationContext))
 
 fun SwapValidationSystemBuilder.swapSmallRemainingBalance(
-    assetsValidationContext: AssetsValidationContext
-) = validate(
-    SwapDoNotLooseAssetInDustValidation(assetsValidationContext)
-)
+    assetsValidationContext: AssetsValidationContext,
+    acknowledged: Set<SwapValidationFailure> = emptySet(),
+) = validate(SwapDoNotLooseAssetInDustValidation(assetsValidationContext).unlessAcknowledged(acknowledged))
+
+// Only the two warnings the user can explicitly accept are eligible. A changed amount needs fresh consent.
+private fun SwapValidation.unlessAcknowledged(acknowledged: Set<SwapValidationFailure>): SwapValidation {
+    if (acknowledged.isEmpty()) return this
+    return object : SwapValidation {
+        override suspend fun validate(value: SwapPayload): ValidationStatus<SwapValidationFailure> {
+            val status = this@unlessAcknowledged.validate(value)
+            return if (status is ValidationStatus.NotValid && status.reason in acknowledged) ValidationStatus.Valid() else status
+        }
+    }
+}
 
 internal fun SwapValidationSystemBuilder.sufficientBalanceConsideringConsumersValidation(
     assetsValidationContext: AssetsValidationContext,

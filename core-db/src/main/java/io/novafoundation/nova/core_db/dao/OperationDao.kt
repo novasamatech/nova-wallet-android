@@ -104,6 +104,25 @@ abstract class OperationDao {
     }
 
     @Transaction
+    open suspend fun insertPending(operation: OperationLocal) {
+        val base = operation.base
+        val hash = checkNotNull(base.hash)
+        // A block or indexer update can arrive while the RPC response is still in flight.
+        if (hasNetworkOperation(base.address, base.assetId.chainId, base.assetId.assetId, hash, OperationBaseLocal.Source.APP)) return
+
+        insert(operation)
+    }
+
+    @Query("SELECT EXISTS(SELECT 1 FROM operations WHERE $ID_FILTER AND hash = :hash AND source != :appSource)")
+    protected abstract suspend fun hasNetworkOperation(
+        address: String,
+        chainId: String,
+        chainAssetId: Int,
+        hash: String,
+        appSource: OperationBaseLocal.Source,
+    ): Boolean
+
+    @Transaction
     open suspend fun insertAll(operations: List<OperationLocal>) {
         insertAllInternal(operations)
     }
@@ -392,11 +411,43 @@ abstract class OperationDao {
 
         val oldestTime = operations.minOfOrNull { it.base.time }
         oldestTime?.let {
-            clearOld(accountAddress, chainId, chainAssetId, oldestTime)
+            clearOld(accountAddress, chainId, chainAssetId, oldestTime, OperationBaseLocal.Status.PENDING)
         }
 
         insertAllInternal(operations)
     }
+
+    @Transaction
+    open suspend fun insertFromBlockchain(
+        accountAddress: String,
+        chainId: String,
+        chainAssetId: Int,
+        operations: List<OperationLocal>,
+    ) {
+        val hashes = operations.mapNotNullToSet { it.base.hash }
+        val remoteHashes = findHashesBySource(accountAddress, chainId, chainAssetId, hashes, OperationBaseLocal.Source.REMOTE).toSet()
+        val updates = operations.filter { it.base.hash !in remoteHashes }
+        clearHashesBySource(accountAddress, chainId, chainAssetId, hashes, OperationBaseLocal.Source.APP)
+        insertAllInternal(updates)
+    }
+
+    @Query("SELECT hash FROM operations WHERE $ID_FILTER AND source = :source AND hash IN (:hashes)")
+    protected abstract suspend fun findHashesBySource(
+        address: String,
+        chainId: String,
+        chainAssetId: Int,
+        hashes: Set<String>,
+        source: OperationBaseLocal.Source,
+    ): List<String>
+
+    @Query("DELETE FROM operations WHERE $ID_FILTER AND source = :source AND hash IN (:hashes) AND $KEEP_TRACKED_APP_ROW")
+    protected abstract suspend fun clearHashesBySource(
+        address: String,
+        chainId: String,
+        chainAssetId: Int,
+        hashes: Set<String>,
+        source: OperationBaseLocal.Source,
+    )
 
     @Query("DELETE FROM operations WHERE $ID_FILTER AND source = :source")
     protected abstract suspend fun clearBySource(
@@ -406,12 +457,13 @@ abstract class OperationDao {
         source: OperationBaseLocal.Source
     ): Int
 
-    @Query("DELETE FROM operations WHERE time < :minTime AND $ID_FILTER AND $KEEP_TRACKED_APP_ROW")
+    @Query("DELETE FROM operations WHERE time < :minTime AND status != :pending AND $ID_FILTER AND $KEEP_TRACKED_APP_ROW")
     protected abstract suspend fun clearOld(
         address: String,
         chainId: String,
         chainAssetId: Int,
-        minTime: Long
+        minTime: Long,
+        pending: OperationBaseLocal.Status,
     ): Int
 
     @Query("DELETE FROM operations WHERE $ID_FILTER AND hash in (:hashes) AND $KEEP_TRACKED_APP_ROW")

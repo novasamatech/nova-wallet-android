@@ -1,0 +1,18 @@
+package io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.realtime.substrate
+
+import io.novafoundation.nova.common.data.network.runtime.binding.bindNumber
+import io.novafoundation.nova.common.utils.Modules
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
+import io.novafoundation.nova.runtime.multiNetwork.runtime.repository.assetTxFeePaidEvent
+import io.novafoundation.nova.runtime.multiNetwork.runtime.repository.findEvents
+import io.novasama.substrate_sdk_android.runtime.definitions.types.generics.GenericEvent
+
+/** A custom fee is exchanged before the trade and its unused portion can be exchanged back afterwards. */
+fun List<GenericEvent.Instance>.assetConversionSwapAmounts(
+    hasAssetFee: Boolean = assetTxFeePaidEvent() != null,
+): Pair<Balance, Balance>? {
+    val swaps = findEvents(Modules.ASSET_CONVERSION, "SwapExecuted")
+    val trade = if (hasAssetFee) swaps.getOrNull(1) else swaps.singleOrNull()
+    val (_, _, amountIn, amountOut) = trade?.arguments ?: return null
+    return bindNumber(amountIn) to bindNumber(amountOut)
+}

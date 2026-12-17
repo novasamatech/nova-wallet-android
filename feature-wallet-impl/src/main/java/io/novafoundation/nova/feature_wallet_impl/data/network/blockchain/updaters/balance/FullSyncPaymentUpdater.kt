@@ -88,14 +88,14 @@ internal class FullSyncPaymentUpdater(
                             local.withSeparateTransferId(index)
                         }
 
-                    operationDao.insertAll(localOperations)
+                    operationDao.insertFromBlockchain(chain.addressOf(accountId), chain.id, chainAsset.id, localOperations)
                 }.onFailure {
                     Log.e(LOG_TAG, "Failed to retrieve transactions from block (${chain.name}.${chainAsset.symbol})", it)
                 }
 
             is BalanceSyncUpdate.CauseFetched -> {
                 val local = createOperationLocal(chainAsset, balanceSyncUpdate.cause, accountId)
-                operationDao.insert(local)
+                operationDao.insertFromBlockchain(chain.addressOf(accountId), chain.id, chainAsset.id, listOf(local))
             }
 
             BalanceSyncUpdate.NoCause -> {}

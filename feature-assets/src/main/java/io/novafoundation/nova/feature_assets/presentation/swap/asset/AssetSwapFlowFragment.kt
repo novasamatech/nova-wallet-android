@@ -121,7 +121,7 @@ class AssetSwapFlowFragment : BaseBottomSheetFragment<AssetSwapFlowViewModel, Fr
 
     private fun tokenClicked(row: SwapTokenRow) {
         finishSearch()
-        viewModel.rowClicked(row)
+        viewModel.select(row.id)
     }
 
     private fun chipClicked(chip: SwapNetworkChip) {

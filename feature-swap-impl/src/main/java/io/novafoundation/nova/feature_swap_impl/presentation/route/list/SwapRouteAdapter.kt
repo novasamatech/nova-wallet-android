@@ -1,11 +1,17 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.route.list
 
 import android.view.View
+import androidx.core.text.buildSpannedString
+import io.novafoundation.nova.common.utils.appendEnd
+import io.novafoundation.nova.common.utils.appendSpace
+import io.novafoundation.nova.common.utils.drawableSpan
+import io.novafoundation.nova.common.utils.getDrawableCompat
 import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
 import io.novafoundation.nova.common.list.BaseListAdapter
 import io.novafoundation.nova.common.list.BaseViewHolder
 import io.novafoundation.nova.common.utils.inflater
+import io.novafoundation.nova.common.utils.setTextOrHide
 import io.novafoundation.nova.common.view.shape.getRoundedCornerDrawable
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.databinding.ItemRouteSwapBinding
@@ -48,11 +54,23 @@ sealed class SwapRouteViewHolder(itemView: View) : BaseViewHolder(itemView) {
 
 class SwapRouteTransferViewHolder(private val binder: ItemRouteTransferBinding) : SwapRouteViewHolder(binder.root) {
 
+    private val arrow = itemView.context.getDrawableCompat(R.drawable.ic_arrow_right).mutate().apply {
+        setBounds(0, 0, intrinsicWidth, intrinsicHeight)
+        setTint(itemView.context.getColor(R.color.icon_secondary))
+    }
+
     fun bind(model: SwapRouteItemModel.Transfer) = with(binder) {
         itemRouteTransferAmount.setModel(model.amount)
-        itemRouteTransferFee.text = model.fee
-        itemRouteTransferFrom.text = model.originChainName
-        itemRouteTransferTo.text = model.destinationChainName
+        itemRouteTransferFee.setTextOrHide(model.detail)
+        itemRouteTransferFee.contentDescription = model.fullRecipient ?: model.detail
+        itemRouteTransferRoute.text = buildSpannedString {
+            append(model.originChainName)
+            appendSpace()
+            appendEnd(drawableSpan(arrow))
+            appendSpace()
+            append(model.destinationChainName)
+        }
+        itemRouteTransferRoute.contentDescription = root.context.getString(R.string.swap_history_pair, model.originChainName, model.destinationChainName)
     }
 
     override fun unbind() {}
@@ -61,9 +79,10 @@ class SwapRouteTransferViewHolder(private val binder: ItemRouteTransferBinding) 
 class SwapRouteSwapViewHolder(private val binder: ItemRouteSwapBinding) : SwapRouteViewHolder(binder.root) {
 
     fun bind(model: SwapRouteItemModel.Swap) = with(binder) {
+        itemRouteSwapTitle.text = model.title
         itemRouteSwapAmountFrom.setModel(model.amountFrom)
         itemRouteSwapAmountTo.setModel(model.amountTo)
-        itemRouteSwapFee.text = model.fee
+        itemRouteSwapFee.setTextOrHide(model.detail)
         itemRouteSwapChain.text = model.chain
     }
 

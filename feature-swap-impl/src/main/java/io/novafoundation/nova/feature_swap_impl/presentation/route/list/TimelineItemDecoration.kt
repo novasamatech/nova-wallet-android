@@ -2,7 +2,6 @@ package io.novafoundation.nova.feature_swap_impl.presentation.route.list
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Rect
 import android.view.View
@@ -24,7 +23,6 @@ class TimelineItemDecoration(
         color = ContextCompat.getColor(context, R.color.timeline_line_color)
         strokeWidth = 1.dpF
         style = Paint.Style.STROKE
-        pathEffect = DashPathEffect(floatArrayOf(4.dpF, 4.dpF), 0f)
     }
 
     private val circlePaint = Paint().apply {
@@ -34,18 +32,19 @@ class TimelineItemDecoration(
 
     private val textPaint = createTextPaint()
 
-    private val circleRadius = 10.dp
+    private val circleRadius = 12.dp
 
     private val itemTopMargin = 12.dp
 
-    private val lineHorizontalMargin = 18.dp
+    private val lineHorizontalMargin = 16.dp
 
     private val lineToCircleMargin = 4.dp
 
-    private val itemStartMargin = (lineHorizontalMargin + circleRadius) * 2
+    private val itemStartMargin = lineHorizontalMargin + circleRadius * 2 + 12.dp
+
     private val itemEndMargin = 16.dp
 
-    private val circleTopMargin = 10.dp
+    private val circleTopMargin = 14.dp
 
     override fun onDraw(canvas: Canvas, parent: RecyclerView, state: RecyclerView.State) {
         val childCount = parent.childCount
@@ -54,12 +53,15 @@ class TimelineItemDecoration(
             val viewHolder = parent.getChildViewHolder(child)
             if (!shouldDecorate(viewHolder)) continue
 
+            val adapter = viewHolder.bindingAdapter ?: continue
             val position = viewHolder.bindingAdapterPosition
+            if (position == RecyclerView.NO_POSITION) continue
+
             val centerX = lineHorizontalMargin + circleRadius.toFloat()
 
             val circleCenterY = (child.top + circleTopMargin + circleRadius).toFloat()
 
-            if (position < viewHolder.bindingAdapter!!.itemCount - 1) {
+            if (position < adapter.itemCount - 1) {
                 val childSpaceEndY = child.bottom + itemTopMargin
                 val nextCircleTopY = childSpaceEndY + circleTopMargin
 

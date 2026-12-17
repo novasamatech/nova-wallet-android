@@ -194,7 +194,7 @@ class WalletRepositoryImpl(
     }
 
     override suspend fun insertPendingTransfer(hash: String, assetTransfer: AssetTransfer, fee: SubmissionFee) {
-        operationDao.insert(createAppOperation(hash, assetTransfer, fee, trackEvm = false))
+        operationDao.insertPending(createAppOperation(hash, assetTransfer, fee, trackEvm = false))
     }
 
     override suspend fun confirmedEvmNonce(chainId: ChainId, sender: String): BigInteger {
