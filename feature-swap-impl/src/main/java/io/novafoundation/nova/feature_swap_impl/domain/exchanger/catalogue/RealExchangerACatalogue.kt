@@ -17,7 +17,13 @@ class RealExchangerACatalogue(
                 for (receive in receiveAssets) {
                     if (pay.chainAsset.fullId == receive.chainAsset.fullId) continue
 
-                    add(ExchangerASwapPair(assetIn = pay.chainAsset, assetOut = receive.chainAsset))
+                    val pair = ExchangerASwapPair(
+                        assetIn = pay.chainAsset,
+                        assetOut = receive.chainAsset,
+                        remoteAssetInId = pay.remoteAssetId,
+                        remoteAssetOutId = receive.remoteAssetId,
+                    )
+                    add(pair)
                 }
             }
         }

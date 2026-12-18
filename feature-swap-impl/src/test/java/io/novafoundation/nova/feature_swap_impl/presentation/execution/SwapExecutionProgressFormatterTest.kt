@@ -706,7 +706,7 @@ class SwapExecutionProgressFormatterTest {
         val external = SwapRouteEdgePayload(
             assetIn = depositAsset,
             assetOut = receiveAsset,
-            exchangeType = SwapExchangeType.EXCHANGER_A,
+            exchange = SwapRouteEdgePayload.Exchange.ExchangerA(payAssetId = 31, receiveAssetId = 47),
             pool = null,
             quotedAmount = BigInteger.TEN,
             quote = BigInteger.ONE,
@@ -718,7 +718,7 @@ class SwapExecutionProgressFormatterTest {
                 SwapRouteEdgePayload(
                     assetIn = sourceAsset,
                     assetOut = depositAsset,
-                    exchangeType = SwapExchangeType.HYDRATION,
+                    exchange = SwapRouteEdgePayload.Exchange.OnChain(SwapExchangeType.HYDRATION),
                     pool = null,
                     quotedAmount = BigInteger.TEN,
                     quote = BigInteger.TEN,

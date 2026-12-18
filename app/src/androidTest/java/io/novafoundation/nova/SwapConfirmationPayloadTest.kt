@@ -131,7 +131,11 @@ class SwapConfirmationPayloadTest {
             SwapRouteEdgePayload(
                 assetIn = operation.quote.assetIn,
                 assetOut = operation.quote.assetOut,
-                exchangeType = type,
+                exchange = if (type == SwapExchangeType.EXCHANGER_A) {
+                    SwapRouteEdgePayload.Exchange.ExchangerA(payAssetId = 31, receiveAssetId = 47)
+                } else {
+                    SwapRouteEdgePayload.Exchange.OnChain(type)
+                },
                 pool = null,
                 quotedAmount = operation.quote.amountIn,
                 quote = operation.quote.amountOut,
@@ -151,6 +155,7 @@ class SwapConfirmationPayloadTest {
         assertEquals(expected.quote.amountOut, actual.quote.amountOut)
         assertEquals(expected.quote.requestedAmount, actual.quote.requestedAmount)
         assertEquals(expected.quote.direction, actual.quote.direction)
+        assertEquals(expected.quote.route.single().exchange, actual.quote.route.single().exchange)
         assertEquals(expected.quote.route.single().exchangeType, actual.quote.route.single().exchangeType)
         assertEquals(expected.quote.route.single().assetIn.fullChainAssetId, actual.quote.route.single().assetIn.fullChainAssetId)
         assertEquals(expected.quote.route.single().assetOut.fullChainAssetId, actual.quote.route.single().assetOut.fullChainAssetId)

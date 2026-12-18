@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.common.state
 
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerAGraphEdge
 import io.novafoundation.nova.common.utils.Fraction.Companion.fractions
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency.Asset.Companion.toFeePaymentCurrency
@@ -11,6 +12,7 @@ import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationFeeDisplayData
 import io.novafoundation.nova.feature_swap_api.domain.model.FeeWithLabel
 import io.novafoundation.nova.feature_swap_api.domain.model.SubmissionFeeWithLabel
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionEstimate
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
@@ -72,7 +74,7 @@ class SwapOperationPayloadMapper @Inject constructor(
                     SwapRouteEdgePayload(
                         assetIn = it.edge.from.toAssetPayload(),
                         assetOut = it.edge.to.toAssetPayload(),
-                        exchangeType = it.edge.exchangeType,
+                        exchange = it.edge.toExchangePayload(),
                         pool = it.edge.poolId?.identifier,
                         quotedAmount = it.quotedAmount,
                         quote = it.quote,
@@ -101,6 +103,9 @@ class SwapOperationPayloadMapper @Inject constructor(
         val route = swapService.resolveRoute(snapshot.routeIds(), scope)
         val direction = snapshot.direction.mapFromModel()
         val quotedEdges = route.zip(snapshot.route) { edge, saved ->
+            require(edge.toExchangePayload() == saved.exchange) {
+                "Reviewed exchange asset IDs changed"
+            }
             val time = saved.executionTime?.let { it.minMillis.milliseconds..it.maxMillis.milliseconds }
             QuotedEdge(
                 quotedAmount = saved.quotedAmount,
@@ -150,6 +155,11 @@ class SwapOperationPayloadMapper @Inject constructor(
             route = route.map { it.routeId() }
         )
         return SwapState(quote, fee, payload.slippage.fractions, payload.dustCheckFee.toDomain())
+    }
+
+    private fun SwapGraphEdge.toExchangePayload(): SwapRouteEdgePayload.Exchange = when (this) {
+        is ExchangerAGraphEdge -> SwapRouteEdgePayload.Exchange.ExchangerA(payAssetId = pair.remoteAssetInId, receiveAssetId = pair.remoteAssetOutId)
+        else -> SwapRouteEdgePayload.Exchange.OnChain(exchangeType)
     }
 
     private fun SwapDustCheckFee.toPayload(): SwapDustCheckFeePayload = when (this) {

@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerASwapPair
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.data.storage.DebugSettings
 import io.novafoundation.nova.test_shared.eq
@@ -65,6 +66,20 @@ class ExchangerAQuoteRepositoryTest {
         val quote = repository.quote(args()) as ExchangerAQuoteResult.Quote
 
         assertEquals(ChangeNowSimulation.REFUNDED, quote.simulation)
+    }
+
+    @Test
+    fun `both quote directions send catalogue IDs and price network fees in local assets`() = runBlocking {
+        val pair = ExchangerASwapPair(assetIn = assetIn, assetOut = assetOut, remoteAssetInId = 31, remoteAssetOutId = 47)
+        for (direction in SwapDirection.values()) {
+            val args = args(direction = direction).copy(pair = pair)
+            val request = mapExchangerAQuoteRequest(args, amountConstraints)
+            assertEquals(31, request.from.assetId)
+            assertEquals(47, request.to.assetId)
+            val quote = mapExchangerAQuote(remote(), args) as ExchangerAQuoteResult.Quote
+            assertSame(assetIn, quote.depositFee?.chainAsset)
+            assertSame(assetOut, quote.withdrawalFee?.chainAsset)
+        }
     }
 
     @Test
@@ -148,7 +163,7 @@ class ExchangerAQuoteRepositoryTest {
 
     @Test
     fun `same asset request is rejected before HTTP`() = runBlocking {
-        val args = args().let { it.copy(assetOut = it.assetIn) }
+        val args = args().let { it.copy(pair = it.pair.copy(assetOut = it.pair.assetIn)) }
 
         assertTrue(runCatching { repository.quote(args) }.exceptionOrNull() is IllegalArgumentException)
         verifyNoInteractions(source)
@@ -278,8 +293,7 @@ class ExchangerAQuoteRepositoryTest {
     private fun args(amount: String = "100", direction: SwapDirection = SwapDirection.SPECIFIED_IN): ExchangerAQuoteArgs {
         val specifiedAsset = if (direction == SwapDirection.SPECIFIED_IN) assetIn else assetOut
         return ExchangerAQuoteArgs(
-            assetIn = assetIn,
-            assetOut = assetOut,
+            pair = ExchangerASwapPair(assetIn = assetIn, assetOut = assetOut, remoteAssetInId = assetIn.id, remoteAssetOutId = assetOut.id),
             amount = specifiedAsset.planksFromAmount(amount.toBigDecimal()),
             swapDirection = direction
         )

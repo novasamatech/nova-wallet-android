@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerAGraphEdge
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.di.scope.FeatureScope
 import io.novafoundation.nova.common.utils.formatting.toStripTrailingZerosString
@@ -137,6 +138,9 @@ class ExchangerAOrderRepository @Inject constructor(
         refundAddress: String,
         payoutAddress: String,
     ): ExternalSwapOrder {
+        val edge = quote.quotedPath.path.single().edge
+        check(edge is ExchangerAGraphEdge)
+        val pair = edge.pair
         val attempt = ExchangerAOrderLocal(
             metaId = key.metaAccountId,
             orderAttemptId = key.attemptId.value,
@@ -144,6 +148,8 @@ class ExchangerAOrderRepository @Inject constructor(
             payAssetId = quote.assetIn.id,
             receiveChainId = quote.assetOut.chainId,
             receiveAssetId = quote.assetOut.id,
+            exchangerPayAssetId = pair.remoteAssetInId,
+            exchangerReceiveAssetId = pair.remoteAssetOutId,
             payAmount = formatExchangerARequestAmount(quote.amountIn, amountConstraints),
             estimatedReceiveAmount = quote.amountOut.decimalAmount.toStripTrailingZerosString(),
             refundAddress = refundAddress,
@@ -309,8 +315,8 @@ class ExchangerAOrderRepository @Inject constructor(
         checkNotNull(orderDao.find(key.metaAccountId, key.attemptId.value)) { "External swap attempt no longer exists" }
 
     private fun ExchangerAOrderLocal.toRequest() = ExchangerAOrderRequest(
-        from = ExchangerAAssetReference(payChainId, payAssetId),
-        to = ExchangerAAssetReference(receiveChainId, receiveAssetId),
+        from = ExchangerAAssetReference(chainId = payChainId, assetId = exchangerPayAssetId),
+        to = ExchangerAAssetReference(chainId = receiveChainId, assetId = exchangerReceiveAssetId),
         payAmount = payAmount,
         payoutAddress = payoutAddress,
         refundAddress = refundAddress,

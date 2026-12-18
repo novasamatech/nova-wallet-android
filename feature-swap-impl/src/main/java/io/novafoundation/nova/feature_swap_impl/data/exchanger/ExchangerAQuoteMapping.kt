@@ -15,8 +15,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
 internal fun mapExchangerAQuoteRequest(args: ExchangerAQuoteArgs, amountConstraints: ExchangerAAmountConstraints): ExchangerAQuoteRequest {
-    val assetIn = args.assetIn
-    val assetOut = args.assetOut
+    val assetIn = args.pair.assetIn
+    val assetOut = args.pair.assetOut
     require(assetIn.fullId != assetOut.fullId) { "Exchanger A requires different assets" }
 
     val specifiedAsset = when (args.swapDirection) {
@@ -25,8 +25,8 @@ internal fun mapExchangerAQuoteRequest(args: ExchangerAQuoteArgs, amountConstrai
     }
     val amountString = formatExchangerARequestAmount(specifiedAsset.withAmount(args.amount), amountConstraints)
 
-    val from = ExchangerAAssetReference(assetIn.chainId, assetIn.id)
-    val to = ExchangerAAssetReference(assetOut.chainId, assetOut.id)
+    val from = ExchangerAAssetReference(chainId = assetIn.chainId, assetId = args.pair.remoteAssetInId)
+    val to = ExchangerAAssetReference(chainId = assetOut.chainId, assetId = args.pair.remoteAssetOutId)
     return when (args.swapDirection) {
         SwapDirection.SPECIFIED_IN -> ExchangerAQuoteRequest.pay(from, to, amountString)
         SwapDirection.SPECIFIED_OUT -> ExchangerAQuoteRequest.receive(from, to, amountString)
@@ -38,7 +38,7 @@ internal fun mapExchangerAQuote(
     args: ExchangerAQuoteArgs,
     simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
 ): ExchangerAQuoteResult {
-    val limits = mapLimits(remote.limits, args.assetIn)
+    val limits = mapLimits(remote.limits, args.pair.assetIn)
     return when (remote.kind) {
         "quote" -> mapQuote(remote, args, limits, simulation)
         "out_of_range" -> ExchangerAQuoteResult.OutOfRange(args, limits, mapLimitReason(remote.reason))
@@ -52,8 +52,8 @@ private fun mapQuote(
     limits: ExchangerAPayLimits,
     simulation: ChangeNowSimulation,
 ): ExchangerAQuoteResult.Quote {
-    val assetIn = args.assetIn
-    val assetOut = args.assetOut
+    val assetIn = args.pair.assetIn
+    val assetOut = args.pair.assetOut
     val amountIn = parseExchangerAAmount(remote.payAmount, assetIn, "payAmount", allowZero = false)
     val amountOut = parseExchangerAAmount(remote.receiveAmount, assetOut, "receiveAmount", allowZero = false)
     if (args.swapDirection == SwapDirection.SPECIFIED_IN && amountIn != args.amount) invalidQuote("payAmount")

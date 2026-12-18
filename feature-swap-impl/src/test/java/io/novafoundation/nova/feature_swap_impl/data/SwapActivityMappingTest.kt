@@ -158,6 +158,8 @@ class SwapActivityMappingTest {
             payAssetId = 0,
             receiveChainId = "chain",
             receiveAssetId = 0,
+            exchangerPayAssetId = 0,
+            exchangerReceiveAssetId = 0,
             payAmount = "1",
             estimatedReceiveAmount = "1",
             payoutAddress = "payout",

@@ -48,6 +48,7 @@ class ExchangerAOrderDaoTest {
         val gson = Gson()
         val swapConverters = SwapConverters(gson)
         db = Room.databaseBuilder(context, AppDatabase::class.java, name)
+            .addMigrations(*AppDatabase.migrations)
             .addTypeConverter(swapConverters)
             .build()
     }
@@ -99,6 +100,8 @@ class ExchangerAOrderDaoTest {
         val pending = attempt(owner)
         assertTrue(dao.insertIfAbsent(pending))
         val signedOrder = pending.copy(
+            payAssetId = -863964170,
+            receiveAssetId = -1927834709,
             created = readyOrder().copy(encryptedOrderKey = "encrypted-order-key"),
             reviewedDeposit = reviewedDeposit(),
             submission = Submission(Submission.State.BROADCASTING, "signer", 2, "signed-hash"),
@@ -123,16 +126,30 @@ class ExchangerAOrderDaoTest {
                    payAmount, estimatedReceiveAmount, payoutAddress, refundAddress, created_orderId, created_pollAfterSeconds,
                    created_depositAddress, created_payAmount, created_receiveAmount,
                    submission_state, submission_signingOwner, submission_attempt, submission_transactionHash)
-                   VALUES (1, 'review', 'asset-hub', 1, 'bittensor', 0, '1.5', '0.012', 'recipient', 'refund',
+                   VALUES (1, 'review', 'asset-hub', 17, 'ethereum', 93, '1.5', '0.012', 'recipient', 'refund',
                    'provider-id', 10, 'deposit-address', '1.5', '0.012', 'SUBMITTED', 'signer', 1, 'signed-hash')"""
+            )
+            oldDb.execSQL(
+                """INSERT INTO swaps(metaId, id, amountIn, estimatedAmountOut, requestedAmount, specifiedIn, slippage, confirmedFees)
+                   VALUES (1, 'swap', '1.5', '0.012', '1.5', 1, 0.01, '[]')"""
+            )
+            oldDb.execSQL("INSERT INTO swap_steps(swapId, id, position, type, route) VALUES ('swap', 'step', 0, 'EXCHANGER_A', '[]')")
+            oldDb.execSQL(
+                """INSERT INTO swap_exchanger_a_order_links(metaId, orderAttemptId, swapId, stepId, attemptIndex)
+                   VALUES (1, 'review', 'swap', 'step', 0)"""
             )
         }
 
         open()
+        assertEquals("step", db.swapDao().findOrderLink(1L, "review")?.stepId)
         val order = requireNotNull(dao.find(1L, "review"))
         val created = requireNotNull(order.created)
         assertEquals(readyOrder(), created)
         assertNull(created.encryptedOrderKey)
+        assertEquals(17, order.payAssetId)
+        assertEquals(93, order.receiveAssetId)
+        assertEquals(17, order.exchangerPayAssetId)
+        assertEquals(93, order.exchangerReceiveAssetId)
         assertEquals("signed-hash", order.submission?.transactionHash)
         assertEquals(Submission.State.SUBMITTED, order.submission?.state)
     }
@@ -380,6 +397,8 @@ class ExchangerAOrderDaoTest {
         payAssetId = 1,
         receiveChainId = "bittensor",
         receiveAssetId = 0,
+        exchangerPayAssetId = 1,
+        exchangerReceiveAssetId = 0,
         payAmount = "1.5",
         estimatedReceiveAmount = "0.012",
         payoutAddress = "recipient",

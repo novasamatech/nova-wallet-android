@@ -49,8 +49,8 @@ internal fun ExchangerAOrderWithStatus.toExecution(): ExternalSwapExecution? {
 
     return ExternalSwapExecution(
         orderId = created.orderId,
-        payAsset = FullChainAssetId(order.payChainId, order.payAssetId),
-        receiveAsset = FullChainAssetId(order.receiveChainId, order.receiveAssetId),
+        payAsset = FullChainAssetId(chainId = order.payChainId, assetId = order.payAssetId),
+        receiveAsset = FullChainAssetId(chainId = order.receiveChainId, assetId = order.receiveAssetId),
         payAmount = order.payAmount.toBigDecimal(),
         expectedReceiveAmount = expectedReceive,
         actualPayAmount = status?.actualPayAmount?.toBigDecimal(),

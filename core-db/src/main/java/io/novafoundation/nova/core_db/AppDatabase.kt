@@ -6,6 +6,7 @@ import io.novafoundation.nova.core_db.model.SwapLocal
 import io.novafoundation.nova.core_db.model.SwapStepLocal
 import io.novafoundation.nova.core_db.model.SwapExchangerAOrderLinkLocal
 import androidx.room.AutoMigration
+import io.novafoundation.nova.core_db.migrations.AddExchangerAAssetIds_81_82
 import io.novafoundation.nova.core_db.migrations.RenameExchangerAOrderAttemptId
 import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
@@ -189,7 +190,7 @@ import io.novafoundation.nova.core_db.model.operation.SwapTypeLocal
 import io.novafoundation.nova.core_db.model.operation.TransferTypeLocal
 
 @Database(
-    version = 81,
+    version = 82,
     autoMigrations = [
         AutoMigration(from = 75, to = 76),
         AutoMigration(from = 76, to = 77),
@@ -352,6 +353,7 @@ abstract class AppDatabase : RoomDatabase() {
             AddFieldsToContributions,
             AddAnalyticsEvents_73_74,
             PerWalletTokenState_74_75,
+            AddExchangerAAssetIds_81_82,
         )
 
         @Synchronized
