@@ -25,8 +25,8 @@ sealed class ExchangerAQuoteResult {
         val amountIn: ChainAssetWithAmount,
         val amountOut: ChainAssetWithAmount,
         // Provider fees are already included in amountOut. The wallet's deposit transaction fee is separate.
-        val depositFee: ChainAssetWithAmount?,
-        val withdrawalFee: ChainAssetWithAmount?,
+        val depositFee: ExchangerANetworkFee?,
+        val withdrawalFee: ExchangerANetworkFee?,
         val executionTime: ClosedRange<Duration>?,
         val warning: String?,
         val simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,

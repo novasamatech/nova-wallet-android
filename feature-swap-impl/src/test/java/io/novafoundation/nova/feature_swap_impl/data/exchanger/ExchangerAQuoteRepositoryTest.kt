@@ -16,6 +16,7 @@ import io.novafoundation.nova.feature_wallet_api.domain.model.planksFromAmount
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.test_shared.any
 import java.io.IOException
+import java.math.BigDecimal
 import java.math.BigInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -95,9 +96,9 @@ class ExchangerAQuoteRepositoryTest {
         assertEquals(BigInteger("100000000"), result.amountIn.amount)
         assertEquals(BigInteger("42113900"), result.amountOut.amount)
         assertSame(assetIn, result.depositFee?.chainAsset)
-        assertEquals(BigInteger("1700"), result.depositFee?.amount)
+        assertEquals(BigDecimal("0.0017"), result.depositFee?.decimalAmount)
         assertSame(assetOut, result.withdrawalFee?.chainAsset)
-        assertEquals(BigInteger("60000"), result.withdrawalFee?.amount)
+        assertEquals(BigDecimal("0.00006"), result.withdrawalFee?.decimalAmount)
         assertEquals(10.minutes..60.minutes, result.executionTime)
         assertEquals(BigInteger("1000000"), result.limits.min)
         assertNull(result.limits.max)
@@ -176,7 +177,7 @@ class ExchangerAQuoteRepositoryTest {
         val result = mapExchangerAQuote(remote(json), args()) as ExchangerAQuoteResult.Quote
 
         assertNull(result.depositFee)
-        assertEquals(BigInteger.ZERO, result.withdrawalFee?.amount)
+        assertEquals(BigDecimal.ZERO, result.withdrawalFee?.decimalAmount)
         assertNull(result.executionTime)
     }
 
@@ -263,10 +264,34 @@ class ExchangerAQuoteRepositoryTest {
     }
 
     @Test
+    fun `provider fees can contain fractions of the smallest token unit in both directions`() {
+        val json = QUOTE.replace("0.0017", "0.0000001").replace("0.00006", "0.000000000123456789")
+        for (direction in SwapDirection.values()) {
+            val quote = mapExchangerAQuote(remote(json), args(direction = direction)) as ExchangerAQuoteResult.Quote
+
+            assertEquals(BigDecimal("0.0000001"), quote.depositFee?.decimalAmount)
+            assertEquals(BigDecimal("0.000000000123456789"), quote.withdrawalFee?.decimalAmount)
+            assertEquals(BigInteger("100000000"), quote.amountIn.amount)
+            assertEquals(BigInteger("42113900"), quote.amountOut.amount)
+        }
+    }
+
+    @Test
+    fun `payment and limits still require whole on-chain units`() {
+        assertInvalid(
+            QUOTE.replace("\"payAmount\":\"100\"", "\"payAmount\":\"100.0000001\""),
+            QUOTE.replace("\"minPayAmount\":\"1\"", "\"minPayAmount\":\"1.0000001\""),
+            QUOTE.replace("\"maxPayAmount\":null", "\"maxPayAmount\":\"101.0000001\"")
+        )
+    }
+
+    @Test
     fun `invalid fees and time ranges are rejected`() {
         assertInvalid(
             QUOTE.replace("0.0017", "-1"),
-            QUOTE.replace("0.0017", "0.0000001"),
+            QUOTE.replace("0.0017", "NaN"),
+            QUOTE.replace("0.00006", "-0.0000000001"),
+            QUOTE.replace("0.00006", ""),
             QUOTE.replace("""{"min":10,"max":60}""", """{"min":-1,"max":60}"""),
             QUOTE.replace("""{"min":10,"max":60}""", """{"min":60,"max":10}""")
         )

@@ -1,6 +1,8 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
+import io.novafoundation.nova.common.utils.isNegative
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerANetworkFee
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAQuoteArgs
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
@@ -89,8 +91,12 @@ private fun mapLimitReason(reason: String?): ExchangerAQuoteResult.OutOfRange.Re
     }
 }
 
-private fun mapOptionalFee(raw: String?, asset: Chain.Asset, field: String): ChainAssetWithAmount? {
-    return raw?.let { ChainAssetWithAmount(asset, parseExchangerAAmount(it, asset, field, allowZero = true)) }
+private fun mapOptionalFee(raw: String?, asset: Chain.Asset, field: String): ExchangerANetworkFee? {
+    if (raw == null) return null
+    val amount = raw.toBigDecimalOrNull() ?: invalidQuote(field)
+    if (amount.isNegative) invalidQuote(field)
+
+    return ExchangerANetworkFee(chainAsset = asset, decimalAmount = amount)
 }
 
 private fun mapExecutionTime(remote: ExchangerADurationRemote): ClosedRange<Duration> {
