@@ -30,7 +30,9 @@ import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBot
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapContinuationObserver
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryInteractor
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.PriceImpactFormatter
@@ -86,10 +88,12 @@ class SwapMainSettingsModule {
     @Provides
     @IntoMap
     @ViewModelKey(SwapMainSettingsViewModel::class)
-    fun provideViewModel(
+    internal fun provideViewModel(
         swapRouter: SwapRouter,
         swapInteractor: SwapInteractor,
         swapHistoryInteractor: SwapHistoryInteractor,
+        swapContinuationObserver: SwapContinuationObserver,
+        swapRecordAssetsFormatter: SwapRecordAssetsFormatter,
         resourceManager: ResourceManager,
         swapSettingsState: SwapSettingsState,
         debugSettings: DebugSettings,
@@ -128,6 +132,8 @@ class SwapMainSettingsModule {
             swapRouter = swapRouter,
             swapInteractor = swapInteractor,
             swapHistoryInteractor = swapHistoryInteractor,
+            swapContinuationObserver = swapContinuationObserver,
+            swapRecordAssetsFormatter = swapRecordAssetsFormatter,
             swapSettingsState = swapSettingsState,
             debugSettings = debugSettings,
             selectionInteractor = selectionInteractor,

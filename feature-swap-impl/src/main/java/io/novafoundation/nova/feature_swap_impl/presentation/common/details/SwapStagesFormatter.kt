@@ -34,7 +34,7 @@ internal class SwapStagesFormatter @Inject constructor(
             Status.FAILED -> {
                 // An order can fail before ChangeNOW reports a deposit.
                 val payment = if (order.hasProviderDeposit) deposited else deposit.copy(status = SwapStageStatus.UNKNOWN)
-                listOf(payment, confirmation.copy(status = SwapStageStatus.UNKNOWN), failed(order))
+                listOf(payment, confirmation.copy(status = SwapStageStatus.UNKNOWN), failed())
             }
             Status.EXPIRED -> {
                 val reason = if (order.hasProviderDeposit || order.signedHash != null) null else resourceManager.getString(R.string.swap_stage_expired)
@@ -72,10 +72,9 @@ internal class SwapStagesFormatter @Inject constructor(
         subtitle = resourceManager.getString(R.string.swap_stage_verifying),
     )
 
-    private fun failed(order: ExternalSwapExecution) = SwapStageModel(
+    private fun failed() = SwapStageModel(
         title = resourceManager.getString(R.string.common_failed),
         status = SwapStageStatus.FAILED,
-        subtitle = resourceManager.getString(R.string.swap_stage_exchange_id, order.orderId),
     )
 
     private fun refunded(order: ExternalSwapExecution, refund: String?) = SwapStageModel(

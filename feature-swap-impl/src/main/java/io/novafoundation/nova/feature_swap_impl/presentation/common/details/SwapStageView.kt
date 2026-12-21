@@ -9,7 +9,10 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.annotation.ColorRes
 import androidx.annotation.DrawableRes
+import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
+import androidx.core.view.updatePadding
 import io.novafoundation.nova.common.utils.dp
 import io.novafoundation.nova.common.utils.inflater
 import io.novafoundation.nova.common.utils.setBackgroundTintRes
@@ -20,7 +23,7 @@ import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.databinding.ItemSwapTimelineStageBinding
 import java.text.NumberFormat
 
-internal class SwapStageView(context: Context) : FrameLayout(context) {
+internal class SwapStageView(context: Context, private val compact: Boolean = false) : FrameLayout(context) {
 
     private val binder = ItemSwapTimelineStageBinding.inflate(inflater(), this, true)
 
@@ -36,14 +39,35 @@ internal class SwapStageView(context: Context) : FrameLayout(context) {
         layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         isFocusable = true
+        if (compact) {
+            binder.root.minimumHeight = 44.dp
+            binder.root.updatePadding(top = 8.dp, bottom = 8.dp)
+            binder.swapStageIndicator.updateLayoutParams<ConstraintLayout.LayoutParams> {
+                width = 16.dp
+                height = 16.dp
+                startToStart = ConstraintLayout.LayoutParams.UNSET
+                endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+            }
+            binder.swapStageText.updateLayoutParams<ConstraintLayout.LayoutParams> {
+                marginStart = 0
+                marginEnd = 8.dp
+                startToEnd = ConstraintLayout.LayoutParams.UNSET
+                endToEnd = ConstraintLayout.LayoutParams.UNSET
+                startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+                endToStart = binder.swapStageIndicator.id
+            }
+            binder.swapStageTitle.setTextAppearance(R.style.TextAppearance_NovaFoundation_Regular_Footnote_Primary)
+        }
     }
 
-    fun setModel(model: SwapStageModel, index: Int) {
+    fun setModel(model: SwapStageModel, index: Int, time: String? = null) {
         status = model.status
         binder.swapStageTitle.text = model.title
+        binder.swapStageTime.setTextOrHide(time)
         binder.swapStageSubtitle.setTextOrHide(model.subtitle)
         contentDescription = listOfNotNull(model.title, model.subtitle, statusDescription()).joinToString(", ")
         binder.swapStageNumber.isVisible = status == SwapStageStatus.UPCOMING || status == SwapStageStatus.ON_HOLD
+        binder.swapStageIndicator.isVisible = !compact || status != SwapStageStatus.UPCOMING
         binder.swapStageIndicator.background = null
         binder.swapStageIndicator.backgroundTintList = null
         binder.swapStageIcon.setPadding(0, 0, 0, 0)
@@ -109,7 +133,7 @@ internal class SwapStageView(context: Context) : FrameLayout(context) {
     private fun setGlyph(@DrawableRes icon: Int, @ColorRes tint: Int = R.color.icon_primary) {
         binder.swapStageIcon.setImageResource(icon)
         binder.swapStageIcon.setImageTintRes(tint)
-        val inset = 5.dp
+        val inset = if (compact) 3.dp else 5.dp
         binder.swapStageIcon.setPadding(inset, inset, inset, inset)
     }
 

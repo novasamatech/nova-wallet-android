@@ -2,60 +2,61 @@ package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
 import android.util.Log
 import androidx.lifecycle.viewModelScope
+import io.novafoundation.nova.common.base.BaseViewModel
+import io.novafoundation.nova.common.mixin.api.Retriable
 import io.novafoundation.nova.common.mixin.api.Validatable
+import io.novafoundation.nova.common.resources.ResourceManager
+import io.novafoundation.nova.common.utils.CopyValueMixin
+import io.novafoundation.nova.common.utils.inBackground
+import io.novafoundation.nova.common.utils.launchUnit
 import io.novafoundation.nova.common.validation.ValidationExecutor
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
+import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
+import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
+import io.novafoundation.nova.feature_account_api.presenatation.actions.showAddressActions
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
+import io.novafoundation.nova.feature_swap_api.domain.model.quotedAmount
+import io.novafoundation.nova.feature_swap_api.domain.model.swapDirection
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapEntryPoint
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.toParcel
 import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.SwapRateDescriptionMode
+import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.launchSwapRateDescription
+import io.novafoundation.nova.feature_swap_impl.R
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapExecutionInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
-import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toSwapPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.swapRateDescriptionMode
+import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
+import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toPayload
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toSwapPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionOutcome
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Action
-import io.novafoundation.nova.feature_swap_impl.presentation.main.mapSwapValidationFailureToUI
-import io.novafoundation.nova.feature_swap_impl.presentation.main.recheckOnProceed
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import io.novafoundation.nova.common.utils.CopyValueMixin
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Summary
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState.Status
-import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
-import io.novafoundation.nova.feature_account_api.presenatation.actions.showAddressActions
-import kotlinx.coroutines.flow.MutableStateFlow
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Summary
-import io.novafoundation.nova.feature_swap_api.presentation.model.SwapEntryPoint
-import io.novafoundation.nova.common.base.BaseViewModel
-import io.novafoundation.nova.common.resources.ResourceManager
-import io.novafoundation.nova.common.utils.inBackground
-import io.novafoundation.nova.common.utils.launchUnit
-import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
-import io.novafoundation.nova.feature_swap_api.domain.model.quotedAmount
-import io.novafoundation.nova.feature_swap_api.domain.model.swapDirection
-import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
-import io.novafoundation.nova.feature_swap_api.presentation.model.toParcel
-import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.launchSwapRateDescription
-import io.novafoundation.nova.feature_swap_impl.R
-import io.novafoundation.nova.feature_swap_impl.domain.swap.swapRateDescriptionMode
-import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
-import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
-import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
-import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
-import io.novafoundation.nova.common.mixin.api.Retriable
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.withFailure
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.withRecovered
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.withTransaction
+import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsModel
+import io.novafoundation.nova.feature_swap_impl.presentation.main.mapSwapValidationFailureToUI
+import io.novafoundation.nova.feature_swap_impl.presentation.main.recheckOnProceed
 import io.novafoundation.nova.feature_wallet_api.presentation.model.toAssetPayload
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.getChainOrNull
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
-import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
-import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.withFailure
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.withTransaction
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.withRecovered
+import kotlinx.coroutines.launch
 
 class SwapExecutionViewModel internal constructor(
     operationLoader: SwapOperationLoader,
@@ -242,7 +243,20 @@ class SwapExecutionViewModel internal constructor(
         if (chain != null) externalActions.showAddressActions(address, chain) else copyValueMixin.copyValue(address)
     }
 
-    fun copyExchangeId(id: String) = copyValueMixin.copyValue(id)
+    fun partRouteClicked(route: SwapBreakdownPayload.History) {
+        if (closing || screen.value.parts.none { it.breakdown == route }) return
+        router.openSwapRoute(route)
+    }
+
+    fun partRowClicked(action: SwapHistoryDetailsModel.Action) = launchUnit {
+        if (closing) return@launchUnit
+        when (action) {
+            is SwapHistoryDetailsModel.Action.Info -> {
+                launchDescriptionBottomSheet(resourceManager.getString(action.title), action.value)
+            }
+            is SwapHistoryDetailsModel.Action.External -> externalActions.showExternalActions(action.type, action.chain)
+        }
+    }
 
     internal fun actionClicked(action: Action) {
         val model = screen.value

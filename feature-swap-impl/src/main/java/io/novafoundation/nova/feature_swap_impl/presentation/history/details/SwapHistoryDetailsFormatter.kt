@@ -2,27 +2,24 @@ package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.resources.ResourceManager
-import io.novafoundation.nova.common.utils.ellipsizeMiddle
 import io.novafoundation.nova.common.utils.isPositive
-import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.SwapRateDescriptionMode
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.data.SwapHistoryPriceSource
+import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapContinuation
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryPay
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryReceive
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
 import io.novafoundation.nova.feature_swap_impl.domain.history.repeatParams
 import io.novafoundation.nova.feature_swap_impl.domain.history.route
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapPartsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.toRouteModel
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.history.SwapHistoryFormatter
-import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsModel.Appearance
 import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsModel.Row
 import io.novafoundation.nova.feature_wallet_api.domain.model.HistoricalToken
@@ -36,11 +33,11 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
     private val swapRateFormatter: SwapRateFormatter,
     private val historyFormatter: SwapHistoryFormatter,
     private val amountsFormatter: SwapHistoryAmountsFormatter,
-    private val completedOperationsFormatter: SwapCompletedOperationsFormatter,
+    private val partsFormatter: SwapPartsFormatter,
     private val externalDetailsFormatter: ExternalSwapDetailsFormatter,
 ) {
 
-    fun format(
+    suspend fun format(
         record: SwapHistoryRecord,
         chains: Map<ChainId, Chain>,
         accounts: List<Row>,
@@ -53,31 +50,65 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
             ExternalSwapHistoryState.Creating, is ExternalSwapHistoryState.Created, null -> external?.message
         }
         val button = button(record)
+        val continuation = record.continuation as? SwapContinuation.Available
         val partialMessage = when {
             record.status != SwapHistoryRecord.Status.PARTIALLY_COMPLETED -> null
-            button is SwapHistoryDetailsModel.Button.Continue -> resourceManager.getString(R.string.swap_remaining_review)
+            continuation != null -> null
             else -> resourceManager.getString(R.string.swap_history_unsubmitted_remainder)
         }
         val warning = if (record.isTrackingUnavailable) resourceManager.getString(R.string.swap_tracking_unavailable) else null
         val simulated = record.simulation != ChangeNowSimulation.DISABLED
         val simulationNotice = if (simulated) resourceManager.getString(R.string.swap_simulation_history_notice, record.simulation.name) else null
+        val parts = partsFormatter.format(
+            record = record,
+            chains = chains,
+            external = external,
+            endExclusive = continuation?.firstStep ?: record.steps.size,
+        )
         return SwapHistoryDetailsModel(
             date = record.createdAt?.let(resourceManager::formatDateTime),
             appearance = appearance(record.status),
             status = historyFormatter.status(record.status, simulated = simulated),
             message = listOfNotNull(simulationNotice, orderMessage, partialMessage).joinToString("\n\n").ifEmpty { null },
             warning = listOfNotNull(warning, external?.warning).joinToString("\n\n").ifEmpty { null },
-            stages = external?.stages.orEmpty(),
-            completedOperations = completedOperationsFormatter.format(record, chains),
+            parts = parts,
             rate = rate(record),
             route = record.steps.route().toRouteModel(chains),
             fee = amountsFormatter.fee(record, prices),
             accounts = accounts,
-            transactions = transactions(record, chains, external),
             support = external?.support,
             amount = amountsFormatter.amount(record, chains, prices),
             assets = amountsFormatter.assets(record, chains, prices),
             button = button,
+            continuation = continuation?.let { continuationCard(record, it, chains, prices, completedParts = parts.size) },
+        )
+    }
+
+    private fun continuationCard(
+        record: SwapHistoryRecord,
+        continuation: SwapContinuation.Available,
+        chains: Map<ChainId, Chain>,
+        prices: Map<SwapHistoryPriceSource.Request, HistoricalToken>,
+        completedParts: Int,
+    ): SwapHistoryDetailsModel.Continuation {
+        val remaining = record.steps.drop(continuation.firstStep)
+        val provider = ExchangerAAssetExchange.DISPLAY_NAME
+        val destination = chains[record.assetOut.chainId]?.name
+        val exchange = destination?.let { resourceManager.getString(R.string.swap_history_pair, provider, it) } ?: provider
+        val totalParts = completedParts + 1
+        val title = if (completedParts == 0) exchange else resourceManager.getString(R.string.swap_part_title, totalParts, exchange)
+        val progress = if (completedParts > 0) resourceManager.getString(R.string.swap_part_done, completedParts, totalParts) else null
+        val subtitle = when (continuation.order) {
+            is SwapContinuation.Order.CreationInterrupted -> R.string.swap_execution_unknown_title
+            SwapContinuation.Order.New, is SwapContinuation.Order.Unpaid -> R.string.swap_ready_to_sign
+        }
+        return SwapHistoryDetailsModel.Continuation(
+            progress = progress,
+            title = title,
+            subtitle = resourceManager.getString(subtitle),
+            firstStep = continuation.firstStep,
+            route = remaining.route().toRouteModel(chains),
+            fee = amountsFormatter.fee(record.copy(steps = remaining), prices),
         )
     }
 
@@ -119,52 +150,5 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
             value = swapRateFormatter.format(rate, input, output, isEstimate = isEstimate),
             description = description,
         )
-    }
-
-    private fun transactions(
-        record: SwapHistoryRecord,
-        chains: Map<ChainId, Chain>,
-        external: ExternalSwapDetails?,
-    ): List<Row> = buildList {
-        record.steps.filterIsInstance<SwapHistoryStep.OnChain>().forEach { step ->
-            val execution = step.execution ?: return@forEach
-            val hash = execution.signedHash ?: return@forEach
-            val chain = chains[execution.chainId]
-            val action = if (chain == null) Action.Copy(hash) else Action.External(type = ExternalActions.Type.Extrinsic(hash), chain = chain)
-            add(
-                Row(
-                    title = R.string.common_transaction_id,
-                    value = hash.ellipsizeMiddle(4),
-                    secondary = resourceManager.getString(R.string.swap_operations_summary, chain?.name ?: execution.chainId, stateLabel(execution.state)),
-                    action = action,
-                )
-            )
-            execution.destinationBlockHash?.let { blockHash ->
-                val chainId = execution.destinationChainId ?: step.assetOut.id.chainId
-                add(
-                    Row(
-                        title = R.string.swap_history_receiving_block,
-                        value = blockHash.ellipsizeMiddle(4),
-                        secondary = chains[chainId]?.name ?: chainId,
-                        action = Action.Copy(blockHash),
-                    )
-                )
-            }
-        }
-        addAll(external?.rows.orEmpty())
-    }
-
-    private fun stateLabel(state: SwapStepExecution.State): String {
-        val label = when (state) {
-            SwapStepExecution.State.Signing -> R.string.swap_history_signing
-            SwapStepExecution.State.NotSubmitted -> R.string.swap_history_not_submitted
-            SwapStepExecution.State.SubmissionUnknown -> R.string.swap_execution_unknown_title
-            SwapStepExecution.State.AwaitingExecution -> R.string.swap_history_awaiting_execution
-            SwapStepExecution.State.OriginExecuted -> R.string.swap_history_origin_executed
-            SwapStepExecution.State.Failed -> R.string.common_failed
-            SwapStepExecution.State.DeliveryFailed -> R.string.swap_history_delivery_failed
-            is SwapStepExecution.State.Completed -> R.string.common_completed
-        }
-        return resourceManager.getString(label)
     }
 }

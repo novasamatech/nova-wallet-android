@@ -39,3 +39,9 @@ interface SwapRouter : ReturnableRouter {
 
     fun openMain()
 }
+
+internal fun SwapRouter.openSwapHistoryDetailsIfWalletSelected(id: SwapHistoryItemId, selectedMetaAccountId: Long) {
+    if (selectedMetaAccountId == id.metaAccountId) {
+        openSwapHistoryDetails(id)
+    }
+}

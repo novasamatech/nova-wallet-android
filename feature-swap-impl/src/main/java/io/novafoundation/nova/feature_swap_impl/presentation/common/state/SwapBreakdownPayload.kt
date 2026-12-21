@@ -10,5 +10,5 @@ sealed interface SwapBreakdownPayload : Parcelable {
     data class Operation(val operation: SwapOperationPayload) : SwapBreakdownPayload
 
     @Parcelize
-    data class History(val swapId: String) : SwapBreakdownPayload
+    data class History(val swapId: String, val firstStep: Int = 0, val lastStep: Int? = null) : SwapBreakdownPayload
 }

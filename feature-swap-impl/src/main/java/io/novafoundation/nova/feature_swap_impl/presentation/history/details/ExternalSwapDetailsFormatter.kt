@@ -1,8 +1,11 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
+import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.TokenSymbol
 import io.novafoundation.nova.common.utils.ellipsizeMiddle
+import io.novafoundation.nova.common.utils.runCatchingCancellable
+import io.novafoundation.nova.feature_account_api.presenatation.account.icon.createAddressIcon
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
@@ -22,21 +25,31 @@ internal class ExternalSwapDetailsFormatter @Inject constructor(
     private val tokenFormatter: TokenFormatter,
     private val resourceManager: ResourceManager,
     private val stagesFormatter: SwapStagesFormatter,
+    private val addressIconGenerator: AddressIconGenerator,
 ) {
 
-    fun format(execution: ExternalSwapExecution, chains: Map<ChainId, Chain>): ExternalSwapDetails {
+    suspend fun format(execution: ExternalSwapExecution, chains: Map<ChainId, Chain>): ExternalSwapDetails {
         val payChain = chains[execution.payAsset.chainId]
         val receiveChain = chains[execution.receiveAsset.chainId]
         val pay = formatAmount(execution.payAmount, execution.payAsset, payChain)
         val refund = execution.refundAmount?.let { formatAmount(it, execution.payAsset, payChain) }
         val rows = buildList {
-            add(Row(title = R.string.swap_external_exchange_id, value = execution.orderId, action = Action.Copy(execution.orderId)))
             execution.depositAddress?.let { address ->
                 add(
                     Row(
                         title = R.string.swap_history_deposit_address,
                         value = address.ellipsizeMiddle(4),
-                        action = if (execution.isSimulated) Action.Copy(address) else addressAction(address, payChain),
+                        action = addressAction(address, payChain.takeUnless { execution.isSimulated }),
+                        icon = payChain?.let { chain ->
+                            runCatchingCancellable {
+                                addressIconGenerator.createAddressIcon(
+                                    chain = chain,
+                                    address = address,
+                                    sizeInDp = AddressIconGenerator.SIZE_SMALL,
+                                    background = AddressIconGenerator.BACKGROUND_TRANSPARENT,
+                                )
+                            }.getOrNull()
+                        },
                     )
                 )
             }
@@ -45,6 +58,15 @@ internal class ExternalSwapDetailsFormatter @Inject constructor(
                 add(
                     Row(
                         title = R.string.common_transaction_id,
+                        value = hash.ellipsizeMiddle(4),
+                        action = transactionAction(hash, payChain, simulated = execution.isSimulated),
+                    )
+                )
+            }
+            execution.depositTxHash?.takeIf { it != depositHash }?.let { hash ->
+                add(
+                    Row(
+                        title = R.string.swap_execution_provider_deposit_hash,
                         value = hash.ellipsizeMiddle(4),
                         action = transactionAction(hash, payChain, simulated = execution.isSimulated),
                     )
@@ -66,7 +88,7 @@ internal class ExternalSwapDetailsFormatter @Inject constructor(
                     Row(
                         title = R.string.swap_history_refund_address,
                         value = execution.refundAddress.ellipsizeMiddle(4),
-                        action = addressAction(execution.refundAddress, payChain),
+                        action = addressAction(execution.refundAddress, payChain.takeUnless { execution.isSimulated }),
                     )
                 )
                 execution.refundTxHash?.let { hash ->
@@ -129,10 +151,14 @@ internal class ExternalSwapDetailsFormatter @Inject constructor(
     }
 
     private fun addressAction(address: String, chain: Chain?): Action {
-        return if (chain == null) Action.Copy(address) else Action.External(type = ExternalActions.Type.Address(address), chain = chain)
+        if (chain == null) return Action.Info(title = R.string.common_address, value = address)
+
+        return Action.External(type = ExternalActions.Type.Address(address), chain = chain)
     }
 
     private fun transactionAction(hash: String, chain: Chain?, simulated: Boolean): Action {
-        return if (simulated || chain == null) Action.Copy(hash) else Action.External(type = ExternalActions.Type.Extrinsic(hash), chain = chain)
+        if (simulated || chain == null) return Action.Info(title = R.string.common_transaction_id, value = hash)
+
+        return Action.External(type = ExternalActions.Type.Extrinsic(hash), chain = chain)
     }
 }

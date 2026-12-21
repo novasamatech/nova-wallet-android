@@ -53,7 +53,7 @@ internal class SwapBreakdownLoader @Inject constructor(
             .distinctUntilChangedBy { it.id }
             .flatMapLatest { account ->
                 retryMixin.observe(
-                    source = { historyProvider.observe(account.id, payload.swapId).map(formatHistory) },
+                    source = { historyProvider.observe(account.id, payload.swapId, payload.firstStep, payload.lastStep).map(formatHistory) },
                     transform = { it.withSafeLoading() },
                 )
             }

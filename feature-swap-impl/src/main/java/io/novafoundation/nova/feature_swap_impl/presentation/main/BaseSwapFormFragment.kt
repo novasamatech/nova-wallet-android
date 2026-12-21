@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
 import android.os.Bundle
+import coil.ImageLoader
 import androidx.core.view.doOnLayout
 import androidx.core.view.doOnPreDraw
 import io.novafoundation.nova.feature_wallet_api.presentation.view.priceCharts.PriceChartSelectionListener
@@ -51,8 +52,12 @@ import io.novafoundation.nova.feature_swap_impl.presentation.main.input.setupSwa
 import io.novafoundation.nova.feature_swap_impl.databinding.FragmentMainSwapSettingsBinding
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.setupFeeLoading
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.getAsset.bindGetAsset
+import javax.inject.Inject
 
 abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, FragmentMainSwapSettingsBinding>() {
+
+    @Inject
+    lateinit var imageLoader: ImageLoader
 
     protected abstract val display: SwapFormDisplay
 
@@ -278,6 +283,12 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
     }
 
     override fun subscribe(viewModel: SwapMainSettingsViewModel) {
+        if (display == SwapFormDisplay.TAB) {
+            viewModel.continuationBanner.observeAndResume { model ->
+                binder.swapContinuationBanner.setModelOrHide(model, imageLoader, viewModel::continuationClicked)
+            }
+        }
+
         viewModel.hasActiveSwap.observe { active ->
             binder.swapHistoryDot.setVisible(active)
             val description = if (active) R.string.swap_history_active_description else R.string.history_v1_9_0

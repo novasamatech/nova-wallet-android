@@ -9,8 +9,7 @@ import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPa
 import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.description.SwapRateDescriptionMode
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsModel
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapPartModel
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteModel
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountModel
@@ -26,14 +25,13 @@ class SwapHistoryDetailsModel(
     val route: SwapRouteModel,
     val fee: FeeDisplay?,
     val accounts: List<Row>,
-    val transactions: List<Row>,
+    val parts: List<SwapPartModel>,
     val support: Support?,
     val amount: AmountModel,
     val assets: SwapAssetsView.Model?,
     val button: Button? = null,
-    val completedOperations: SwapCompletedOperationsModel? = null,
-    val stages: List<SwapStageModel> = emptyList(),
     val warning: String? = null,
+    val continuation: Continuation? = null,
 ) {
 
     enum class Appearance(@ColorRes val color: Int, @DrawableRes val icon: Int?, @ColorRes val tint: Int? = color) {
@@ -44,6 +42,15 @@ class SwapHistoryDetailsModel(
         REFUNDED(color = R.color.text_secondary, icon = R.drawable.ic_swap_stage_refund, tint = null),
         IDLE(color = R.color.text_secondary, icon = R.drawable.ic_time_16),
     }
+
+    class Continuation(
+        val progress: String?,
+        val title: String,
+        val subtitle: String,
+        val firstStep: Int,
+        val route: SwapRouteModel,
+        val fee: FeeDisplay?,
+    )
 
     class Rate(val value: String, val description: SwapRateDescriptionMode)
 
@@ -77,7 +84,7 @@ class SwapHistoryDetailsModel(
 
     sealed interface Action {
 
-        class Copy(val value: String) : Action
+        class Info(@StringRes val title: Int, val value: String) : Action
 
         class External(val type: ExternalActions.Type, val chain: Chain) : Action
     }

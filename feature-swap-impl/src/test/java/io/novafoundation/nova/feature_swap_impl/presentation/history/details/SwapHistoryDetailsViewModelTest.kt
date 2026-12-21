@@ -7,7 +7,6 @@ import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.common.domain.ExtendedLoadingState
 import io.novafoundation.nova.common.mixin.retry.RealRetryMixinFactory
 import io.novafoundation.nova.common.resources.ResourceManager
-import io.novafoundation.nova.common.utils.CopyValueMixin
 import io.novafoundation.nova.common.view.bottomSheet.description.RealDescriptionBottomSheetLauncher
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
@@ -17,8 +16,9 @@ import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPa
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
-import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapPartModel
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountModel
@@ -61,8 +61,6 @@ class SwapHistoryDetailsViewModelTest {
     private val externalActions = mock(ExternalActions.Presentation::class.java)
 
     private val continuationLoader = mock(SwapContinuationLoader::class.java)
-
-    private val copyValueMixin = mock(CopyValueMixin::class.java)
 
     private val selectedAccountUseCase = mock(SelectedAccountUseCase::class.java)
 
@@ -127,7 +125,7 @@ class SwapHistoryDetailsViewModelTest {
             assertNull((states.receive() as ExtendedLoadingState.Loaded).data)
             screen.cancelAndJoin()
             secondSource.subscriptionCount.first { it == 0 }
-            verifyNoInteractions(router, externalActions, copyValueMixin)
+            verifyNoInteractions(router, externalActions)
         } finally {
             viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
         }
@@ -156,7 +154,7 @@ class SwapHistoryDetailsViewModelTest {
                 verify(detailsProvider, times(3)).observeDetails(42, "swap")
                 restored.cancelAndJoin()
                 source.subscriptionCount.first { it == 0 }
-                verifyNoInteractions(router, externalActions, copyValueMixin)
+                verifyNoInteractions(router, externalActions)
             }
         } finally {
             viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
@@ -165,7 +163,7 @@ class SwapHistoryDetailsViewModelTest {
     }
 
     @Test
-    fun `actions preserve support copy and explorer values`() = runTest {
+    fun `actions preserve support information and explorer values`() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val viewModel = viewModel()
         val support = SwapHistoryDetailsModel.Support(
@@ -176,12 +174,14 @@ class SwapHistoryDetailsViewModelTest {
         val type = ExternalActions.Type.Extrinsic("private-hash")
         try {
             viewModel.supportClicked(support)
-            viewModel.rowClicked(SwapHistoryDetailsModel.Action.Copy("private-order-id"))
+            whenever(resourceManager.getString(R.string.common_transaction_id)).thenReturn("Transaction ID")
             viewModel.rowClicked(SwapHistoryDetailsModel.Action.External(type = type, chain = chain))
+            runCurrent()
+            viewModel.rowClicked(SwapHistoryDetailsModel.Action.Info(title = R.string.common_transaction_id, value = "private-hash"))
             runCurrent()
             verify(externalActions).showBrowser(support.url)
             verify(externalActions).showExternalActions(type, chain)
-            verify(copyValueMixin).copyValue("private-order-id")
+            assertEquals("private-hash", viewModel.showDescriptionEvent.value?.peekContent()?.description)
             viewModel.backClicked()
             verify(router).back()
             verifyNoInteractions(detailsProvider)
@@ -194,12 +194,18 @@ class SwapHistoryDetailsViewModelTest {
     fun `continuation opens one confirmation and does not create or submit a swap`() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val action = SwapHistoryDetailsModel.Button.Continue(SwapHistoryItemId(metaAccountId = 42, swapId = "swap"))
-        val model = detailsWithButton(action)
+        val route = SwapBreakdownPayload.History(swapId = payload.swapId, firstStep = 0, lastStep = 0)
+        val part = mock(SwapPartModel::class.java)
+        whenever(part.breakdown).thenReturn(route)
+        val model = detailsWithButton(action, parts = listOf(part))
         val source = MutableStateFlow<SwapHistoryDetailsModel?>(model)
         whenever(detailsProvider.observeDetails(42, payload.swapId)).thenReturn(source)
         val viewModel = viewModel()
         val operation = mock(SwapOperationPayload::class.java)
-        whenever(continuationLoader.load(action.id, viewModel)).thenReturn(Result.success(operation))
+        whenever(continuationLoader.load(action.id, viewModel)).thenAnswer {
+            viewModel.partRouteClicked(route)
+            operation
+        }
         try {
             val screen = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.details.collect() }
             runCurrent()
@@ -214,6 +220,9 @@ class SwapHistoryDetailsViewModelTest {
             viewModel.actionClicked(action)
             runCurrent()
             verify(router, times(2)).openSwapConfirmation(operation)
+            viewModel.backClicked()
+            viewModel.partRouteClicked(route)
+            verify(router, times(0)).openSwapRoute(route)
             screen.cancelAndJoin()
         } finally {
             viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
@@ -315,14 +324,22 @@ class SwapHistoryDetailsViewModelTest {
             viewModel.routeClicked()
             verifyNoInteractions(router)
 
-            source.value = details()
+            val route = SwapBreakdownPayload.History(swapId = payload.swapId, firstStep = 0, lastStep = 0)
+            val part = mock(SwapPartModel::class.java)
+            whenever(part.breakdown).thenReturn(route)
+            source.value = details(parts = listOf(part))
             runCurrent()
+            viewModel.partRouteClicked(route.copy(lastStep = 1))
+            verifyNoInteractions(router)
+            viewModel.partRouteClicked(route)
             viewModel.routeClicked()
             verify(router).openSwapRoute(SwapBreakdownPayload.History(swapId = payload.swapId))
 
             source.value = null
             runCurrent()
             viewModel.routeClicked()
+            viewModel.partRouteClicked(route)
+            verify(router).openSwapRoute(route)
             verify(router, times(1)).openSwapRoute(SwapBreakdownPayload.History(swapId = payload.swapId))
             verifyNoInteractions(continuationLoader)
             screen.cancelAndJoin()
@@ -369,7 +386,47 @@ class SwapHistoryDetailsViewModelTest {
         }
     }
 
-    private fun detailsWithButton(button: SwapHistoryDetailsModel.Button?) = SwapHistoryDetailsModel(
+    @Test
+    fun `remaining breakdowns open only while the step is available`() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val source = MutableStateFlow<SwapHistoryDetailsModel?>(null)
+        whenever(detailsProvider.observeDetails(42, payload.swapId)).thenReturn(source)
+        val viewModel = viewModel()
+        val breakdown = SwapBreakdownPayload.History(swapId = payload.swapId, firstStep = 1)
+        val card = SwapHistoryDetailsModel.Continuation(
+            progress = "Part 1 of 2 is done",
+            title = "Part 2",
+            subtitle = "Ready to sign",
+            firstStep = 1,
+            route = SwapRouteModel(stops = emptyList()),
+            fee = FeeDisplay(title = "≈ USD 1", subtitle = null),
+        )
+        try {
+            val screen = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.details.collect() }
+            runCurrent()
+            viewModel.remainingRouteClicked()
+            viewModel.remainingFeeClicked()
+            verifyNoInteractions(router)
+
+            val id = SwapHistoryItemId(metaAccountId = 42, swapId = payload.swapId)
+            source.value = detailsWithButton(SwapHistoryDetailsModel.Button.Continue(id), card)
+            runCurrent()
+            viewModel.remainingRouteClicked()
+            viewModel.remainingFeeClicked()
+            verify(router).openSwapRoute(breakdown)
+            verify(router).openSwapFee(breakdown)
+            verifyNoInteractions(continuationLoader)
+            screen.cancelAndJoin()
+        } finally {
+            viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    private fun detailsWithButton(
+        button: SwapHistoryDetailsModel.Button?,
+        continuation: SwapHistoryDetailsModel.Continuation? = null,
+        parts: List<SwapPartModel> = emptyList(),
+    ) = SwapHistoryDetailsModel(
         status = "Pending",
         message = null,
         date = null,
@@ -378,14 +435,15 @@ class SwapHistoryDetailsViewModelTest {
         route = SwapRouteModel(stops = emptyList()),
         fee = null,
         accounts = emptyList(),
-        transactions = emptyList(),
+        parts = parts,
         support = null,
         amount = AmountModel(token = "5 DOT", fiat = null),
         assets = null,
         button = button,
+        continuation = continuation,
     )
 
-    private fun details(fee: FeeDisplay? = null) = SwapHistoryDetailsModel(
+    private fun details(fee: FeeDisplay? = null, parts: List<SwapPartModel> = emptyList()) = SwapHistoryDetailsModel(
         status = "Pending",
         message = null,
         date = null,
@@ -394,7 +452,7 @@ class SwapHistoryDetailsViewModelTest {
         route = SwapRouteModel(stops = emptyList()),
         fee = fee,
         accounts = emptyList(),
-        transactions = emptyList(),
+        parts = parts,
         support = null,
         amount = AmountModel(token = "5 DOT", fiat = null),
         assets = null,
@@ -403,7 +461,6 @@ class SwapHistoryDetailsViewModelTest {
     private fun viewModel() = SwapHistoryDetailsViewModel(
         router = router,
         externalActions = externalActions,
-        copyValueMixin = copyValueMixin,
         payload = payload,
         selectedAccountUseCase = selectedAccountUseCase,
         detailsProvider = detailsProvider,
