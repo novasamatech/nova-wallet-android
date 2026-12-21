@@ -277,11 +277,52 @@ class ExchangerAQuoteRepositoryTest {
     }
 
     @Test
-    fun `payment and limits still require whole on-chain units`() {
+    fun `fractional pay limits keep the exact USDT quote in both directions`() = runBlocking {
+        val json = QUOTE.replace("\"payAmount\":\"100\"", "\"payAmount\":\"19.5\"")
+            .replace("\"minPayAmount\":\"1\"", "\"minPayAmount\":\"0.2877999\"")
+            .replace("\"maxPayAmount\":null", "\"maxPayAmount\":\"19.5000001\"")
+        whenever(source.quote(any(), eq(ChangeNowSimulation.DISABLED))).thenReturn(remote(json))
+        val pair = ExchangerASwapPair(
+            assetIn = asset("eip155:1", 1, 6),
+            assetOut = asset("polkadot", 0, 10),
+            remoteAssetInId = 31,
+            remoteAssetOutId = 0,
+        )
+
+        for (direction in SwapDirection.values()) {
+            val amount = when (direction) {
+                SwapDirection.SPECIFIED_IN -> BigInteger("19500000")
+                SwapDirection.SPECIFIED_OUT -> BigInteger("421139000")
+            }
+            val request = ExchangerAQuoteArgs(pair = pair, amount = amount, swapDirection = direction)
+            val quote = repository.quote(request) as ExchangerAQuoteResult.Quote
+
+            assertEquals(BigInteger("287800"), quote.limits.min)
+            assertEquals(BigInteger("19500000"), quote.limits.max)
+            assertEquals(BigInteger("19500000"), quote.amountIn.amount)
+            assertEquals(BigInteger("421139000"), quote.amountOut.amount)
+        }
+    }
+
+    @Test
+    fun `out of range reports the first payable unit even for a subunit minimum`() {
+        val json = """{"kind":"out_of_range","reason":"below_minimum","limits":{"minPayAmount":"0.0000001","maxPayAmount":null}}"""
+
+        val result = mapExchangerAQuote(remote(json), args(direction = SwapDirection.SPECIFIED_OUT)) as ExchangerAQuoteResult.OutOfRange
+
+        assertEquals(BigInteger.ONE, result.limits.min)
+        assertNull(result.limits.max)
+    }
+
+    @Test
+    fun `rounding limits never widens the allowed range or changes a payment`() {
         assertInvalid(
+            QUOTE.replace("\"minPayAmount\":\"1\"", "\"minPayAmount\":\"100.0000001\""),
+            QUOTE.replace("\"maxPayAmount\":null", "\"maxPayAmount\":\"99.9999999\""),
             QUOTE.replace("\"payAmount\":\"100\"", "\"payAmount\":\"100.0000001\""),
-            QUOTE.replace("\"minPayAmount\":\"1\"", "\"minPayAmount\":\"1.0000001\""),
-            QUOTE.replace("\"maxPayAmount\":null", "\"maxPayAmount\":\"101.0000001\"")
+            QUOTE.replace("\"minPayAmount\":\"1\"", "\"minPayAmount\":\"0\""),
+            QUOTE.replace("\"maxPayAmount\":null", "\"maxPayAmount\":\"NaN\""),
+            """{"kind":"out_of_range","reason":"below_minimum","limits":{"minPayAmount":"1.0000001","maxPayAmount":"1.0000009"}}""",
         )
     }
 

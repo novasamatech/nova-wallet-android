@@ -13,6 +13,7 @@ import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import java.io.IOException
+import java.math.RoundingMode
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
@@ -77,10 +78,12 @@ private fun mapQuote(
 
 private fun mapLimits(remote: ExchangerALimitsRemote?, asset: Chain.Asset): ExchangerAPayLimits {
     if (remote == null) invalidQuote("limits")
-    val min = parseExchangerAAmount(remote.minPayAmount, asset, "limits.minPayAmount", allowZero = false)
-    val max = remote.maxPayAmount?.let { parseExchangerAAmount(it, asset, "limits.maxPayAmount", allowZero = false) }
+    val min = parseExchangerAAmount(remote.minPayAmount, asset, "limits.minPayAmount", allowZero = false, roundingMode = RoundingMode.CEILING)
+    val max = remote.maxPayAmount?.let {
+        parseExchangerAAmount(it, asset, "limits.maxPayAmount", allowZero = false, roundingMode = RoundingMode.FLOOR)
+    }
     if (max != null && max < min) invalidQuote("limits")
-    return ExchangerAPayLimits(min, max)
+    return ExchangerAPayLimits(min = min, max = max)
 }
 
 private fun mapLimitReason(reason: String?): ExchangerAQuoteResult.OutOfRange.Reason {
