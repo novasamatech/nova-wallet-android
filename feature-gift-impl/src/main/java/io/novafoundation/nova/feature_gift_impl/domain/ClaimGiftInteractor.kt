@@ -1,5 +1,11 @@
 package io.novafoundation.nova.feature_gift_impl.domain
 
+import io.novafoundation.nova.runtime.ethereum.EvmRpcException
+import java.net.SocketTimeoutException
+import io.novafoundation.nova.common.validation.ValidationStatus
+import kotlinx.coroutines.flow.first
+import io.novafoundation.nova.runtime.ext.usesOpStackFees
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.usesEvmTransfers
 import android.util.Log
 import io.novafoundation.nova.common.utils.LOG_TAG
@@ -68,8 +74,9 @@ interface ClaimGiftInteractor {
 
     suspend fun getClaimableGift(secret: ByteArray, chainId: String, assetId: Int): ClaimableGift
 
-    suspend fun prepareClaim(gift: ClaimableGift, coroutineScope: CoroutineScope): PreparedGiftClaim
+    suspend fun prepareClaim(gift: ClaimableGift, recipient: MetaAccount, coroutineScope: CoroutineScope): PreparedGiftClaim
 
+    @Throws(SocketTimeoutException::class, EvmRpcException::class)
     suspend fun isGiftAlreadyClaimed(claimableGift: ClaimableGift): Boolean
 
     suspend fun claimGift(
@@ -77,7 +84,7 @@ interface ClaimGiftInteractor {
         prepared: PreparedGiftClaim,
         giftRecipient: MetaAccount,
         coroutineScope: CoroutineScope
-    ): Result<Unit>
+    ): Result<GiftSubmission<Unit>>
 
     suspend fun getMetaAccount(metaId: Long): MetaAccount
 
@@ -85,6 +92,7 @@ interface ClaimGiftInteractor {
 }
 
 class RealClaimGiftInteractor(
+    private val isGiftSpentUseCase: IsGiftSpentUseCase,
     private val giftSecretsUseCase: GiftSecretsUseCase,
     private val chainRegistry: ChainRegistry,
     private val assetSourceRegistry: AssetSourceRegistry,
@@ -108,11 +116,11 @@ class RealClaimGiftInteractor(
         )
     }
 
-    override suspend fun prepareClaim(gift: ClaimableGift, coroutineScope: CoroutineScope): PreparedGiftClaim {
+    override suspend fun prepareClaim(gift: ClaimableGift, recipient: MetaAccount, coroutineScope: CoroutineScope): PreparedGiftClaim {
         pendingClaim(gift)?.let { return it }
         val giftWallet = createGiftMetaAccountUseCase.createTemporaryGiftMetaAccount(gift.chain, gift.secrets)
         return PreparedGiftClaim.Quoted(
-            amountWithFee = getGiftAmountWithFee(gift, giftWallet, coroutineScope),
+            amountWithFee = getGiftAmountWithFee(gift, giftWallet, recipient, coroutineScope),
             giftMetaAccount = giftWallet
         )
     }
@@ -127,24 +135,37 @@ class RealClaimGiftInteractor(
         return pendingClaim(claimableGift) == null && isDrained(claimableGift)
     }
 
+    @Throws(SocketTimeoutException::class, EvmRpcException::class)
     private suspend fun isDrained(claimableGift: ClaimableGift): Boolean {
-        if (!getGiftAccountBalance(claimableGift).isZero) return false
-        if (!claimableGift.chainAsset.usesEvmTransfers()) return true
+        val balance = getGiftAccountBalance(claimableGift)
+        if (!claimableGift.chainAsset.usesEvmTransfers()) return balance.isZero
 
-        val sender = claimableGift.chain.addressOf(claimableGift.accountId)
-        return walletRepository.confirmedEvmNonce(claimableGift.chain.id, sender).isPositive()
+        val chain = claimableGift.chain
+        val sender = chain.addressOf(claimableGift.accountId)
+        if (balance.isZero) return walletRepository.confirmedEvmNonce(chain.id, sender).isPositive()
+        if (!chain.usesOpStackFees) return false
+
+        val recipient = walletRepository.observeSuccessfulGiftSpend(chain.id, sender).first()
+        return isGiftSpentUseCase.isSpent(
+            chain = chain,
+            asset = claimableGift.chainAsset,
+            sender = claimableGift.accountId,
+            balance = balance,
+            confirmedSpend = recipient != null
+        )
     }
 
     private suspend fun getGiftAmountWithFee(
         claimableGift: ClaimableGift,
         giftMetaAccount: MetaAccount,
+        recipient: MetaAccount,
         coroutineScope: CoroutineScope
     ): GiftAmountWithFee {
         val accountBalance = claimableGift.chainAsset.amountFromPlanks(getGiftAccountBalance(claimableGift))
         val transferModel = createTransfer(
             claimableGift,
             giftMetaAccount,
-            recipientAccountId = claimableGift.chain.emptyAccountId(),
+            recipientAccountId = recipient.accountIdIn(claimableGift.chain) ?: claimableGift.chain.emptyAccountId(),
             accountBalance
         )
         val calculatedFee = assetSourceRegistry.sourceFor(claimableGift.chainAsset)
@@ -161,7 +182,7 @@ class RealClaimGiftInteractor(
         prepared: PreparedGiftClaim,
         giftRecipient: MetaAccount,
         coroutineScope: CoroutineScope
-    ): Result<Unit> {
+    ): Result<GiftSubmission<Unit>> {
         val account = GiftClaimAccount(chainId = claimableGift.chain.id, accountId = claimableGift.accountId.intoKey())
         if (!activeClaims.add(account)) return Result.failure(GiftClaimInProgress())
 
@@ -187,10 +208,10 @@ class RealClaimGiftInteractor(
         }
     }
 
-    private suspend fun awaitPendingClaim(gift: ClaimableGift, pending: PreparedGiftClaim.Pending, recipient: MetaAccount): Result<Unit> {
+    private suspend fun awaitPendingClaim(gift: ClaimableGift, pending: PreparedGiftClaim.Pending, recipient: MetaAccount): Result<GiftSubmission<Unit>> {
         val hash = pending.submission.hash
         if (!pending.matches(gift, recipient)) return Result.failure(EvmSubmissionException.Pending(hash))
-        return sendUseCase.awaitEvmSubmission(gift.chain, hash)
+        return sendUseCase.awaitEvmSubmission(gift.chain, hash).map { GiftSubmission.Completed(Unit) }
     }
 
     private suspend fun submitClaim(
@@ -199,13 +220,22 @@ class RealClaimGiftInteractor(
         giftMetaAccount: MetaAccount,
         recipient: AccountIdKey,
         coroutineScope: CoroutineScope
-    ): Result<Unit> {
+    ): Result<GiftSubmission<Unit>> {
+        val reviewed = giftAmountWithFee.fee
+        val originFee = OriginFee(submissionFee = reviewed, deliveryFee = null)
+        val giftTransfer = createTransfer(claimableGift, giftMetaAccount, recipient.value, giftAmountWithFee.amount).asWeighted(originFee)
+        if (reviewed is EvmFee) {
+            val transfers = assetSourceRegistry.sourceFor(claimableGift.chainAsset).transfers
+            val required = transfers.calculateFeeForSubmission(giftTransfer, coroutineScope).forGiftSpend(claimableGift.chainAsset)
+            val balance = getGiftAccountBalance(claimableGift)
+            val status = giftTransfer.validateGiftSubmission(required as EvmFee, balance)
+            if (status is ValidationStatus.NotValid) return Result.success(GiftSubmission.ReviewRequired(status))
+        }
+
         return try {
             secretStoreV2.putChainAccountSecrets(giftMetaAccount.id, claimableGift.accountId, claimableGift.secrets)
-            val originFee = OriginFee(submissionFee = giftAmountWithFee.fee, deliveryFee = null)
-            val giftTransfer = createTransfer(claimableGift, giftMetaAccount, recipient.value, giftAmountWithFee.amount).asWeighted(originFee)
             sendUseCase.performOnChainTransferAndAwaitExecution(giftTransfer, originFee.submissionFee, coroutineScope, purpose = TransferPurpose.GIFT_SPEND)
-                .map {}
+                .map { GiftSubmission.Completed(Unit) }
         } finally {
             withContext(NonCancellable) {
                 try {

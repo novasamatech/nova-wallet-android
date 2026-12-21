@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_gift_impl.domain
 
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransfers
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransfer
 import io.novafoundation.nova.common.data.secrets.v2.ChainAccountSecrets
 import io.novafoundation.nova.common.utils.Precision
 import io.novafoundation.nova.common.utils.TokenSymbol
@@ -213,7 +215,7 @@ class CreateEvmGiftTest {
 
         val result = fundGiftWithFailure(EvmSubmissionException.Dropped(hash))
 
-        assertEquals(1L, result.getOrThrow())
+        assertEquals(1L, (result.getOrThrow() as GiftSubmission.Completed).value)
         assertEquals(GiftLocal.Status.PENDING, gifts.status)
         assertTrue(secrets.seedSaved)
     }
@@ -275,7 +277,26 @@ class CreateEvmGiftTest {
         assertTrue(secrets.seedSaved)
     }
 
-    private suspend fun CoroutineScope.fundGiftWithFailure(error: Throwable): Result<GiftId> {
+    @Test
+    fun `a new account that requires more gas than reviewed cannot be funded`() = runBlocking {
+        val result = fundGiftWithFailure(AssertionError(), fee.copy(gasLimit = 207_391.toBigInteger()))
+
+        assertEquals(GiftSubmission.Reason.FEE_CHANGED, (result.getOrThrow() as GiftSubmission.ReviewRequired).failure.reason)
+        assertNull(gifts.status)
+        assertFalse(secrets.seedSaved)
+    }
+
+    private suspend fun CoroutineScope.fundGiftWithFailure(error: Throwable, required: EvmFee = fee): Result<GiftSubmission<GiftId>> {
+        val senderId = ByteArray(20)
+        `when`(sender.accountIdIn(chain)).thenReturn(senderId)
+        `when`(balances.queryAccountBalance(chain, asset, senderId)).thenReturn(ChainAssetBalance.fromFree(asset, transfer.amountInPlanks + fee.amount))
+        val transfers = object : AssetTransfers by mock(AssetTransfers::class.java) {
+            override suspend fun calculateFeeForSubmission(transfer: AssetTransfer, coroutineScope: CoroutineScope): EvmFee {
+                assertEquals(chain.addressOf(giftAccountId), transfer.recipient)
+                return required
+            }
+        }
+        `when`(assetSource.transfers).thenReturn(transfers)
         `when`(chainRegistry.getChain(chain.id)).thenReturn(chain)
         `when`(giftSecretsUseCase.createRandomGiftSeed()).thenReturn(seed)
         `when`(giftSecretsUseCase.createGiftSecrets(chain, seed)).thenReturn(ChainAccountSecrets(keypair))

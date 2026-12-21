@@ -1,5 +1,10 @@
 package io.novafoundation.nova.feature_account_impl.data.ethereum.transaction
 
+import io.novasama.substrate_sdk_android.runtime.AccountId
+import io.novafoundation.nova.runtime.ext.addressOf
+import io.novafoundation.nova.runtime.ext.usesOpStackFees
+import io.novafoundation.nova.runtime.ethereum.transaction.builder.RealEvmTransactionBuilder
+import io.novafoundation.nova.runtime.ethereum.transaction.unsignedBytes
 import io.novafoundation.nova.common.utils.castOrNull
 import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.core.ethereum.Web3Api
@@ -62,12 +67,12 @@ internal class RealEvmTransactionService(
         val submittingAddress = submittingMetaAccount.requireAddressIn(chain)
 
         val txBuilder = EvmTransactionBuilder().apply(building)
-        val txForFee = txBuilder.buildForFee(submittingAddress)
 
         return web3Api.estimateFee(
             chain = chain,
             submissionOrigin = SubmissionOrigin.singleOrigin(submittingMetaAccount.requireAccountIdIn(chain)),
-            transaction = txForFee,
+            builder = txBuilder,
+            sender = submittingAddress,
             fallbackGasLimit = fallbackGasLimit
         )
     }
@@ -87,14 +92,17 @@ internal class RealEvmTransactionService(
         val api = chainRegistry.getCallEthereumApiOrThrow(chainId)
         val builder = EvmTransactionBuilder().apply(building)
 
+        val estimateNonce = if (presetFee == null && chain.usesOpStackFees) api.getNonce(senderAddress) else null
         val fee = presetFee?.castOrNull<EvmFee>() ?: api.estimateFee(
             chain = chain,
             submissionOrigin = submissionOrigin,
-            transaction = builder.buildForFee(senderAddress),
+            builder = builder,
+            sender = senderAddress,
+            nonce = estimateNonce,
             fallbackGasLimit = fallbackGasLimit
         )
 
-        val nonce = api.getNonce(senderAddress)
+        val nonce = estimateNonce ?: api.getNonce(senderAddress)
         val ethereumChainId = chain.addressPrefix.toLong()
         val transaction = builder.buildForSign(ethereumChainId, nonce, fee.gasPricing, fee.gasLimit)
         val signer = signerProvider.rootSignerFor(wallet)
@@ -109,6 +117,18 @@ internal class RealEvmTransactionService(
         SignedEvmTransaction(
             submission = submission,
             broadcast = { api.broadcast(signedBytes, submission.hash) }
+        )
+    }
+
+    override suspend fun estimateNativeSweep(chain: Chain, sender: AccountId, balance: BigInteger): EvmFee {
+        val api = chainRegistry.getCallEthereumApiOrThrow(chain.id)
+        val builder = EvmTransactionBuilder().apply { nativeTransfer(balance, sender) }
+        return api.estimateFee(
+            chain = chain,
+            submissionOrigin = SubmissionOrigin.singleOrigin(sender),
+            builder = builder,
+            sender = chain.addressOf(sender),
+            fallbackGasLimit = null
         )
     }
 
@@ -143,18 +163,26 @@ internal class RealEvmTransactionService(
     private suspend fun Web3Api.estimateFee(
         chain: Chain,
         submissionOrigin: SubmissionOrigin,
-        transaction: Transaction,
-        fallbackGasLimit: BigInteger?
+        builder: RealEvmTransactionBuilder,
+        sender: String,
+        fallbackGasLimit: BigInteger?,
+        nonce: BigInteger? = null
     ): EvmFee {
         val gasProvider = gasPriceProviderFactory.createKnown(chain.id)
         return readBeforeSigning {
             val pricing = gasProvider.getGasPricing()
-            EvmFee(
-                gasLimit = gasLimitOrDefault(transaction, fallbackGasLimit),
+            val limit = gasLimitOrDefault(builder.buildForFee(sender), fallbackGasLimit)
+            val execution = EvmFee(
+                gasLimit = limit,
                 gasPricing = pricing,
                 submissionOrigin = submissionOrigin,
                 asset = chain.commissionAsset
             )
+            if (!chain.usesOpStackFees) return@readBeforeSigning execution
+
+            val chainId = chain.addressPrefix.toLong()
+            val transaction = builder.buildForSign(chainId, nonce ?: getNonce(sender), pricing, limit)
+            withOpStackFees(execution, transaction.unsignedBytes(chainId), sender)
         }
     }
 

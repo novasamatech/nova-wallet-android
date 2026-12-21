@@ -1,5 +1,11 @@
 package io.novafoundation.nova.feature_assets.presentation.send.confirm
 
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransferValidationFailure
+import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.loadedFeeOrNull
+import io.novafoundation.nova.common.validation.TransformedFailure
+import kotlinx.coroutines.flow.combine
+import java.math.BigDecimal
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
 import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.analytics.AmountBucket
@@ -31,6 +37,7 @@ import io.novafoundation.nova.feature_account_api.presenatation.navigation.Extri
 import io.novafoundation.nova.feature_assets.R
 import io.novafoundation.nova.feature_assets.domain.WalletInteractor
 import io.novafoundation.nova.feature_assets.domain.send.SendInteractor
+import io.novafoundation.nova.feature_assets.domain.send.amountForConfirmation
 import io.novafoundation.nova.feature_assets.domain.send.model.TransferFee
 import io.novafoundation.nova.feature_assets.presentation.AssetsRouter
 import io.novafoundation.nova.feature_assets.presentation.common.analytics.trackSendIssue
@@ -62,7 +69,6 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.launch
 import io.novafoundation.nova.feature_wallet_api.data.repository.UsdRateRepository
@@ -99,6 +105,10 @@ class ConfirmSendViewModel(
     ExtrinsicNavigationWrapper by extrinsicNavigationWrapper {
 
     private val isCrossChain = transferDraft.origin.chainId != transferDraft.destination.chainId
+
+    private val onChainMax = transferDraft.transferringMaxAmount && !isCrossChain
+
+    private val confirmedAmount = MutableStateFlow(transferDraft.amount)
 
     private val originChain by lazyAsync { chainRegistry.getChain(transferDraft.origin.chainId) }
     private val originAsset by lazyAsync { chainRegistry.asset(transferDraft.origin.chainId, transferDraft.origin.chainAssetId) }
@@ -147,8 +157,11 @@ class ConfirmSendViewModel(
         .inBackground()
         .share()
 
-    val amountModel = assetFlow.map { asset ->
-        amountFormatter.formatAmountToAmountModel(transferDraft.amount, asset, AmountConfig(tokenAmountSign = AmountSign.NEGATIVE))
+    val amountModel = combine(
+        assetFlow,
+        confirmedAmount
+    ) { asset, amount ->
+        amountFormatter.formatAmountToAmountModel(amount, asset, AmountConfig(tokenAmountSign = AmountSign.NEGATIVE))
     }
 
     val transferDirectionModel = flowOf { createTransferDirectionModel() }
@@ -160,11 +173,14 @@ class ConfirmSendViewModel(
 
     private val _transferSubmittingLiveData = MutableStateFlow(false)
 
-    val sendButtonStateLiveData = _transferSubmittingLiveData.map { submitting ->
-        if (submitting) {
-            ButtonState.PROGRESS
-        } else {
-            ButtonState.NORMAL
+    val sendButtonStateLiveData = combine(
+        _transferSubmittingLiveData,
+        feeMixin.fee
+    ) { submitting, fee ->
+        when {
+            submitting -> ButtonState.PROGRESS
+            onChainMax && fee.loadedFeeOrNull() == null -> ButtonState.DISABLED
+            else -> ButtonState.NORMAL
         }
     }
 
@@ -192,14 +208,35 @@ class ConfirmSendViewModel(
     }
 
     fun submitClicked() = launch {
+        if (_transferSubmittingLiveData.value || (onChainMax && feeMixin.fee.value.loadedFeeOrNull() == null)) return@launch
         val payload = buildValidationPayload()
+        val reviewed = payload.originFee.submissionFee as? EvmFee
+        val nativeMax = onChainMax && payload.transfer.originChainAsset.type == Chain.Asset.Type.EvmNative && reviewed != null
 
         validationExecutor.requireValid(
             validationSystem = sendInteractor.validationSystemFor(payload.transfer, viewModelScope),
             payload = payload,
             progressConsumer = _transferSubmittingLiveData.progressConsumer(),
-            autoFixPayload = ::autoFixSendValidationPayload,
+            autoFixPayload = { original, failure ->
+                if (nativeMax && failure is AssetTransferValidationFailure.FeeChangeDetected) {
+                    original
+                } else {
+                    autoFixSendValidationPayload(original, failure)
+                }
+            },
             validationFailureTransformerCustom = { status, actions ->
+                val change = (status.reason as? AssetTransferValidationFailure.FeeChangeDetected)?.payload
+                if (nativeMax && change != null) {
+                    val required = change.newFee as? EvmFee
+                    val covered = required != null && reviewed?.covers(required) == true && change.warning == null
+                    if (covered) {
+                        actions.resumeFlow()
+                    } else {
+                        refreshMax(payload.transferFee().replaceSubmission(change.newFee))
+                    }
+                    return@requireValid TransformedFailure.Handled
+                }
+
                 viewModelScope.mapAssetTransferValidationFailureToUI(
                     resourceManager = resourceManager,
                     status = status,
@@ -219,17 +256,39 @@ class ConfirmSendViewModel(
         return TransferFee(originFee, crossChainFee)
     }
 
+    private fun refreshMax(fee: TransferFee) = launch {
+        _transferSubmittingLiveData.value = true
+        try {
+            updateMax(fee)
+            feeMixin.setFee(fee)
+            showError(resourceManager.getString(R.string.evm_max_fee_changed))
+        } finally {
+            _transferSubmittingLiveData.value = false
+        }
+    }
+
+    private suspend fun updateMax(fee: TransferFee) {
+        if (!onChainMax || fee.originFee.submissionFee !is EvmFee) return
+
+        confirmedAmount.value = fee.amountForConfirmation(
+            requested = confirmedAmount.value,
+            transferable = assetFlow.first().transferable,
+            asset = originAsset(),
+            nativeMax = onChainMax
+        )
+    }
+
     private fun setupFee() {
         feeMixin.loadFee {
             val assetTransfer = buildTransfer()
-            sendInteractor.getFee(assetTransfer, viewModelScope)
+            sendInteractor.getFee(assetTransfer, viewModelScope).also { updateMax(it) }
         }
     }
 
     private suspend fun buildTransfer(): AssetTransfer {
         val originChainWithAsset = ChainWithAsset(originChain(), originAsset())
         val destinationChainWithAsset = ChainWithAsset(destinationChain(), destinationChainAsset())
-        val amount = transferDraft.amount
+        val amount = confirmedAmount.value
         val address = transferDraft.recipientAddress
 
         return buildAssetTransfer(
@@ -262,7 +321,7 @@ class ConfirmSendViewModel(
     ) = launch {
         sendInteractor.performTransfer(transfer, originFee, crossChainFee, viewModelScope)
             .onSuccess {
-                trackSendCompleted()
+                trackSendCompleted(transfer.amount)
 
                 showToast(resourceManager.getString(R.string.common_transaction_submitted))
 
@@ -286,14 +345,14 @@ class ConfirmSendViewModel(
         _transferSubmittingLiveData.value = false
     }
 
-    private suspend fun trackSendCompleted() {
+    private suspend fun trackSendCompleted(amount: BigDecimal) {
         val asset = assetFlow.first()
 
         analyticsService.track(
             AnalyticsEvent.SendCompleted(
                 asset = asset.token.configuration.symbol.value,
                 network = originChain().name,
-                amountBucket = AmountBucket.fromOrUnknown(usdRateRepository.amountToUsd(asset.token.configuration, transferDraft.amount)),
+                amountBucket = AmountBucket.fromOrUnknown(usdRateRepository.amountToUsd(asset.token.configuration, amount)),
                 destinationNetwork = destinationChain().name.takeIf { isCrossChain }
             )
         )
@@ -324,7 +383,7 @@ class ConfirmSendViewModel(
                 destinationChain = destinationChain(),
                 destinationChainAsset = destinationChainAsset(),
                 originChainAsset = chainAsset,
-                amount = transferDraft.amount,
+                amount = confirmedAmount.value,
                 feePaymentCurrency = transferDraft.feePaymentCurrency.toDomain(),
                 fee = fee.originFee,
                 transferringMaxAmount = transferDraft.transferringMaxAmount

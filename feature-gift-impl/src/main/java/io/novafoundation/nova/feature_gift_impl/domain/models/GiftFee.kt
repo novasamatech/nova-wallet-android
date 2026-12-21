@@ -12,7 +12,8 @@ import java.math.BigInteger
 
 data class GiftFee(
     val createGiftFee: SubmissionFee,
-    val claimGiftFee: FeeBase
+    val claimGiftFee: FeeBase,
+    val fundingRecipient: String
 ) : FeeBase, MaxAvailableDeduction {
 
     fun replaceSubmission(newSubmissionFee: SubmissionFee): GiftFee {

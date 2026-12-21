@@ -202,8 +202,15 @@ class SwapOperationPayloadMapper @Inject constructor(
 
     private fun EvmFee.gasPayload(): SwapGasPayload {
         return when (val pricing = gasPricing) {
-            is GasPricing.Legacy -> SwapGasPayload.Legacy(gasLimit = gasLimit, gasPrice = pricing.gasPrice)
+            is GasPricing.Legacy -> SwapGasPayload.Legacy(
+                gasLimit = gasLimit,
+                gasPrice = pricing.gasPrice,
+                additionalFee = additionalFee,
+                additionalFeeReserve = additionalFeeReserve
+            )
             is GasPricing.Eip1559 -> SwapGasPayload.Eip1559(
+                additionalFee = additionalFee,
+                additionalFeeReserve = additionalFeeReserve,
                 gasLimit = gasLimit,
                 maxPriorityFeePerGas = pricing.maxPriorityFeePerGas,
                 maxFeePerGas = pricing.maxFeePerGas,
@@ -257,7 +264,14 @@ internal fun SwapFeeAmountPayload.restoreFee(chainAsset: Chain.Asset): FeeBase {
             expectedFeePerGas = terms.expectedFeePerGas,
         )
     }
-    val fee = EvmFee(gasLimit = terms.gasLimit, gasPricing = pricing, submissionOrigin = origin, asset = chainAsset)
+    val fee = EvmFee(
+        gasLimit = terms.gasLimit,
+        gasPricing = pricing,
+        submissionOrigin = origin,
+        asset = chainAsset,
+        additionalFee = terms.additionalFee,
+        additionalFeeReserve = terms.additionalFeeReserve
+    )
     require(fee.amount == amount) { "Reviewed EVM gas reserve changed" }
     return fee
 }

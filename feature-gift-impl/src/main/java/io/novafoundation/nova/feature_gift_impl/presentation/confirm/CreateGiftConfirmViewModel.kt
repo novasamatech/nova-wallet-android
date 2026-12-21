@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.confirm
 
+import io.novafoundation.nova.feature_gift_impl.domain.GiftSubmission
+import io.novafoundation.nova.feature_gift_impl.presentation.common.showGiftReview
 import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.base.BaseViewModel
@@ -185,7 +187,7 @@ class CreateGiftConfirmViewModel(
                 )
             },
         ) { validPayload ->
-            performTransfer(giftModel, validPayload.transfer, validPayload.originFee.submissionFee)
+            performTransfer(giftModel, validPayload.transfer, validPayload.transfer.fee.submissionFee)
         }
     }
 
@@ -198,7 +200,15 @@ class CreateGiftConfirmViewModel(
 
         try {
             createGiftInteractor.createAndSaveGift(giftModel, transfer, fee, viewModelScope)
-                .onSuccess { finishCreateGift(giftId = it) }
+                .onSuccess {
+                    when (it) {
+                        is GiftSubmission.Completed -> finishCreateGift(giftId = it.value)
+                        is GiftSubmission.ReviewRequired -> {
+                            setupFees()
+                            validationExecutor.showGiftReview(it, resourceManager)
+                        }
+                    }
+                }
                 .onFailure(::handleFundingFailure)
         } finally {
             submissionInProgress.value = false
@@ -223,16 +233,11 @@ class CreateGiftConfirmViewModel(
     private fun presentPendingFunding() {
         pendingFunding.value = true
 
-        customDialogDisplayer.displayDialog(
-            CustomDialogDisplayer.Payload(
-                title = resourceManager.getString(R.string.gift_transaction_pending_title),
-                message = resourceManager.getString(R.string.gift_create_pending_message),
-                okAction = CustomDialogDisplayer.Payload.DialogAction(resourceManager.getString(R.string.common_got_it)) {
-                    showToast(resourceManager.getString(R.string.common_transaction_submitted))
-                    router.finishCreateGift()
-                }
-            )
+        val dialog = pendingFundingDialog(
+            resourceManager = resourceManager,
+            router = router
         )
+        customDialogDisplayer.displayDialog(dialog)
     }
 
     private fun finishCreateGift(giftId: GiftId) {

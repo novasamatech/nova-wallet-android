@@ -9,10 +9,16 @@ sealed interface SwapGasPayload : Parcelable {
 
     val gasLimit: BigInteger
 
+    val additionalFee: BigInteger
+
+    val additionalFeeReserve: BigInteger
+
     @Parcelize
     data class Legacy(
         override val gasLimit: BigInteger,
         val gasPrice: BigInteger,
+        override val additionalFee: BigInteger = BigInteger.ZERO,
+        override val additionalFeeReserve: BigInteger = additionalFee,
     ) : SwapGasPayload
 
     @Parcelize
@@ -21,5 +27,7 @@ sealed interface SwapGasPayload : Parcelable {
         val maxPriorityFeePerGas: BigInteger,
         val maxFeePerGas: BigInteger,
         val expectedFeePerGas: BigInteger,
+        override val additionalFee: BigInteger = BigInteger.ZERO,
+        override val additionalFeeReserve: BigInteger = additionalFee,
     ) : SwapGasPayload
 }

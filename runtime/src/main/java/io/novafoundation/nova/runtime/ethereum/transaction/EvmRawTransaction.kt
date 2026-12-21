@@ -23,17 +23,20 @@ fun GasPricing.createRawTransaction(
     is GasPricing.Eip1559 -> RawTransaction.createTransaction(chainId, nonce, gasLimit, to, value, data, maxPriorityFeePerGas, maxFeePerGas)
 }
 
-suspend fun RawTransaction.signEvmTransaction(signer: Signer, accountId: AccountId, chainId: Long): String {
+fun RawTransaction.unsignedBytes(chainId: Long): ByteArray {
     val typedTransaction = transaction as? Transaction1559
-    val unsignedBytes = if (typedTransaction == null) {
+    return if (typedTransaction == null) {
         TransactionEncoder.encode(this, chainId)
     } else {
         require(typedTransaction.chainId == chainId) { "Transaction chain ID does not match the requested chain" }
         TransactionEncoder.encode(this)
     }
+}
 
+suspend fun RawTransaction.signEvmTransaction(signer: Signer, accountId: AccountId, chainId: Long): String {
+    val unsignedBytes = unsignedBytes(chainId)
     val signature = signer.signRaw(SignerPayloadRaw(unsignedBytes, accountId)).toEcdsaSignatureData()
-    val encodedSignature = if (typedTransaction == null) TransactionEncoder.createEip155SignatureData(signature, chainId) else signature
+    val encodedSignature = if (transaction !is Transaction1559) TransactionEncoder.createEip155SignatureData(signature, chainId) else signature
 
     return TransactionEncoder.encode(this, encodedSignature).toHexString(withPrefix = true)
 }

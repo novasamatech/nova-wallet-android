@@ -25,7 +25,7 @@ data class Operation(
 
         data class Extrinsic(
             val content: Content,
-            val fee: BigInteger,
+            val fee: BigInteger?,
             val fiatFee: BigDecimal?,
         ) : Type() {
 

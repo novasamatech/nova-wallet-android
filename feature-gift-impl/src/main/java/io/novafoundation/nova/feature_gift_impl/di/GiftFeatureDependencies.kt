@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.di
 
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionService
 import android.content.Context
 import coil.ImageLoader
 import io.novafoundation.nova.common.address.AddressIconGenerator
@@ -46,6 +47,8 @@ import io.novafoundation.nova.feature_wallet_api.presentation.mixin.maxAction.Ma
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 
 interface GiftFeatureDependencies {
+
+    val evmTransactionService: EvmTransactionService
 
     val amountFormatter: AmountFormatter
 

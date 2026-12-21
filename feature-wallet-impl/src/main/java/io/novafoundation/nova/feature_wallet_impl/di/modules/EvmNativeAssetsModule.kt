@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_wallet_impl.di.modules
 
+import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.history.OpStackHistoryFees
 import io.novafoundation.nova.feature_wallet_impl.domain.evm.EvmTransferSubmission
 import dagger.Module
 import dagger.Provides
@@ -43,8 +44,14 @@ class EvmNativeAssetsModule {
     fun provideHistory(
         chainRegistry: ChainRegistry,
         etherscanTransactionsApi: EtherscanTransactionsApi,
-        coinPriceRepository: CoinPriceRepository
-    ) = EvmNativeAssetHistory(chainRegistry, etherscanTransactionsApi, coinPriceRepository)
+        coinPriceRepository: CoinPriceRepository,
+        opStackHistoryFees: OpStackHistoryFees
+    ) = EvmNativeAssetHistory(
+        chainRegistry = chainRegistry,
+        etherscanTransactionsApi = etherscanTransactionsApi,
+        opStackHistoryFees = opStackHistoryFees,
+        coinPriceRepository = coinPriceRepository
+    )
 
     @Provides
     @EvmNativeAssets

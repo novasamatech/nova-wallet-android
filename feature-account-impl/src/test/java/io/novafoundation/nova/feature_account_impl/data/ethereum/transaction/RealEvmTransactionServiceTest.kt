@@ -1,5 +1,9 @@
 package io.novafoundation.nova.feature_account_impl.data.ethereum.transaction
 
+import org.web3j.protocol.core.methods.response.EthCall
+import org.web3j.protocol.core.methods.request.Transaction
+import io.novafoundation.nova.test_shared.eq
+import org.web3j.crypto.Hash
 import io.novafoundation.nova.common.base.errors.SigningCancelledException
 import io.novafoundation.nova.core.ethereum.Web3Api
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionBuilding
@@ -10,10 +14,12 @@ import io.novafoundation.nova.feature_account_api.data.signer.NovaSigner
 import io.novafoundation.nova.feature_account_api.data.signer.SignerProvider
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
+import io.novafoundation.nova.runtime.ext.ChainIds
 import io.novafoundation.nova.runtime.ethereum.EvmRpcException
 import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.ethereum.gas.RealGasPriceProviderFactory
 import io.novafoundation.nova.runtime.ext.addressOf
+import io.novafoundation.nova.runtime.ext.evmChainIdOrNull
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain.Node.ConnectionType
@@ -177,6 +183,40 @@ class RealEvmTransactionServiceTest {
         assertTrue(result.exceptionOrNull() is SigningCancelledException)
         assertEquals(60_000L, testScheduler.currentTime)
         verify(api, never()).ethSendRawTransaction(any())
+    }
+
+    @Test
+    fun `Base adds oracle estimates to execution without changing the signing price`() = runTest {
+        stubConnection()
+        whenever(chain.id).thenReturn(ChainIds.BASE)
+        val baseChainId = requireNotNull(chain.evmChainIdOrNull())
+        whenever(chain.addressPrefix).thenReturn(baseChainId.toInt())
+        whenever(chainRegistry.getChain(chain.id)).thenReturn(chain)
+        whenever(chainRegistry.getEthereumApi(chain.id, ConnectionType.HTTPS)).thenReturn(api)
+        val nonce = EthGetTransactionCount().apply { result = "0x2" }
+        val price = EthGasPrice().apply { result = "0xa" }
+        val limit = EthEstimateGas().apply { result = "0x5208" }
+        val senderAddress = chain.addressOf(sender)
+        doReturn(request(CompletableFuture.completedFuture(nonce))).`when`(api)
+            .ethGetTransactionCount(senderAddress, DefaultBlockParameterName.PENDING)
+        doReturn(request(CompletableFuture.completedFuture(price))).`when`(api).ethGasPrice()
+        doReturn(request(CompletableFuture.completedFuture(limit))).`when`(api).ethEstimateGas(any())
+        whenever(api.ethCall(any(), eq(DefaultBlockParameterName.LATEST))).thenAnswer { invocation ->
+            val tx = invocation.getArgument<Transaction>(0)
+            assertEquals("0x420000000000000000000000000000000000000F", tx.to)
+            val cost = when (tx.data.take(10)) {
+                Hash.sha3String("getL1Fee(bytes)").take(10) -> 25
+                Hash.sha3String("getL1FeeUpperBound(uint256)").take(10) -> 46
+                Hash.sha3String("getOperatorFee(uint256)").take(10) -> 2
+                else -> error("Unexpected method")
+            }
+            request(CompletableFuture.completedFuture(EthCall().apply { result = "0x" + cost.toString(16).padStart(64, '0') }))
+        }
+
+        val estimated = service.calculateFee(chain.id, origin, fallbackGasLimit = null, transfer) as EvmFee
+        assertEquals(fee.gasPricing, estimated.gasPricing)
+        assertEquals(210_027.toBigInteger(), estimated.displayAmount)
+        assertEquals(210_048.toBigInteger(), estimated.amount)
     }
 
     private suspend fun stubConnection() {

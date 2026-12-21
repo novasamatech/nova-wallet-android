@@ -1,5 +1,17 @@
 package io.novafoundation.nova.feature_gift_impl.domain
 
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionService
+import io.novafoundation.nova.runtime.ext.ChainIds
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
+import io.novafoundation.nova.common.utils.asPrecision
+import kotlinx.coroutines.flow.flowOf
+import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSource
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.balances.AssetBalance
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.balances.model.ChainAssetBalance
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransfer
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransfers
+import java.math.BigInteger
 import io.novafoundation.nova.common.data.secrets.v2.SecretStoreV2
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
 import io.novafoundation.nova.feature_account_api.data.model.EvmFee
@@ -30,6 +42,8 @@ import org.mockito.Mockito.`when`
 import java.math.BigDecimal
 
 class ResumeEvmGiftClaimTest {
+
+    private val evmTransactionService = mock(EvmTransactionService::class.java)
 
     private val chain = mock(Chain::class.java).apply {
         `when`(id).thenReturn("ethereum")
@@ -76,10 +90,71 @@ class ResumeEvmGiftClaimTest {
 
     private val hash = "0x1234"
 
+    @Test
+    fun `a confirmed Base claim with an L1 refund cannot be submitted again`() = runBlocking {
+        `when`(chain.id).thenReturn(ChainIds.BASE)
+        val sender = chain.addressOf(giftAccount)
+        val source = mock(AssetSource::class.java)
+        val balance = mock(AssetBalance::class.java)
+        val cost = mock(EvmFee::class.java)
+        `when`(cost.displayAmount).thenReturn(25_000.toBigInteger())
+        `when`(evmTransactionService.estimateNativeSweep(chain, giftAccount, 22_000.toBigInteger())).thenReturn(cost)
+        `when`(assetSources.sourceFor(asset)).thenReturn(source)
+        `when`(source.balance).thenReturn(balance)
+        `when`(balance.queryAccountBalance(chain, asset, giftAccount)).thenReturn(ChainAssetBalance.fromFree(asset, 22_000.toBigInteger()))
+        `when`(repository.confirmedEvmNonce(chain.id, sender)).thenReturn(BigInteger.ZERO)
+        val success = flowOf(chain.addressOf(recipientAccount))
+        `when`(repository.observeSuccessfulGiftSpend(chain.id, sender)).thenReturn(flowOf(null), success)
+
+        val interactor = interactor { error("No pending submission") }
+        assertTrue(!interactor.isGiftAlreadyClaimed(gift))
+        assertTrue(interactor.isGiftAlreadyClaimed(gift))
+        verifyNoInteractions(unusedSend, secretStore)
+    }
+
+    @Test
+    fun `a stale sweep is rejected before exposing secrets or broadcasting to the selected recipient`() = runBlocking {
+        val reviewed = EvmFee(
+            gasLimit = 21_000.toBigInteger(),
+            gasPricing = GasPricing.Legacy(20_000_000_000.toBigInteger()),
+            submissionOrigin = SubmissionOrigin.singleOrigin(giftAccount),
+            asset = asset
+        )
+        val prepared = PreparedGiftClaim.Quoted(
+            amountWithFee = GiftAmountWithFee(amount = BigDecimal.ONE, fee = reviewed),
+            giftMetaAccount = temporaryWallet
+        )
+        val transfers = object : AssetTransfers by mock(AssetTransfers::class.java) {
+            override suspend fun calculateFeeForSubmission(transfer: AssetTransfer, coroutineScope: CoroutineScope): EvmFee {
+                assertEquals(chain.addressOf(recipientAccount), transfer.recipient)
+                return reviewed.copy(gasPricing = GasPricing.Eip1559.fromBaseFee(25_000_000_000.toBigInteger(), BigInteger.ZERO))
+            }
+        }
+        val source = mock(AssetSource::class.java)
+        val balances = mock(AssetBalance::class.java)
+        `when`(asset.chainId).thenReturn("ethereum")
+        `when`(asset.precision).thenReturn(18.asPrecision())
+        `when`(assetSources.sourceFor(asset)).thenReturn(source)
+        `when`(source.balance).thenReturn(balances)
+        `when`(source.transfers).thenReturn(transfers)
+        `when`(balances.queryAccountBalance(chain, asset, giftAccount)).thenReturn(ChainAssetBalance.fromFree(asset, BigInteger.TEN.pow(18)))
+
+        val result = interactor { error("No prior submission") }.claimGift(gift, prepared, recipient, this)
+
+        assertEquals(GiftSubmission.Reason.FEE_CHANGED, (result.getOrThrow() as GiftSubmission.ReviewRequired).failure.reason)
+        verifyNoInteractions(unusedSend, secretStore)
+    }
+
     private suspend fun storePendingClaim(destination: ByteArray) {
         val saved = PendingEvmSubmission(hash = hash, recipient = chain.addressOf(destination))
         `when`(repository.pendingEvmSubmission(chain.id, chain.addressOf(giftAccount))).thenReturn(saved)
     }
+
+    private val isGiftSpentUseCase = IsGiftSpentUseCase(
+        evmTransactionService = evmTransactionService,
+        walletRepository = repository,
+        assetSourceRegistry = assetSources
+    )
 
     private fun interactor(await: suspend () -> Result<Unit>): RealClaimGiftInteractor {
         val send = object : SendUseCase by unusedSend {
@@ -90,6 +165,7 @@ class ResumeEvmGiftClaimTest {
             }
         }
         return RealClaimGiftInteractor(
+            isGiftSpentUseCase = isGiftSpentUseCase,
             giftSecretsUseCase = giftSecrets,
             chainRegistry = chainRegistry,
             assetSourceRegistry = assetSources,
@@ -179,13 +255,13 @@ class ResumeEvmGiftClaimTest {
         val interactor = interactor { error("Opening the screen should not broadcast") }
 
         assertTrue(!interactor.isGiftAlreadyClaimed(gift))
-        assertTrue(interactor.prepareClaim(gift, this) is PreparedGiftClaim.Pending)
+        assertTrue(interactor.prepareClaim(gift, recipient, this) is PreparedGiftClaim.Pending)
 
         verifyNoInteractions(unusedSend, secretStore, assetSources, createWallet)
     }
 
-    private suspend fun CoroutineScope.claim(interactor: RealClaimGiftInteractor): Result<Unit> {
-        val prepared = interactor.prepareClaim(gift, this)
+    private suspend fun CoroutineScope.claim(interactor: RealClaimGiftInteractor): Result<GiftSubmission<Unit>> {
+        val prepared = interactor.prepareClaim(gift, recipient, this)
         assertTrue(prepared is PreparedGiftClaim.Pending)
         return interactor.claimGift(gift, prepared, recipient, this)
     }

@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_account_impl.data.ethereum.transaction
 
+import io.novafoundation.nova.runtime.ext.usesOpStackFees
+import io.novafoundation.nova.core.ethereum.OpStackReceipt
 import io.novafoundation.nova.core.ethereum.Web3Api
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
@@ -56,7 +58,7 @@ internal class EvmTransactionWatcher(
     ): EvmTransferOutcome? {
         val stale = age >= TRANSFER_WATCH_LIMIT
         if (stale && (!recheckStaleNonce || nonce == null)) {
-            return readRpc { chainRegistry.getCallEthereumApi(chain.id)?.receipt(hash) }?.getOrNull()?.toIncludedOutcome()
+            return readRpc { chainRegistry.getCallEthereumApi(chain.id)?.receipt(chain, hash) }?.getOrNull()?.toIncludedOutcome()
         }
 
         val startedAt = timeSource.markNow()
@@ -76,7 +78,7 @@ internal class EvmTransactionWatcher(
                         lastCheck = elapsed
 
                         val api = readRpc { chainRegistry.getCallEthereumApi(chain.id) }?.getOrNull()
-                        api?.let { checkReceipt(it, hash, senderAddress, nonceMonitor, startedAt.elapsedNow()) }
+                        api?.let { checkReceipt(it, chain, hash, senderAddress, nonceMonitor, startedAt.elapsedNow()) }
                     }
                     .first { it != null }
                     ?.toIncludedOutcome()
@@ -88,12 +90,13 @@ internal class EvmTransactionWatcher(
 
     private suspend fun checkReceipt(
         api: Web3Api,
+        chain: Chain,
         hash: String,
         senderAddress: String,
         nonceMonitor: EvmNonceMonitor?,
         elapsed: Duration
     ): TransactionReceipt? {
-        val receiptRead = readRpc { api.receipt(hash) } ?: return null
+        val receiptRead = readRpc { api.receipt(chain, hash) } ?: return null
         if (receiptRead.isFailure) return null
 
         receiptRead.getOrNull()?.let { return it }
@@ -105,14 +108,18 @@ internal class EvmTransactionWatcher(
 
         if (!nonceMonitor.recordConfirmedNonce(latestNonce, elapsed)) return null
 
-        val verification = readRpc { api.receipt(hash) } ?: return null
+        val verification = readRpc { api.receipt(chain, hash) } ?: return null
         if (verification.isFailure) return null
 
         return verification.getOrNull() ?: throw EvmSubmissionException.Dropped(hash)
     }
 
-    private suspend fun Web3Api.receipt(hash: String): TransactionReceipt? {
-        val receipt = ethGetTransactionReceipt(hash).sendSuspend().requireRpcResult().transactionReceipt.orElse(null) ?: return null
+    private suspend fun Web3Api.receipt(chain: Chain, hash: String): TransactionReceipt? {
+        val receipt = if (chain.usesOpStackFees) {
+            opStackReceipt(hash).sendSuspend().requireRpcResult().result
+        } else {
+            ethGetTransactionReceipt(hash).sendSuspend().requireRpcResult().transactionReceipt.orElse(null)
+        } ?: return null
         check(receipt.transactionHash.equals(hash, ignoreCase = true) && !receipt.blockHash.isNullOrEmpty())
         // Web3j treats absent pre-Byzantium status as success. An incomplete modern receipt must be retried.
         val status = Numeric.decodeQuantity(checkNotNull(receipt.status))
@@ -121,7 +128,9 @@ internal class EvmTransactionWatcher(
     }
 
     private fun TransactionReceipt.toIncludedOutcome(): EvmTransferOutcome.Included {
-        val actualFee = runCatching { gasUsed * Numeric.decodeQuantity(effectiveGasPrice) }.getOrNull()
+        val actualFee = runCatching {
+            if (this is OpStackReceipt) totalFee(jovian = true) else gasUsed * Numeric.decodeQuantity(effectiveGasPrice)
+        }.getOrNull()
         val includedBlockNumber = runCatching { blockNumber }.getOrNull()
 
         return EvmTransferOutcome.Included(

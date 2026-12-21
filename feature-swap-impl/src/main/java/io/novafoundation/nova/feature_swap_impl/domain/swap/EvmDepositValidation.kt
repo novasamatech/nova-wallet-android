@@ -12,10 +12,8 @@ import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.WeightedAssetTransfer
 import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
-import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.ext.commissionAsset
 import io.novafoundation.nova.runtime.ext.fullId
-import io.novasama.substrate_sdk_android.hash.isPositive
 import javax.inject.Inject
 import kotlinx.coroutines.coroutineScope
 
@@ -60,22 +58,5 @@ class EvmDepositValidation @Inject constructor(
             }
         }
         balances.validate(transfer).getOrThrow() is ValidationStatus.Valid
-    }
-
-    private fun EvmFee.covers(required: EvmFee): Boolean {
-        if (submissionOrigin != required.submissionOrigin || asset.fullId != required.asset.fullId) return false
-        if (!required.gasLimit.isPositive() || gasLimit < required.gasLimit) return false
-
-        // A new EIP-1559 suggestion can exceed the original cap while the actual base fee still fits.
-        val pricing = gasPricing
-        val current = required.gasPricing
-        return when (pricing) {
-            is GasPricing.Legacy -> current is GasPricing.Legacy && pricing.gasPrice >= current.gasPrice
-            is GasPricing.Eip1559 -> {
-                if (current !is GasPricing.Eip1559) return false
-                val baseFee = current.expectedFeePerGas - current.maxPriorityFeePerGas
-                pricing.maxFeePerGas >= baseFee + pricing.maxPriorityFeePerGas
-            }
-        }
     }
 }

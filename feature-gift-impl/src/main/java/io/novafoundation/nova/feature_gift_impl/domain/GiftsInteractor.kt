@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_gift_impl.domain
 
+import io.novafoundation.nova.runtime.ethereum.EvmRpcException
+import java.net.SocketTimeoutException
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.usesEvmTransfers
 import kotlin.time.Duration
 import kotlinx.coroutines.flow.collectLatest
@@ -46,6 +48,7 @@ interface GiftsInteractor {
 private const val BALANCE_RECHECKS = 3
 
 class RealGiftsInteractor(
+    private val isGiftSpentUseCase: IsGiftSpentUseCase,
     private val giftsRepository: GiftsRepository,
     private val assetSourceRegistry: AssetSourceRegistry,
     private val chainRegistry: ChainRegistry,
@@ -101,6 +104,7 @@ class RealGiftsInteractor(
         }
     }
 
+    @Throws(SocketTimeoutException::class, EvmRpcException::class)
     private suspend fun watchGift(gift: Gift) {
         val (chain, asset) = chainRegistry.chainWithAsset(gift.chainId, gift.assetId)
         val address = chain.addressOf(gift.giftAccountId)
@@ -139,9 +143,11 @@ class RealGiftsInteractor(
         }
     }
 
+    @Throws(SocketTimeoutException::class, EvmRpcException::class)
     private suspend fun reconcileSpend(gift: Gift, chain: Chain, asset: Chain.Asset, recipient: String?) {
         val expected = if (recipient != null) ExpectedBalance.EMPTY else null
-        if (!queryBalance(gift, chain, asset, expected).total.isZero) return
+        val balance = queryBalance(gift, chain, asset, expected)
+        if (!isGiftSpentUseCase.isSpent(chain, asset, gift.giftAccountId, balance.total, confirmedSpend = recipient != null)) return
 
         val confirmedRecipient = if (recipient == null && asset.usesEvmTransfers()) {
             val sender = chain.addressOf(gift.giftAccountId)

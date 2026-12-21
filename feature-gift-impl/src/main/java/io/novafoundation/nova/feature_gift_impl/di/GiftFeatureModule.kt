@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.di
 
+import io.novafoundation.nova.feature_gift_impl.domain.IsGiftSpentUseCase
 import dagger.Module
 import dagger.Provides
 import io.novafoundation.nova.common.data.memory.ComputationalCache
@@ -54,6 +55,7 @@ class GiftFeatureModule {
     @Provides
     @FeatureScope
     fun providesGiftsInteractor(
+        isGiftSpentUseCase: IsGiftSpentUseCase,
         repository: GiftsRepository,
         assetSourceRegistry: AssetSourceRegistry,
         chainRegistry: ChainRegistry,
@@ -63,6 +65,7 @@ class GiftFeatureModule {
         accountRepository: AccountRepository
     ): GiftsInteractor {
         return RealGiftsInteractor(
+            isGiftSpentUseCase = isGiftSpentUseCase,
             giftsRepository = repository,
             assetSourceRegistry = assetSourceRegistry,
             chainRegistry = chainRegistry,
@@ -131,6 +134,7 @@ class GiftFeatureModule {
     @Provides
     @FeatureScope
     fun provideClaimGiftInteractor(
+        isGiftSpentUseCase: IsGiftSpentUseCase,
         giftSecretsUseCase: GiftSecretsUseCase,
         chainRegistry: ChainRegistry,
         assetSourceRegistry: AssetSourceRegistry,
@@ -141,14 +145,15 @@ class GiftFeatureModule {
         accountRepository: AccountRepository
     ): ClaimGiftInteractor {
         return RealClaimGiftInteractor(
-            giftSecretsUseCase,
-            chainRegistry,
-            assetSourceRegistry,
-            sendUseCase,
-            walletRepository,
-            createGiftMetaAccountUseCase,
-            secretStoreV2,
-            accountRepository
+            isGiftSpentUseCase = isGiftSpentUseCase,
+            giftSecretsUseCase = giftSecretsUseCase,
+            chainRegistry = chainRegistry,
+            assetSourceRegistry = assetSourceRegistry,
+            sendUseCase = sendUseCase,
+            walletRepository = walletRepository,
+            createGiftMetaAccountUseCase = createGiftMetaAccountUseCase,
+            secretStoreV2 = secretStoreV2,
+            accountRepository = accountRepository
         )
     }
 

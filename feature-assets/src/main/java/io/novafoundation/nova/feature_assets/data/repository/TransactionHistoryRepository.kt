@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_assets.data.repository
 
+import io.novafoundation.nova.runtime.ext.usesOpStackFees
 import io.novafoundation.nova.common.data.model.DataPage
 import io.novafoundation.nova.common.data.model.PageOffset
 import io.novafoundation.nova.common.utils.Filter
@@ -137,23 +138,18 @@ class RealTransactionHistoryRepository(
             chainAsset = chainAsset,
             currency = currency
         )
-        applyTrackedEvmOutcomes(page, chainAsset)
+        applyTrackedEvmOutcomes(page, chain, chainAsset)
     }
 
-    private suspend fun applyTrackedEvmOutcomes(page: DataPage<Operation>, asset: Chain.Asset): DataPage<Operation> {
+    private suspend fun applyTrackedEvmOutcomes(page: DataPage<Operation>, chain: Chain, asset: Chain.Asset): DataPage<Operation> {
         val assetType = asset.type
         if (assetType != Chain.Asset.Type.EvmNative && assetType !is Chain.Asset.Type.EvmErc20) return page
 
         val hashes = page.items.mapNotNull { it.extrinsicHash?.lowercase() }.distinct()
         if (hashes.isEmpty()) return page
 
-        val confirmedFees = mutableMapOf<String, BigInteger?>()
-        for (operation in page) {
-            if (operation.status != Operation.Status.COMPLETED) continue
-            val transfer = operation.type as? Operation.Type.Transfer ?: continue
-            val hash = operation.extrinsicHash?.lowercase() ?: continue
-            if (confirmedFees[hash] == null) confirmedFees[hash] = transfer.fee
-        }
+        // The indexer reports only execution gas. Keep the Base tracker alive until the receipt supplies L1 fees.
+        val confirmedFees = if (chain.usesOpStackFees) emptyMap() else page.confirmedTransferFees()
         val outcomes = hashes.chunked(500).flatMap { chunk ->
             operationDao.reconcileIndexedPage(chainId = asset.chainId, hashes = chunk, confirmedFees = confirmedFees)
         }.associateBy { it.hash }
@@ -162,6 +158,15 @@ class RealTransactionHistoryRepository(
             if (resolution == null) operation else operation.withTrackedOutcome(resolution)
         }
         return page.copy(items = adjusted)
+    }
+
+    private fun DataPage<Operation>.confirmedTransferFees(): Map<String, BigInteger?> = buildMap {
+        for (operation in items) {
+            if (operation.status != Operation.Status.COMPLETED) continue
+            val transfer = operation.type as? Operation.Type.Transfer ?: continue
+            val hash = operation.extrinsicHash?.lowercase() ?: continue
+            if (get(hash) == null) put(hash, transfer.fee)
+        }
     }
 
     private fun Operation.withTrackedOutcome(outcome: EvmTransferTrackingLocal): Operation {
