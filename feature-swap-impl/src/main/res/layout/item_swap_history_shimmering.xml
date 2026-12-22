@@ -1,28 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
 <com.facebook.shimmer.ShimmerFrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content">
+    android:layout_height="wrap_content"
+    android:importantForAccessibility="noHideDescendants">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="16dp">
+        android:orientation="vertical">
 
         <View
-            android:layout_width="match_parent"
-            android:layout_height="68dp"
+            android:layout_width="84dp"
+            android:layout_height="12dp"
+            android:layout_marginStart="20dp"
+            android:layout_marginTop="14dp"
+            android:layout_marginBottom="10dp"
             android:background="@drawable/bg_shimmering" />
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="68dp"
-            android:background="@drawable/bg_shimmering" />
+        <include layout="@layout/view_swap_history_shimmer_row" />
+
+        <include layout="@layout/view_swap_history_shimmer_row" />
+
+        <include layout="@layout/view_swap_history_shimmer_row" />
 
         <View
-            android:layout_width="match_parent"
-            android:layout_height="68dp"
+            android:layout_width="108dp"
+            android:layout_height="12dp"
+            android:layout_marginStart="20dp"
+            android:layout_marginTop="14dp"
+            android:layout_marginBottom="10dp"
             android:background="@drawable/bg_shimmering" />
+
+        <include layout="@layout/view_swap_history_shimmer_row" />
+
+        <include layout="@layout/view_swap_history_shimmer_row" />
+
+        <include layout="@layout/view_swap_history_shimmer_row" />
 
     </LinearLayout>
 

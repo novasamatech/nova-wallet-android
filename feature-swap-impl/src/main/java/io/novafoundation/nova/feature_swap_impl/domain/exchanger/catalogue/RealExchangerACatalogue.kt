@@ -2,7 +2,6 @@ package io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue
 
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAAssetsRepository
 import io.novafoundation.nova.runtime.ext.fullId
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 
 class RealExchangerACatalogue(
     private val assetsRepository: ExchangerAAssetsRepository
@@ -10,7 +9,7 @@ class RealExchangerACatalogue(
 
     override suspend fun availablePairs(): List<ExchangerASwapPair> {
         val assets = assetsRepository.assets()
-        val payAssets = assets.filter { it.canSend && it.chainAsset.supportsDeposit() }
+        val payAssets = assets.filter { it.canSend }
         val receiveAssets = assets.filter { it.canReceive }
 
         return buildList {
@@ -18,12 +17,15 @@ class RealExchangerACatalogue(
                 for (receive in receiveAssets) {
                     if (pay.chainAsset.fullId == receive.chainAsset.fullId) continue
 
-                    add(ExchangerASwapPair(assetIn = pay.chainAsset, assetOut = receive.chainAsset))
+                    val pair = ExchangerASwapPair(
+                        assetIn = pay.chainAsset,
+                        assetOut = receive.chainAsset,
+                        remoteAssetInId = pay.remoteAssetId,
+                        remoteAssetOutId = receive.remoteAssetId,
+                    )
+                    add(pair)
                 }
             }
         }
     }
-
-    // TODO(NW-2486): Enable EVM deposits once signed hashes can be persisted before broadcast and reconciled after restart.
-    private fun Chain.Asset.supportsDeposit(): Boolean = type != Chain.Asset.Type.EvmNative && type !is Chain.Asset.Type.EvmErc20
 }

@@ -1,25 +1,27 @@
 package io.novafoundation.nova.feature_wallet_impl.data.repository
 
+import java.math.BigInteger
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionService
+import io.novafoundation.nova.feature_wallet_impl.data.mappers.createAppOperation
+import io.novafoundation.nova.feature_wallet_impl.data.source.EvmTrackingSource
 import io.novafoundation.nova.common.utils.flowOfAll
 import io.novafoundation.nova.core_db.dao.OperationDao
 import io.novafoundation.nova.core_db.dao.PhishingAddressDao
 import io.novafoundation.nova.core_db.model.AssetAndChainId
 import io.novafoundation.nova.core_db.model.PhishingAddressLocal
 import io.novafoundation.nova.core_db.model.TokenLocal
-import io.novafoundation.nova.core_db.model.operation.OperationBaseLocal
-import io.novafoundation.nova.core_db.model.operation.OperationLocal
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_account_api.domain.interfaces.findMetaAccountOrThrow
-import io.novafoundation.nova.feature_account_api.domain.model.requireAddressIn
 import io.novafoundation.nova.feature_currency_api.domain.interfaces.CurrencyRepository
 import io.novafoundation.nova.feature_currency_api.domain.model.Currency
 import io.novafoundation.nova.feature_wallet_api.data.cache.AssetCache
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransfer
-import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.amountInPlanks
 import io.novafoundation.nova.feature_wallet_api.data.source.CoinPriceRemoteDataSource
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.feature_wallet_api.domain.model.Asset
+import io.novafoundation.nova.feature_wallet_api.domain.model.PendingEvmSubmission
 import io.novafoundation.nova.feature_wallet_api.data.repository.USD_COINGECKO_ID
 import io.novafoundation.nova.feature_wallet_impl.data.mappers.mapAssetLocalToAsset
 import io.novafoundation.nova.feature_wallet_impl.data.network.phishing.PhishingApi
@@ -42,6 +44,8 @@ import kotlinx.coroutines.withContext
 
 class WalletRepositoryImpl(
     private val operationDao: OperationDao,
+    private val evmTracking: EvmTrackingSource,
+    private val evmTransactions: EvmTransactionService,
     private val phishingApi: PhishingApi,
     private val accountRepository: AccountRepository,
     private val assetCache: AssetCache,
@@ -189,18 +193,32 @@ class WalletRepositoryImpl(
         return assetLocal?.let { mapAssetLocalToAsset(it, chainAsset) }
     }
 
-    override suspend fun insertPendingTransfer(
-        hash: String,
-        assetTransfer: AssetTransfer,
-        fee: SubmissionFee
-    ) {
-        val operation = createAppOperation(
-            hash = hash,
-            transfer = assetTransfer,
-            fee = fee,
-        )
+    override suspend fun insertPendingTransfer(hash: String, assetTransfer: AssetTransfer, fee: SubmissionFee) {
+        operationDao.insertPending(createAppOperation(hash, assetTransfer, fee, trackEvm = false))
+    }
 
-        operationDao.insertPending(operation)
+    override suspend fun confirmedEvmNonce(chainId: ChainId, sender: String): BigInteger {
+        return evmTransactions.confirmedNonce(chainId, sender)
+    }
+
+    override fun observeGiftFunding(chainId: ChainId, recipient: String): Flow<EvmTransferOutcome?> {
+        return evmTracking.observeGiftFunding(chainId, recipient)
+    }
+
+    override fun observeSuccessfulGiftSpend(chainId: ChainId, sender: String): Flow<String?> {
+        return evmTracking.observeSuccessfulGiftSpend(chainId, sender)
+    }
+
+    override suspend fun pendingEvmSubmission(chainId: ChainId, sender: String): PendingEvmSubmission? {
+        return evmTracking.pendingGiftSpend(chainId, sender)
+    }
+
+    override suspend fun resolvedEvmSubmission(chainId: ChainId, hash: String): EvmTransferOutcome? {
+        return evmTracking.resolvedOutcome(chainId, hash)
+    }
+
+    override suspend fun awaitEvmSubmission(chainId: ChainId, hash: String): EvmTransferOutcome {
+        return evmTracking.awaitOutcome(chainId, hash)
     }
 
     override suspend fun clearAssets(assetIds: List<FullChainAssetId>) {
@@ -223,27 +241,6 @@ class WalletRepositoryImpl(
         val phishingAddresses = phishingAddressDao.getAllAddresses()
 
         phishingAddresses.contains(accountId.toHexString(withPrefix = true))
-    }
-
-    private fun createAppOperation(
-        hash: String,
-        transfer: AssetTransfer,
-        fee: SubmissionFee,
-    ): OperationLocal {
-        val senderAddress = transfer.sender.requireAddressIn(transfer.originChain)
-
-        return OperationLocal.manualTransfer(
-            hash = hash,
-            address = senderAddress,
-            chainAssetId = transfer.originChainAsset.id,
-            chainId = transfer.originChainAsset.chainId,
-            amount = transfer.amountInPlanks,
-            senderAddress = senderAddress,
-            receiverAddress = transfer.recipient,
-            fee = fee.amount,
-            status = OperationBaseLocal.Status.PENDING,
-            source = OperationBaseLocal.Source.APP
-        )
     }
 
     private suspend fun getAsset(accountId: AccountId, chainId: String, assetId: Int) = withContext(Dispatchers.Default) {

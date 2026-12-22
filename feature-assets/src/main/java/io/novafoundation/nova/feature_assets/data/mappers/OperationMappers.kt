@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_assets.data.mappers
 
+import java.math.BigInteger
 import io.novafoundation.nova.core_db.model.AssetAndChainId
 import io.novafoundation.nova.core_db.model.operation.DirectRewardTypeJoin
 import io.novafoundation.nova.core_db.model.operation.DirectRewardTypeLocal
@@ -27,6 +28,9 @@ import io.novafoundation.nova.feature_wallet_api.domain.model.Operation.Type.Rew
 import io.novafoundation.nova.feature_wallet_api.domain.model.convertPlanks
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+
+// The legacy non-null column stores unsigned fees. Keep the unavailable marker at the storage boundary.
+private val UNKNOWN_CONTRACT_FEE = BigInteger.ONE.negate()
 
 private fun mapOperationStatusLocalToOperationStatus(status: OperationBaseLocal.Status) = when (status) {
     OperationBaseLocal.Status.PENDING -> Operation.Status.PENDING
@@ -79,13 +83,15 @@ fun mapOperationLocalToOperation(
     } ?: return@with null
 
     return Operation(
-        id = base.id,
+        id = base.id.removePrefix("evm:"),
         address = base.address,
         type = operationType,
         time = base.time,
         chainAsset = chainAsset,
         extrinsicHash = base.hash,
-        status = mapOperationStatusLocalToOperationStatus(base.status)
+        status = mapOperationStatusLocalToOperationStatus(base.status),
+        evmBlockHash = evmBlockHash,
+        evmBlockNumber = evmBlockNumber
     )
 }
 
@@ -99,7 +105,7 @@ private fun mapExtrinsicToLocal(
             contentType = ExtrinsicTypeLocal.ContentType.SMART_CONTRACT_CALL,
             module = content.contractAddress,
             call = content.function,
-            fee = extrinsic.fee
+            fee = extrinsic.fee ?: UNKNOWN_CONTRACT_FEE
         )
 
         is Content.SubstrateCall -> ExtrinsicTypeLocal(
@@ -107,7 +113,7 @@ private fun mapExtrinsicToLocal(
             contentType = ExtrinsicTypeLocal.ContentType.SUBSTRATE_CALL,
             module = content.module,
             call = content.call,
-            fee = extrinsic.fee
+            fee = requireNotNull(extrinsic.fee)
         )
     }
 }
@@ -177,10 +183,11 @@ private fun mapExtrinsicFromLocal(
         )
     }
 
+    val fee = local.fee.takeUnless { content is Content.ContractCall && it == UNKNOWN_CONTRACT_FEE }
     return Type.Extrinsic(
         content = content,
-        fee = local.fee,
-        fiatFee = coinRate?.convertPlanks(chainAsset, local.fee)
+        fee = fee,
+        fiatFee = fee?.let { coinRate?.convertPlanks(chainAsset, it) }
     )
 }
 

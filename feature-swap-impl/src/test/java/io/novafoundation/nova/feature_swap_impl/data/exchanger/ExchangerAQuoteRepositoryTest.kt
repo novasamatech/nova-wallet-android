@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerASwapPair
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.data.storage.DebugSettings
 import io.novafoundation.nova.test_shared.eq
@@ -15,6 +16,7 @@ import io.novafoundation.nova.feature_wallet_api.domain.model.planksFromAmount
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.test_shared.any
 import java.io.IOException
+import java.math.BigDecimal
 import java.math.BigInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -68,6 +70,20 @@ class ExchangerAQuoteRepositoryTest {
     }
 
     @Test
+    fun `both quote directions send catalogue IDs and price network fees in local assets`() = runBlocking {
+        val pair = ExchangerASwapPair(assetIn = assetIn, assetOut = assetOut, remoteAssetInId = 31, remoteAssetOutId = 47)
+        for (direction in SwapDirection.values()) {
+            val args = args(direction = direction).copy(pair = pair)
+            val request = mapExchangerAQuoteRequest(args, amountConstraints)
+            assertEquals(31, request.from.assetId)
+            assertEquals(47, request.to.assetId)
+            val quote = mapExchangerAQuote(remote(), args) as ExchangerAQuoteResult.Quote
+            assertSame(assetIn, quote.depositFee?.chainAsset)
+            assertSame(assetOut, quote.withdrawalFee?.chainAsset)
+        }
+    }
+
+    @Test
     fun `quote maps amounts fees and identity without deducting provider fees again`() = runBlocking {
         val args = args()
         `when`(source.quote(any(), eq(ChangeNowSimulation.DISABLED))).thenReturn(remote())
@@ -80,9 +96,9 @@ class ExchangerAQuoteRepositoryTest {
         assertEquals(BigInteger("100000000"), result.amountIn.amount)
         assertEquals(BigInteger("42113900"), result.amountOut.amount)
         assertSame(assetIn, result.depositFee?.chainAsset)
-        assertEquals(BigInteger("1700"), result.depositFee?.amount)
+        assertEquals(BigDecimal("0.0017"), result.depositFee?.decimalAmount)
         assertSame(assetOut, result.withdrawalFee?.chainAsset)
-        assertEquals(BigInteger("60000"), result.withdrawalFee?.amount)
+        assertEquals(BigDecimal("0.00006"), result.withdrawalFee?.decimalAmount)
         assertEquals(10.minutes..60.minutes, result.executionTime)
         assertEquals(BigInteger("1000000"), result.limits.min)
         assertNull(result.limits.max)
@@ -148,7 +164,7 @@ class ExchangerAQuoteRepositoryTest {
 
     @Test
     fun `same asset request is rejected before HTTP`() = runBlocking {
-        val args = args().let { it.copy(assetOut = it.assetIn) }
+        val args = args().let { it.copy(pair = it.pair.copy(assetOut = it.pair.assetIn)) }
 
         assertTrue(runCatching { repository.quote(args) }.exceptionOrNull() is IllegalArgumentException)
         verifyNoInteractions(source)
@@ -161,7 +177,7 @@ class ExchangerAQuoteRepositoryTest {
         val result = mapExchangerAQuote(remote(json), args()) as ExchangerAQuoteResult.Quote
 
         assertNull(result.depositFee)
-        assertEquals(BigInteger.ZERO, result.withdrawalFee?.amount)
+        assertEquals(BigDecimal.ZERO, result.withdrawalFee?.decimalAmount)
         assertNull(result.executionTime)
     }
 
@@ -248,10 +264,75 @@ class ExchangerAQuoteRepositoryTest {
     }
 
     @Test
+    fun `provider fees can contain fractions of the smallest token unit in both directions`() {
+        val json = QUOTE.replace("0.0017", "0.0000001").replace("0.00006", "0.000000000123456789")
+        for (direction in SwapDirection.values()) {
+            val quote = mapExchangerAQuote(remote(json), args(direction = direction)) as ExchangerAQuoteResult.Quote
+
+            assertEquals(BigDecimal("0.0000001"), quote.depositFee?.decimalAmount)
+            assertEquals(BigDecimal("0.000000000123456789"), quote.withdrawalFee?.decimalAmount)
+            assertEquals(BigInteger("100000000"), quote.amountIn.amount)
+            assertEquals(BigInteger("42113900"), quote.amountOut.amount)
+        }
+    }
+
+    @Test
+    fun `fractional pay limits keep the exact USDT quote in both directions`() = runBlocking {
+        val json = QUOTE.replace("\"payAmount\":\"100\"", "\"payAmount\":\"19.5\"")
+            .replace("\"minPayAmount\":\"1\"", "\"minPayAmount\":\"0.2877999\"")
+            .replace("\"maxPayAmount\":null", "\"maxPayAmount\":\"19.5000001\"")
+        whenever(source.quote(any(), eq(ChangeNowSimulation.DISABLED))).thenReturn(remote(json))
+        val pair = ExchangerASwapPair(
+            assetIn = asset("eip155:1", 1, 6),
+            assetOut = asset("polkadot", 0, 10),
+            remoteAssetInId = 31,
+            remoteAssetOutId = 0,
+        )
+
+        for (direction in SwapDirection.values()) {
+            val amount = when (direction) {
+                SwapDirection.SPECIFIED_IN -> BigInteger("19500000")
+                SwapDirection.SPECIFIED_OUT -> BigInteger("421139000")
+            }
+            val request = ExchangerAQuoteArgs(pair = pair, amount = amount, swapDirection = direction)
+            val quote = repository.quote(request) as ExchangerAQuoteResult.Quote
+
+            assertEquals(BigInteger("287800"), quote.limits.min)
+            assertEquals(BigInteger("19500000"), quote.limits.max)
+            assertEquals(BigInteger("19500000"), quote.amountIn.amount)
+            assertEquals(BigInteger("421139000"), quote.amountOut.amount)
+        }
+    }
+
+    @Test
+    fun `out of range reports the first payable unit even for a subunit minimum`() {
+        val json = """{"kind":"out_of_range","reason":"below_minimum","limits":{"minPayAmount":"0.0000001","maxPayAmount":null}}"""
+
+        val result = mapExchangerAQuote(remote(json), args(direction = SwapDirection.SPECIFIED_OUT)) as ExchangerAQuoteResult.OutOfRange
+
+        assertEquals(BigInteger.ONE, result.limits.min)
+        assertNull(result.limits.max)
+    }
+
+    @Test
+    fun `rounding limits never widens the allowed range or changes a payment`() {
+        assertInvalid(
+            QUOTE.replace("\"minPayAmount\":\"1\"", "\"minPayAmount\":\"100.0000001\""),
+            QUOTE.replace("\"maxPayAmount\":null", "\"maxPayAmount\":\"99.9999999\""),
+            QUOTE.replace("\"payAmount\":\"100\"", "\"payAmount\":\"100.0000001\""),
+            QUOTE.replace("\"minPayAmount\":\"1\"", "\"minPayAmount\":\"0\""),
+            QUOTE.replace("\"maxPayAmount\":null", "\"maxPayAmount\":\"NaN\""),
+            """{"kind":"out_of_range","reason":"below_minimum","limits":{"minPayAmount":"1.0000001","maxPayAmount":"1.0000009"}}""",
+        )
+    }
+
+    @Test
     fun `invalid fees and time ranges are rejected`() {
         assertInvalid(
             QUOTE.replace("0.0017", "-1"),
-            QUOTE.replace("0.0017", "0.0000001"),
+            QUOTE.replace("0.0017", "NaN"),
+            QUOTE.replace("0.00006", "-0.0000000001"),
+            QUOTE.replace("0.00006", ""),
             QUOTE.replace("""{"min":10,"max":60}""", """{"min":-1,"max":60}"""),
             QUOTE.replace("""{"min":10,"max":60}""", """{"min":60,"max":10}""")
         )
@@ -278,8 +359,7 @@ class ExchangerAQuoteRepositoryTest {
     private fun args(amount: String = "100", direction: SwapDirection = SwapDirection.SPECIFIED_IN): ExchangerAQuoteArgs {
         val specifiedAsset = if (direction == SwapDirection.SPECIFIED_IN) assetIn else assetOut
         return ExchangerAQuoteArgs(
-            assetIn = assetIn,
-            assetOut = assetOut,
+            pair = ExchangerASwapPair(assetIn = assetIn, assetOut = assetOut, remoteAssetInId = assetIn.id, remoteAssetOutId = assetOut.id),
             amount = specifiedAsset.planksFromAmount(amount.toBigDecimal()),
             swapDirection = direction
         )

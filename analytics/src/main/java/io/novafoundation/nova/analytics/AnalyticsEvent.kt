@@ -276,6 +276,11 @@ sealed class AnalyticsEvent(
         }
     )
 
+    object SendPending : AnalyticsEvent(
+        name = "send_pending",
+        properties = mapOf()
+    )
+
     class SendFailed(asset: String, network: String, reason: String, destinationNetwork: String? = null) : AnalyticsEvent(
         name = "send_failed",
         properties = buildMap {

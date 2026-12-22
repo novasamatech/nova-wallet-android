@@ -122,6 +122,7 @@ class SwapHistoryViewModelTest {
             firstHistory.emit(listOf(firstRecord))
             assertEquals(listOf(day, firstItem), (states.receive() as ExtendedLoadingState.Loaded).data.items)
 
+            verify(historyInteractor).markHistoryViewed(1L, listOf(firstRecord))
             viewModel.filtersClicked()
             verify(communicator).openRequest(SwapHistoryFiltersCommunicator.Request(filters = SwapHistoryFilters()))
             val completed = SwapHistoryFilters(statuses = setOf(SwapHistoryFilters.Status.COMPLETED))

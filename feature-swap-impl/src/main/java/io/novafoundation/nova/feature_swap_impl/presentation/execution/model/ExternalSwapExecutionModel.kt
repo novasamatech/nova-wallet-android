@@ -1,12 +1,12 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution.model
 
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsModel
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRepeat
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapPartModel
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
 import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteModel
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRepeat
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
 import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetsView
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import kotlin.time.Duration
 
 internal class ExternalSwapExecutionModel(
@@ -17,13 +17,12 @@ internal class ExternalSwapExecutionModel(
     val fee: FeeDisplay,
     val recipient: SwapExecutionRecipient?,
     val executionTime: String?,
-    val exchangeId: String,
+    val parts: List<SwapPartModel> = emptyList(),
     val content: Content,
     val depositTransaction: String? = null,
     val providerDepositTransaction: String? = null,
     val repeat: SwapHistoryRepeat? = null,
     val isSimulated: Boolean = false,
-    val completedOperations: SwapCompletedOperationsModel? = null,
     val trackingUnavailable: Boolean = false,
 ) {
     sealed interface Content {

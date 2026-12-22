@@ -48,6 +48,7 @@ class ExchangerAOrderDaoTest {
         val gson = Gson()
         val swapConverters = SwapConverters(gson)
         db = Room.databaseBuilder(context, AppDatabase::class.java, name)
+            .addMigrations(*AppDatabase.migrations)
             .addTypeConverter(swapConverters)
             .build()
     }
@@ -99,7 +100,9 @@ class ExchangerAOrderDaoTest {
         val pending = attempt(owner)
         assertTrue(dao.insertIfAbsent(pending))
         val signedOrder = pending.copy(
-            created = readyOrder(),
+            payAssetId = -863964170,
+            receiveAssetId = -1927834709,
+            created = readyOrder().copy(encryptedOrderKey = "encrypted-order-key"),
             reviewedDeposit = reviewedDeposit(),
             submission = Submission(Submission.State.BROADCASTING, "signer", 2, "signed-hash"),
         )
@@ -111,10 +114,52 @@ class ExchangerAOrderDaoTest {
     }
 
     @Test
+    fun version80OrderKeepsItsDepositWithoutAnOrderKey() = runBlocking {
+        db.close()
+        migrationHelper.createDatabase(name, 80).use { oldDb ->
+            oldDb.execSQL(
+                """INSERT INTO meta_accounts(id, name, isSelected, position, type, globallyUniqueId)
+                   VALUES (1, 'Wallet', 1, 0, 'SECRETS', 'wallet-id')"""
+            )
+            oldDb.execSQL(
+                """INSERT INTO exchanger_a_orders(metaId, orderAttemptId, payChainId, payAssetId, receiveChainId, receiveAssetId,
+                   payAmount, estimatedReceiveAmount, payoutAddress, refundAddress, created_orderId, created_pollAfterSeconds,
+                   created_depositAddress, created_payAmount, created_receiveAmount,
+                   submission_state, submission_signingOwner, submission_attempt, submission_transactionHash)
+                   VALUES (1, 'review', 'asset-hub', 17, 'ethereum', 93, '1.5', '0.012', 'recipient', 'refund',
+                   'provider-id', 10, 'deposit-address', '1.5', '0.012', 'SUBMITTED', 'signer', 1, 'signed-hash')"""
+            )
+            oldDb.execSQL(
+                """INSERT INTO swaps(metaId, id, amountIn, estimatedAmountOut, requestedAmount, specifiedIn, slippage, confirmedFees)
+                   VALUES (1, 'swap', '1.5', '0.012', '1.5', 1, 0.01, '[]')"""
+            )
+            oldDb.execSQL("INSERT INTO swap_steps(swapId, id, position, type, route) VALUES ('swap', 'step', 0, 'EXCHANGER_A', '[]')")
+            oldDb.execSQL(
+                """INSERT INTO swap_exchanger_a_order_links(metaId, orderAttemptId, swapId, stepId, attemptIndex)
+                   VALUES (1, 'review', 'swap', 'step', 0)"""
+            )
+        }
+
+        open()
+        assertEquals("step", db.swapDao().findOrderLink(1L, "review")?.stepId)
+        val order = requireNotNull(dao.find(1L, "review"))
+        val created = requireNotNull(order.created)
+        assertEquals(readyOrder(), created)
+        assertNull(created.encryptedOrderKey)
+        assertEquals(17, order.payAssetId)
+        assertEquals(93, order.receiveAssetId)
+        assertEquals(17, order.exchangerPayAssetId)
+        assertEquals(93, order.exchangerReceiveAssetId)
+        assertEquals("signed-hash", order.submission?.transactionHash)
+        assertEquals(Submission.State.SUBMITTED, order.submission?.state)
+    }
+
+    @Test
     fun executionStatusSurvivesUpgradeAndCannotEnableASecondDeposit() = runBlocking {
         val owner = openWithVersion76Wallet()
+        val encryptedKey = "encrypted-order-key"
         val order = attempt(owner).copy(
-            created = readyOrder(),
+            created = readyOrder().copy(encryptedOrderKey = encryptedKey),
             submission = Submission(Submission.State.SIGNING, "signer", 1)
         )
         assertTrue(dao.insertIfAbsent(order))
@@ -127,7 +172,10 @@ class ExchangerAOrderDaoTest {
         db.close()
         open()
 
-        assertEquals(status, dao.findWithStatus(owner, order.orderAttemptId)?.status)
+        val stored = requireNotNull(dao.findWithStatus(owner, order.orderAttemptId))
+        assertEquals(status, stored.status)
+        assertEquals(encryptedKey, stored.order.created?.encryptedOrderKey)
+        assertFalse(stored.order.toString().contains(encryptedKey))
         assertTrue(dao.unfinishedAttempts(listOf(State.COMPLETED)).isEmpty())
         assertTrue(runCatching { dao.recordSignedHash(owner, order.orderAttemptId, "another-deposit") }.isFailure)
         assertNull(dao.find(owner, order.orderAttemptId)?.submission?.transactionHash)
@@ -189,6 +237,32 @@ class ExchangerAOrderDaoTest {
         dao.deletePendingAttempt(owner, pending.orderAttemptId)
         assertNull(dao.find(owner, pending.orderAttemptId))
         assertEquals(updatedOrder, dao.find(owner, order.orderAttemptId))
+    }
+
+    @Test
+    fun onlyUnsignedSigningCanBeCancelledOrRecordAHash() = runBlocking {
+        val owner = db.metaAccountDao().insertMetaAccount(testMetaAccount())
+        val signing = Submission(state = Submission.State.SIGNING, signingOwner = "signer", attempt = 1)
+        val order = attempt(owner).copy(created = readyOrder(), submission = signing)
+        assertTrue(dao.insertIfAbsent(order))
+
+        dao.updateSubmissionState(owner, order.orderAttemptId, Submission.State.CANCELLED)
+        assertEquals(Submission.State.CANCELLED, dao.find(owner, order.orderAttemptId)?.submission?.state)
+        assertTrue(runCatching { dao.recordSignedHash(owner, order.orderAttemptId, "late-hash") }.isFailure)
+
+        val retry = signing.copy(attempt = 2)
+        dao.update(order.copy(submission = retry))
+        dao.recordSignedHash(owner, order.orderAttemptId, "original")
+        val broadcasting = retry.copy(state = Submission.State.BROADCASTING, transactionHash = "original")
+        assertTrue(runCatching { dao.recordSignedHash(owner, order.orderAttemptId, "replacement") }.isFailure)
+        dao.updateSubmissionState(owner, order.orderAttemptId, Submission.State.CANCELLED)
+        assertEquals(broadcasting, dao.find(owner, order.orderAttemptId)?.submission)
+
+        val previousHash = retry.copy(transactionHash = "existing")
+        dao.update(order.copy(submission = previousHash))
+        assertTrue(runCatching { dao.recordSignedHash(owner, order.orderAttemptId, "replacement") }.isFailure)
+        dao.updateSubmissionState(owner, order.orderAttemptId, Submission.State.CANCELLED)
+        assertEquals(previousHash, dao.find(owner, order.orderAttemptId)?.submission)
     }
 
     @Test
@@ -323,6 +397,8 @@ class ExchangerAOrderDaoTest {
         payAssetId = 1,
         receiveChainId = "bittensor",
         receiveAssetId = 0,
+        exchangerPayAssetId = 1,
+        exchangerReceiveAssetId = 0,
         payAmount = "1.5",
         estimatedReceiveAmount = "0.012",
         payoutAddress = "recipient",

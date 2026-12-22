@@ -1,5 +1,9 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.usesEvmTransfers
+import io.novasama.substrate_sdk_android.extensions.toAccountId
+import io.novasama.substrate_sdk_android.extensions.asEthereumAddress
+import io.novasama.substrate_sdk_android.extensions.isValid
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.isSimulatedOrderId
 import io.novasama.substrate_sdk_android.hash.isPositive
 import io.novafoundation.nova.common.utils.isPositive
@@ -16,13 +20,27 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import java.io.IOException
 import java.math.BigDecimal
 
+private fun String.isValidEvmDeposit(): Boolean = runCatching {
+    val address = asEthereumAddress()
+    address.isValid() && address.toAccountId().value.any { it != 0.toByte() }
+}.getOrDefault(false)
+
+// Providers may change the case of a checksummed EVM address. SS58 remains case sensitive.
+internal fun String.matchesOrderAddress(expected: String): Boolean {
+    if (this == expected) return true
+    if (!equals(expected, ignoreCase = true)) return false
+
+    return runCatching { asEthereumAddress().isValid() && expected.asEthereumAddress().isValid() }.getOrDefault(false)
+}
+
 @Throws(ExchangerAIncompleteOrder::class)
 internal fun ExchangerACreatedOrderRemote.mapToCreatedOrder(attempt: ExchangerAOrderLocal, payChain: Chain): ExternalSwapOrder.Created {
-    val addressesMatch = payoutAddress == attempt.payoutAddress && refundAddress == attempt.refundAddress
+    val addressesMatch = payoutAddress.matchesOrderAddress(attempt.payoutAddress) && refundAddress.matchesOrderAddress(attempt.refundAddress)
     return when {
         mapRemoteOrderStateToLocal(state) != State.AWAITING_DEPOSIT -> ExternalSwapOrder.Blocked(orderId, ExternalSwapOrder.BlockReason.NOT_AWAITING_DEPOSIT)
         !addressesMatch -> ExternalSwapOrder.Blocked(orderId, ExternalSwapOrder.BlockReason.ADDRESS_MISMATCH)
-        !payChain.isValidAddress(depositAddress) -> ExternalSwapOrder.Blocked(orderId, ExternalSwapOrder.BlockReason.INVALID_DEPOSIT_ADDRESS)
+        !payChain.isValidAddress(depositAddress) || (payChain.isEthereumBased && !depositAddress.isValidEvmDeposit()) ->
+            ExternalSwapOrder.Blocked(orderId = orderId, reason = ExternalSwapOrder.BlockReason.INVALID_DEPOSIT_ADDRESS)
         else -> mapAwaitingDeposit(orderId, depositAddress, pollAfterSeconds, payAmount, receiveAmount)
     }
 }
@@ -41,7 +59,12 @@ internal fun ExchangerAOrderStatusRemote.mapToCreatedOrder(order: ExchangerAOrde
     if (depositAddress == null || payoutAddress == null || refundAddress == null || payAmount.expected == null || receiveAmount.expected == null) {
         throw IOException("Missing deposit details in exchange order status")
     }
-    if (depositAddress != deposit.depositAddress || payoutAddress != order.payoutAddress || refundAddress != order.refundAddress) {
+    if (payAsset.usesEvmTransfers() && !deposit.depositAddress.isValidEvmDeposit()) {
+        return ExternalSwapOrder.Blocked(orderId = orderId, reason = ExternalSwapOrder.BlockReason.INVALID_DEPOSIT_ADDRESS)
+    }
+    val addressesMatch = depositAddress.matchesOrderAddress(deposit.depositAddress) &&
+        payoutAddress.matchesOrderAddress(order.payoutAddress) && refundAddress.matchesOrderAddress(order.refundAddress)
+    if (!addressesMatch) {
         return ExternalSwapOrder.Blocked(orderId, ExternalSwapOrder.BlockReason.ADDRESS_MISMATCH)
     }
 

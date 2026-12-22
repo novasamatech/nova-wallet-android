@@ -11,6 +11,8 @@ import io.novasama.substrate_sdk_android.runtime.AccountId
 
 interface AssetHistory {
 
+    suspend fun hasSuccessfulOutgoingTransfer(chain: Chain, accountId: AccountId): Boolean = false
+
     suspend fun fetchOperationsForBalanceChange(
         chain: Chain,
         chainAsset: Chain.Asset,

@@ -33,6 +33,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
+internal const val SEND_RAW_TRANSACTION = "eth_sendRawTransaction"
+
 private const val RETRY_DELAY_MILLIS = 1_000L
 
 private val retryScheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
@@ -50,6 +52,12 @@ class BalancingHttpWeb3jService(
         initialStrategy = strategyProvider.createHttp(initialNodes),
     )
 
+    // Losing the response to a write must not turn a later node's rejection into a definitive outcome.
+    private val submissionClient = httpClient.newBuilder()
+        .retryOnConnectionFailure(false)
+        .followRedirects(false)
+        .build()
+
     override fun updateNodes(nodes: Chain.Nodes) {
         val strategy = strategyProvider.createHttp(nodes)
         nodeSwitcher.updateNodes(strategy)
@@ -57,6 +65,10 @@ class BalancingHttpWeb3jService(
 
     override fun <T : Response<*>> send(request: Request<*, out Response<*>>, responseType: Class<T>): T {
         val payload: String = objectMapper.writeValueAsString(request)
+
+        if (request.method == SEND_RAW_TRANSACTION) {
+            return submissionCall(payload).execute().parseSingleResponse(responseType).throwOnRpcError()
+        }
 
         val result = nodeSwitcher.makeRetryingRequest { url ->
             val call = createHttpCall(payload, url)
@@ -70,6 +82,23 @@ class BalancingHttpWeb3jService(
     override fun <T : Response<*>> sendAsync(request: Request<*, out Response<*>>, responseType: Class<T>): CompletableFuture<T> {
         val payload: String = objectMapper.writeValueAsString(request)
 
+        if (request.method == SEND_RAW_TRANSACTION) {
+            val future = CallCancellableFuture<T>()
+            val call = submissionCall(payload)
+            future.call = call
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    future.completeExceptionally(e)
+                }
+
+                override fun onResponse(call: Call, response: okhttp3.Response) {
+                    runCatching { response.parseSingleResponse(responseType).throwOnRpcError() }
+                        .fold(future::complete, future::completeExceptionally)
+                }
+            })
+            return future
+        }
+
         return enqueueRetryingRequest(
             payload = payload,
             retriableProcessResponse = { response -> response.parseSingleResponse(responseType) },
@@ -77,11 +106,28 @@ class BalancingHttpWeb3jService(
         )
     }
 
+    private fun submissionCall(payload: String): Call {
+        val url = nodeSwitcher.getCurrentNodeUrl() ?: throw IOException("No HTTP node available")
+        val body = object : RequestBody() {
+            override fun contentType() = HttpService.JSON_MEDIA_TYPE
+
+            override fun isOneShot() = true
+
+            override fun writeTo(sink: okio.BufferedSink) {
+                sink.writeUtf8(payload)
+            }
+        }
+
+        val request = okhttp3.Request.Builder().url(url).post(body).build()
+        return submissionClient.newCall(request)
+    }
+
     override fun sendBatch(batchRequest: BatchRequest): BatchResponse {
         if (batchRequest.requests.isEmpty()) {
             return BatchResponse(emptyList(), emptyList())
         }
 
+        require(batchRequest.requests.none { it.method == SEND_RAW_TRANSACTION }) { "Submit signed transactions individually" }
         val payload = objectMapper.writeValueAsString(batchRequest.requests)
 
         val result = nodeSwitcher.makeRetryingRequest { url ->

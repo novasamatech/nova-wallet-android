@@ -1,57 +1,59 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
-import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionOutcome
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStagesFormatter
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsFormatter
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageStatus
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
+import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.resources.ResourceManager
-import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapExecutionTimeRangePayload
-import io.novafoundation.nova.feature_swap_api.presentation.model.SwapRouteEdgePayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeAmountPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeePayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeSegmentPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
-import io.novafoundation.nova.feature_swap_api.presentation.model.SwapStartPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapQuotePayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapRouteEdgePayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapStartPayload
+import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
 import io.novafoundation.nova.feature_swap_impl.domain.history.createHistoryAsset
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.DepositState
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.Status
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
-import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
-import io.novafoundation.nova.test_shared.whenever
-import java.math.BigInteger
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.test.runTest
-import io.novafoundation.nova.feature_swap_impl.R
-import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
-import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.DepositState
-import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.Status
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SwapExecutionTimeFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapPartsFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageStatus
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStagesFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Content
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Stage
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionOutcome
+import io.novafoundation.nova.feature_swap_impl.presentation.history.details.ExternalSwapDetailsFormatter
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
+import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
+import io.novafoundation.nova.test_shared.whenever
 import java.math.BigDecimal
+import java.math.BigInteger
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 
 class ExternalSwapExecutionFormatterTest {
 
@@ -69,11 +71,17 @@ class ExternalSwapExecutionFormatterTest {
 
     private val executionTimeFormatter = SwapExecutionTimeFormatter(resources)
 
+    private val addressIconGenerator = mock(AddressIconGenerator::class.java)
+
     private val stagesFormatter = SwapStagesFormatter(resources)
 
-    private val completedOperationsFormatter = SwapCompletedOperationsFormatter(
-        resourceManager = resources,
+    private val partsFormatter = SwapPartsFormatter(resourceManager = resources, tokenFormatter = tokenFormatter)
+
+    private val externalDetailsFormatter = ExternalSwapDetailsFormatter(
+        addressIconGenerator = addressIconGenerator,
         tokenFormatter = tokenFormatter,
+        resourceManager = resources,
+        stagesFormatter = stagesFormatter,
     )
 
     private val feeFormatter = mock(SwapFeeFormatter::class.java) { "estimated fee" }
@@ -83,8 +91,9 @@ class ExternalSwapExecutionFormatterTest {
     private val formatter = ExternalSwapExecutionFormatter(
         chainRegistry = chainRegistry,
         assetsFormatter = assetsFormatter,
+        partsFormatter = partsFormatter,
+        externalDetailsFormatter = externalDetailsFormatter,
         stagesFormatter = stagesFormatter,
-        completedOperationsFormatter = completedOperationsFormatter,
         tokenRepository = tokenRepository,
         tokenFormatter = tokenFormatter,
         swapRateFormatter = rateFormatter,
@@ -143,8 +152,12 @@ class ExternalSwapExecutionFormatterTest {
         assertEquals("rate", model.rate)
         assertNull(model.executedRate)
         assertEquals(listOf("hydra", "hub", "ChangeNOW", "bittensor"), model.route.stops.map { it.name })
-        assertEquals(SwapStageStatus.COMPLETED, requireNotNull(model.completedOperations).operations.single().status)
-        assertEquals(Action.ShowHistory(record.id), (model.content as Content.Running).action)
+        assertEquals(SwapStageStatus.COMPLETED, model.parts.first().header.status)
+        assertEquals(listOf("hydra", "hub"), model.parts.first().route.stops.map { it.name })
+        assertEquals(listOf("hub", "ChangeNOW", "bittensor"), model.parts.last().route.stops.map { it.name })
+        assertEquals(listOf(0, 1), model.parts.map { it.breakdown.lastStep })
+        assertEquals((model.content as Content.Running).stages, model.parts.last().stages)
+        assertEquals(Action.ShowHistory(record.id), model.content.action)
         assertNull(model.repeat)
     }
 
@@ -170,6 +183,19 @@ class ExternalSwapExecutionFormatterTest {
     }
 
     @Test
+    fun `confirming order displays its deposit alongside the active stage`() = runTest {
+        whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
+        val order = execution.copy(status = Status.CONFIRMING, signedHash = "deposit", depositTxHash = "deposit")
+        val progress = SwapExecutionProgress.Order(record = record(order = order, mixed = true))
+
+        val model = formatter.format(progress, operation(), depositMillisRemaining = null)
+        val provider = model.parts.last()
+        assertEquals(SwapStageStatus.ACTIVE, provider.stages[1].status)
+        assertEquals("deposit", provider.rows.single { it.title == R.string.common_transaction_id }.value)
+        assertTrue(provider.rows.none { it.title == R.string.swap_execution_provider_deposit_hash })
+    }
+
+    @Test
     fun `completed mixed swaps retain provider stages for real and simulated orders while direct swaps use the compact result`() = runTest {
         whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
 
@@ -182,7 +208,9 @@ class ExternalSwapExecutionFormatterTest {
                 val content = model.content as Content.Result
 
                 assertEquals(if (mixed) List(3) { SwapStageStatus.COMPLETED } else emptyList(), content.stages.map { it.status })
-                assertEquals(mixed, model.completedOperations != null)
+                assertEquals(if (mixed) 2 else 1, model.parts.size)
+                assertTrue(model.parts.last().stages.isEmpty())
+                assertEquals(SwapStageStatus.COMPLETED, model.parts.last().header.status)
                 assertTrue(content.action is Action.ViewToken)
                 assertNull(content.transaction)
             }
@@ -214,7 +242,7 @@ class ExternalSwapExecutionFormatterTest {
                 )
                 val refundHash = order.refundTxHash.takeIf { status == Status.REFUNDED && !simulated }
                 assertEquals(refundHash, content.transaction)
-                assertEquals(SwapStageStatus.COMPLETED, requireNotNull(model.completedOperations).operations.single().status)
+                assertEquals(SwapStageStatus.COMPLETED, model.parts.first().header.status)
             }
         }
     }
@@ -231,7 +259,7 @@ class ExternalSwapExecutionFormatterTest {
             val content = model.content as Content.Result
 
             assertEquals(listOf(SwapStageStatus.FAILED, SwapStageStatus.UPCOMING, SwapStageStatus.UPCOMING), content.stages.map { it.status })
-            assertEquals(1, requireNotNull(model.completedOperations).operations.size)
+            assertEquals(1, model.parts.first().rows.size)
         }
     }
 

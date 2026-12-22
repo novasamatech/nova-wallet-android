@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_api.di
 
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapContinuationIndicator
 import io.novafoundation.nova.feature_swap_api.presentation.navigation.SwapTokenSelectionCommunicator
 import io.novafoundation.nova.feature_swap_api.data.history.SwapTransferFilterFactory
 import io.novafoundation.nova.feature_swap_api.domain.interactor.SwapAvailabilityInteractor
@@ -14,6 +15,8 @@ interface SwapFeatureApi {
     val swapTokenSelectionCommunicator: SwapTokenSelectionCommunicator
 
     val swapService: SwapService
+
+    val swapContinuationIndicator: SwapContinuationIndicator
 
     val swapExecutionTracking: SwapExecutionTracking
 

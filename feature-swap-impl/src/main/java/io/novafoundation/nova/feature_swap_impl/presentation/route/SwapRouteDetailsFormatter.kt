@@ -1,48 +1,48 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.route
 
-import javax.inject.Inject
-import java.math.MathContext
-import java.math.BigDecimal
+import io.novafoundation.nova.common.presentation.AssetIconProvider
 import io.novafoundation.nova.common.presentation.fallbackIcon
+import io.novafoundation.nova.common.resources.ResourceManager
+import io.novafoundation.nova.common.utils.ellipsizeMiddle
+import io.novafoundation.nova.common.utils.isPositive
+import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
+import io.novafoundation.nova.feature_account_api.domain.model.addressIn
+import io.novafoundation.nova.feature_account_api.presenatation.chain.getAssetIconOrFallback
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationDisplayData
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
+import io.novafoundation.nova.feature_swap_api.domain.model.allBasicFees
+import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
+import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryPay
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryReceive
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
-import io.novafoundation.nova.feature_swap_impl.domain.interactor.totalFeeInFiat
-import io.novafoundation.nova.feature_wallet_api.domain.model.HistoricalToken
-import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.TokenConfig
-import io.novafoundation.nova.common.utils.ellipsizeMiddle
-import io.novafoundation.nova.common.utils.isPositive
-import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
-import io.novafoundation.nova.feature_account_api.domain.model.addressIn
-import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
-import io.novafoundation.nova.feature_wallet_api.domain.model.amountFromPlanks
-import io.novafoundation.nova.common.presentation.AssetIconProvider
-import io.novafoundation.nova.common.resources.ResourceManager
-import io.novafoundation.nova.feature_account_api.presenatation.chain.getAssetIconOrFallback
-import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationDisplayData
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
-import io.novafoundation.nova.feature_swap_impl.R
-import io.novafoundation.nova.feature_swap_api.domain.model.allBasicFees
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
+import io.novafoundation.nova.feature_swap_impl.domain.interactor.totalFeeInFiat
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapHistoryBreakdown
 import io.novafoundation.nova.feature_swap_impl.presentation.route.model.SwapRouteContent
 import io.novafoundation.nova.feature_swap_impl.presentation.route.model.SwapRouteItemModel
 import io.novafoundation.nova.feature_swap_impl.presentation.route.view.TokenAmountModel
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetIdWithAmount
 import io.novafoundation.nova.feature_wallet_api.domain.model.FiatAmount
+import io.novafoundation.nova.feature_wallet_api.domain.model.HistoricalToken
+import io.novafoundation.nova.feature_wallet_api.domain.model.amountFromPlanks
+import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.FiatFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatToken
+import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.TokenConfig
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.runtime.multiNetwork.chainWithAsset
+import java.math.BigDecimal
+import java.math.MathContext
+import javax.inject.Inject
 
 class SwapRouteDetailsFormatter @Inject constructor(
     private val tokenFormatter: TokenFormatter,
@@ -97,8 +97,8 @@ class SwapRouteDetailsFormatter @Inject constructor(
         if (history == null) return SwapRouteContent(items = emptyList(), showProviderTerms = false)
 
         return SwapRouteContent(
-            items = format(history.record, history.chains, history.tokens),
-            showProviderTerms = history.record.steps.last() is SwapHistoryStep.ExchangerA,
+            items = format(history.record, history.chains, history.tokens, history.firstStep, history.lastStep),
+            showProviderTerms = history.record.steps[history.lastStep] is SwapHistoryStep.ExchangerA,
         )
     }
 
@@ -106,7 +106,10 @@ class SwapRouteDetailsFormatter @Inject constructor(
         record: SwapHistoryRecord,
         chains: Map<ChainId, Chain>,
         prices: Map<FullChainAssetId, HistoricalToken>,
+        firstStep: Int = 0,
+        lastStep: Int = record.steps.lastIndex,
     ): List<SwapRouteItemModel> = record.steps.flatMapIndexed { index, step ->
+        if (index !in firstStep..lastStep) return@flatMapIndexed emptyList()
         val pay = record.stepPay(index)
         val from = Amount(
             network = chains[step.assetIn.id.chainId]?.name ?: step.assetIn.id.chainId,
@@ -140,7 +143,7 @@ class SwapRouteDetailsFormatter @Inject constructor(
         val amount = fiat?.let { fiatFormatter.formatFiat(it.price, it.currency) } ?: segment.fee.allBasicFees()
             .groupBy { it.asset.fullId }
             .values.joinToString(" + ") { fees ->
-                tokenFormatter.formatToken(fees.sumOf { it.amount }, fees.first().asset)
+                tokenFormatter.formatToken(fees.sumOf { it.displayAmount }, fees.first().asset)
             }
         return resourceManager.getString(R.string.common_fee_with_label, amount)
     }

@@ -1,5 +1,10 @@
 package io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.balances.evmNative
 
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.produceIn
+import kotlin.time.Duration.Companion.seconds
 import io.novafoundation.nova.core.ethereum.Web3Api
 import io.novafoundation.nova.core.updater.SharedRequestsBuilder
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
@@ -18,13 +23,15 @@ import io.novafoundation.nova.runtime.multiNetwork.getCallEthereumApiOrThrow
 import io.novafoundation.nova.runtime.multiNetwork.getSubscriptionEthereumApiOrThrow
 import io.novasama.substrate_sdk_android.runtime.AccountId
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.transform
 import org.web3j.protocol.core.DefaultBlockParameterName
 import java.math.BigInteger
+
+private val BALANCE_CHECK_INTERVAL = 6.seconds
+
+private const val MAX_BLOCKS_PER_CHECK = 64
 
 class EvmNativeAssetBalance(
     private val assetCache: AssetCache,
@@ -78,36 +85,19 @@ class EvmNativeAssetBalance(
 
         val address = chain.addressOf(accountId)
 
-        return balanceSyncUpdateFlow(address, subscriptionApi, callApi).map { balanceUpdate ->
-            assetCache.updateNonLockableAsset(metaAccount.id, chainAsset, balanceUpdate.newBalance)
-
-            balanceUpdate.syncUpdate
-        }
-    }
-
-    private fun balanceSyncUpdateFlow(
-        address: String,
-        subscriptionApi: Web3Api,
-        callApi: Web3Api
-    ): Flow<EvmNativeBalanceUpdate> {
         return flow {
-            val initialBalance = callApi.getLatestNativeBalance(address)
-            emit(EvmNativeBalanceUpdate(initialBalance, BalanceSyncUpdate.NoCause))
+            var currentBalance = callApi.getLatestNativeBalance(address)
+            assetCache.updateNonLockableAsset(metaAccount.id, chainAsset, currentBalance)
+            emit(BalanceSyncUpdate.NoCause)
 
-            var currentBalance = initialBalance
-
-            val realtimeUpdates = subscriptionApi.newHeadsFlow().transform { newHead ->
-                val blockHash = newHead.params.result.hash
-                val newBalance = callApi.getLatestNativeBalance(address)
-
-                if (newBalance != currentBalance) {
-                    currentBalance = newBalance
-                    val update = EvmNativeBalanceUpdate(newBalance, BalanceSyncUpdate.CauseFetchable(blockHash))
-                    emit(update)
+            subscriptionApi.newHeadsFlow().map { it.params.result.hash }.balanceCheckBlocks().collect { hashes ->
+                val balance = callApi.getLatestNativeBalance(address)
+                if (balance != currentBalance) {
+                    currentBalance = balance
+                    assetCache.updateNonLockableAsset(metaAccount.id, chainAsset, balance)
+                    hashes.forEach { emit(BalanceSyncUpdate.CauseFetchable(it)) }
                 }
             }
-
-            emitAll(realtimeUpdates)
         }
     }
 
@@ -116,7 +106,16 @@ class EvmNativeAssetBalance(
     }
 }
 
-private class EvmNativeBalanceUpdate(
-    val newBalance: Balance,
-    val syncUpdate: BalanceSyncUpdate,
-)
+internal fun Flow<String>.balanceCheckBlocks(): Flow<Set<String>> = flow {
+    coroutineScope {
+        val heads = distinctUntilChanged().produceIn(this)
+        for (first in heads) {
+            val blocks = linkedSetOf(first)
+            while (blocks.size < MAX_BLOCKS_PER_CHECK) {
+                blocks += heads.tryReceive().getOrNull() ?: break
+            }
+            emit(blocks)
+            delay(BALANCE_CHECK_INTERVAL)
+        }
+    }
+}

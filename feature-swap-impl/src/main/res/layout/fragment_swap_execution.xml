@@ -192,25 +192,6 @@
                 android:background="@drawable/bg_block_16"
                 app:layout_constraintTop_toBottomOf="@id/swapExecutionTimeline" />
 
-            <io.novafoundation.nova.common.view.TableView
-                android:id="@+id/swapExecutionResultInfo"
-                app:showBackground="false"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="16dp"
-                android:layout_marginTop="12dp"
-                android:visibility="gone"
-                app:layout_constraintTop_toBottomOf="@id/swapExecutionSteps">
-
-                <io.novafoundation.nova.common.view.TableCellView
-                    android:id="@+id/swapExecutionSupportId"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:visibility="gone"
-                    app:title="@string/swap_external_exchange_id" />
-
-            </io.novafoundation.nova.common.view.TableView>
-
             <FrameLayout
                 android:id="@+id/swapExecutionDetails"
                 android:layout_width="match_parent"
@@ -219,7 +200,7 @@
                 android:layout_marginTop="12dp"
                 android:background="@drawable/bg_swap_timeline_card"
                 android:visibility="gone"
-                app:layout_constraintTop_toBottomOf="@id/swapExecutionResultInfo">
+                app:layout_constraintTop_toBottomOf="@id/swapExecutionSteps">
 
                 <io.novafoundation.nova.common.view.TableView
                     android:id="@+id/swapExecutionDetailsRows"
@@ -261,13 +242,6 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         app:title="@string/wallet_recipient"
-                        android:visibility="gone" />
-
-                    <io.novafoundation.nova.common.view.TableCellView
-                        android:id="@+id/swapExecutionExchangeId"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        app:title="@string/swap_external_exchange_id"
                         android:visibility="gone" />
 
                     <io.novafoundation.nova.common.view.TableCellView

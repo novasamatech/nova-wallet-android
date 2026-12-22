@@ -13,6 +13,7 @@ import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.t
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.WeightedAssetTransfer
 import io.novafoundation.nova.feature_wallet_api.domain.TransferSubmissionMode
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
+import io.novafoundation.nova.feature_wallet_impl.domain.evm.EvmTransferSubmission
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
@@ -34,7 +35,7 @@ class RealSendUseCaseTest {
         val walletRepository = mock(WalletRepository::class.java)
         val transfer = mock(WeightedAssetTransfer::class.java)
         val fee = mock(SubmissionFee::class.java)
-        val receipt = ExtrinsicSubmission(
+        val receipt = ExtrinsicSubmission.Substrate(
             hash = "0xf0",
             submissionOrigin = SubmissionOrigin.singleOrigin(byteArrayOf(1)),
             callExecutionType = CallExecutionType.IMMEDIATE,
@@ -58,7 +59,12 @@ class RealSendUseCaseTest {
         `when`(source.transfers).thenReturn(transfers)
         val historyFailure = IllegalStateException("History write failed")
         `when`(walletRepository.insertPendingTransfer(receipt.hash, transfer, fee)).thenThrow(historyFailure)
-        val sender = RealSendUseCase(walletRepository, registry)
+        val evmTransferSubmission = mock(EvmTransferSubmission::class.java)
+        val sender = RealSendUseCase(
+            walletRepository = walletRepository,
+            assetSourceRegistry = registry,
+            evmTransferSubmission = evmTransferSubmission,
+        )
         var journaledHash: String? = null
 
         val mode = TransferSubmissionMode.RecordedBeforeBroadcast { signed -> journaledHash = signed.hash }

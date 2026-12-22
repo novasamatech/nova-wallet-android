@@ -16,7 +16,7 @@ internal class SwapCompletedOperationsFormatter @Inject constructor(
     private val tokenFormatter: TokenFormatter,
 ) {
 
-    fun format(record: SwapHistoryRecord, chains: Map<ChainId, Chain>): SwapCompletedOperationsModel? {
+    fun format(record: SwapHistoryRecord, chains: Map<ChainId, Chain>, resumable: Boolean = false): SwapCompletedOperationsModel? {
         if (record.steps.lastOrNull() !is SwapHistoryStep.ExchangerA) return null
         val completed = record.completedOnChainSteps
         if (completed.isEmpty()) return null
@@ -30,20 +30,24 @@ internal class SwapCompletedOperationsFormatter @Inject constructor(
             resourceManager.getString(R.string.swap_operations_on_network, networks.joinToString())
         }
 
+        val destination = chains[completed.last().assetOut.id.chainId]?.name
         return SwapCompletedOperationsModel(
-            title = title,
-            summary = summary(record.pay, completed),
+            title = if (resumable) resourceManager.getString(R.string.swap_part_title, 1, title) else title,
+            summary = summary(record.pay, completed, destination.takeIf { resumable }),
+            time = if (resumable) completed.last().execution?.createdAt?.let(resourceManager::formatTime) else null,
             operations = completed.map { operation(it, chains) },
         )
     }
 
-    private fun summary(pay: SwapHistoryPay.Known, steps: List<SwapHistoryStep.OnChain>): String {
+    private fun summary(pay: SwapHistoryPay.Known, steps: List<SwapHistoryStep.OnChain>, destination: String?): String {
         val count = resourceManager.getQuantityString(R.plurals.swap_execution_operations_completed, steps.size, steps.size)
         val input = steps.first().assetIn.chainAsset ?: return count
         val received = receivedAmount(steps.last()) ?: return count
         val amount = tokenFormatter.formatToken(pay.amount, input.symbol, TokenConfig(useAbbreviation = false))
         val spent = if (pay is SwapHistoryPay.Estimated) resourceManager.getString(R.string.swap_history_estimated_amount, amount) else amount
         val pair = resourceManager.getString(R.string.swap_history_pair, spent, received)
+        if (destination != null) return resourceManager.getString(R.string.swap_completed_pair, pair, destination)
+
         return resourceManager.getString(R.string.swap_operations_summary, pair, count)
     }
 

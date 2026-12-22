@@ -17,13 +17,15 @@ data class Operation(
     val chainAsset: Chain.Asset,
     val extrinsicHash: String?,
     val status: Status,
+    val evmBlockHash: String? = null,
+    val evmBlockNumber: BigInteger? = null
 ) {
 
     sealed class Type {
 
         data class Extrinsic(
             val content: Content,
-            val fee: BigInteger,
+            val fee: BigInteger?,
             val fiatFee: BigDecimal?,
         ) : Type() {
 

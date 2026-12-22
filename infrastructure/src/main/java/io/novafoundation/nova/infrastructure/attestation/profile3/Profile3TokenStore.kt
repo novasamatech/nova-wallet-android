@@ -1,6 +1,7 @@
 package io.novafoundation.nova.infrastructure.attestation.profile3
 
 import io.novafoundation.nova.infrastructure.attestation.AttestationSigning
+import io.novafoundation.nova.infrastructure.crypto.AesGcmCipher
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -8,6 +9,7 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.security.GeneralSecurityException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okio.ByteString.Companion.toByteString
@@ -15,6 +17,7 @@ import okio.ByteString.Companion.toByteString
 interface Profile3TokenStore {
     suspend fun read(scope: Profile3TokenScope): Profile3TokenRecord?
 
+    @Throws(GeneralSecurityException::class, IOException::class, IllegalArgumentException::class)
     suspend fun write(record: Profile3TokenRecord)
 
     suspend fun remove(scope: Profile3TokenScope)
@@ -24,7 +27,7 @@ interface Profile3TokenStore {
 
 class EncryptedProfile3TokenStore(
     private val directory: File,
-    private val cipher: Profile3TokenCipher,
+    private val cipher: AesGcmCipher,
     private val clock: Profile3TokenClock
 ) : Profile3TokenStore {
 

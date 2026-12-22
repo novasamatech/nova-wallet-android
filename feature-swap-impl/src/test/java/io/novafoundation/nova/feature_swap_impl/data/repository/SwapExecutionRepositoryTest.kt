@@ -193,7 +193,7 @@ class SwapExecutionRepositoryTest {
         assertEquals(false, repository.isActive(sessionId))
     }
 
-    private fun submission() = ExtrinsicSubmission(
+    private fun submission() = ExtrinsicSubmission.Substrate(
         hash = "hash",
         submissionOrigin = origin,
         callExecutionType = CallExecutionType.IMMEDIATE,

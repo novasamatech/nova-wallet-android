@@ -1,5 +1,8 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import io.novafoundation.nova.runtime.ethereum.EvmRpcException
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.usesEvmTransfers
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.data.storage.DebugSettings
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.requireCurrentMode
@@ -68,6 +71,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
         SwapRegionUnavailableException::class,
         SigningCancelledException::class,
         RpcException::class,
+        EvmRpcException::class,
         IOException::class,
         IllegalStateException::class,
     )
@@ -90,6 +94,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
         val wallet = accountRepository.getMetaAccount(metaAccountId)
         if (wallet.type == LightMetaAccount.Type.WATCH_ONLY) throw WatchOnlySwapOrderException()
 
+        require(!quote.assetIn.usesEvmTransfers() || fee is EvmFee)
         depositSender.requireImmediate(wallet)
         require(fee.asset.chainId == payChain.id && fee.submissionOrigin.executingAccount.contentEquals(wallet.accountIdIn(payChain)))
         val assets = assetsValidationContextFactory.create(metaAccountId)
@@ -129,7 +134,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
         }
     }
 
-    @Throws(IllegalStateException::class, IOException::class)
+    @Throws(IllegalStateException::class, IOException::class, SwapRegionUnavailableException::class)
     private suspend fun createOrder(
         key: OrderAttemptKey,
         quote: SwapQuote,
@@ -137,14 +142,21 @@ class ExternalSwapOrderInteractor @Inject constructor(
         minimumReceive: Balance,
         payChain: Chain,
     ): ExternalSwapOrder.Created {
-        val order = try {
-            orderRepository.createOrder(key, payChain, quote.simulation).checkAmounts(quote, limit, minimumReceive)
-        } catch (refused: SwapRegionUnavailableException) {
-            withContext(NonCancellable) { orderRepository.deletePendingAttempt(key) }
-            throw refused
-        }
+        val order = runCatching {
+            orderRepository.createAndSaveOrder(
+                key = key,
+                payChain = payChain,
+                simulation = quote.simulation,
+            ) { created ->
+                created.checkAmounts(quote, limit, minimumReceive)
+            }
+        }.onFailure { failure ->
+            if (failure is SwapRegionUnavailableException) {
+                withContext(NonCancellable) { orderRepository.deletePendingAttempt(key) }
+            }
+            currentCoroutineContext().ensureActive()
+        }.getOrThrow()
         withContext(NonCancellable) {
-            orderRepository.saveCreatedOrder(key, order)
             when (order) {
                 is ExternalSwapOrder.AwaitingDeposit -> {
                     if (!isSimulatedOrderId(order.orderId)) termsPreferences.markAccepted(SwapExchangeType.EXCHANGER_A)
@@ -155,7 +167,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
         return order
     }
 
-    @Throws(IllegalStateException::class, IOException::class)
+    @Throws(IllegalStateException::class, IOException::class, SwapRegionUnavailableException::class)
     private suspend fun refreshOrder(
         key: OrderAttemptKey,
         quote: SwapQuote,
@@ -188,7 +200,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
         }
     }
 
-    @Throws(SigningCancelledException::class, RpcException::class, IOException::class, IllegalStateException::class)
+    @Throws(SigningCancelledException::class, RpcException::class, EvmRpcException::class, IOException::class, IllegalStateException::class)
     private suspend fun signAndSubmitDeposit(
         key: OrderAttemptKey,
         depositAddress: String,
@@ -198,7 +210,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
         fee: SubmissionFee,
     ): ExternalSwapOrderState {
         var stage: DepositSubmissionStage = DepositSubmissionStage.Signing
-        try {
+        runCatching {
             currentCoroutineContext().ensureActive()
             val acceptedHash = depositSender.submit(
                 wallet = wallet,
@@ -207,6 +219,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
                 depositAddress = depositAddress,
                 amount = quote.planksIn,
                 fee = fee,
+                onDepositRejected = { hash -> orderRepository.rejectDeposit(key, hash) },
             ) { signedHash ->
                 currentCoroutineContext().ensureActive()
                 require(signedHash.isNotBlank())
@@ -223,28 +236,30 @@ class ExternalSwapOrderInteractor @Inject constructor(
             withContext(NonCancellable) {
                 orderRepository.markSubmitted(key)
             }
-        } catch (failure: Exception) {
-            when (stage) {
-                DepositSubmissionStage.Signing -> {
-                    try {
-                        withContext(NonCancellable) { orderRepository.cancelSigning(key) }
-                    } catch (saveFailure: Exception) {
-                        failure.addSuppressed(saveFailure)
-                    }
-                    throw failure
-                }
-                is DepositSubmissionStage.HashRecorded -> {
-                    if (failure is CancellationException) throw failure
-                    Log.w("Swaps", "External deposit submission outcome requires tracking (${failure.javaClass.simpleName})")
+        }.getOrElse { failure ->
+            if (failure !is Exception) throw failure
+            // Room can still roll back after the callback returns. Only a durable hash prevents retry.
+            val recorded = withContext(NonCancellable) {
+                runCatching {
+                    val hasHash = stage is DepositSubmissionStage.HashRecorded && orderRepository.getExecution(key)?.signedHash != null
+                    if (!hasHash) orderRepository.cancelSigning(key)
+                    hasHash
+                }.getOrElse { recoveryFailure ->
+                    if (recoveryFailure !is Exception) throw recoveryFailure
+                    failure.addSuppressed(recoveryFailure)
+                    stage is DepositSubmissionStage.HashRecorded
                 }
             }
+            if (!recorded) throw failure
+            if (failure is CancellationException) throw failure
+            Log.w("Swaps", "External deposit submission outcome requires tracking (${failure.javaClass.simpleName})")
         }
 
         // Reconciliation may have confirmed or rejected the hash while submission was in flight.
-        return try {
+        return runCatching {
             orderRepository.observe(key).first().toOrderState()
-        } catch (failure: Exception) {
-            if (failure is CancellationException) throw failure
+        }.getOrElse { failure ->
+            if (failure !is Exception || failure is CancellationException) throw failure
             Log.w("Swaps", "Could not read the recorded external deposit outcome (${failure.javaClass.simpleName})")
             ExternalSwapOrderState.DepositSubmissionUnknown
         }

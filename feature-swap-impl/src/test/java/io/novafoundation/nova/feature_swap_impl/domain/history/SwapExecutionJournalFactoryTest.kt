@@ -144,7 +144,7 @@ class SwapExecutionJournalFactoryTest {
         submissionHierarchy = hierarchy,
     )
 
-    private fun submission(type: CallExecutionType) = ExtrinsicSubmission(
+    private fun submission(type: CallExecutionType) = ExtrinsicSubmission.Substrate(
         hash = "hash",
         submissionOrigin = SubmissionOrigin.singleOrigin(byteArrayOf(1)),
         callExecutionType = type,

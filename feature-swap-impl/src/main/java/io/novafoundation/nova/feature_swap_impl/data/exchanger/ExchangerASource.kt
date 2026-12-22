@@ -41,6 +41,7 @@ class ExchangerASource(
         return regionProtected { api.quote(url, request, header) }
     }
 
+    @Throws(IOException::class, SwapRegionUnavailableException::class)
     suspend fun requireRegionAccess() {
         val url = infrastructureUrls.resolve("/v1/exchanger-a/region-check")
         when (regionProtected { api.regionCheck(url) }.available) {
@@ -50,7 +51,7 @@ class ExchangerASource(
         }
     }
 
-    @Throws(IOException::class)
+    @Throws(IOException::class, SwapRegionUnavailableException::class)
     suspend fun createOrder(
         request: ExchangerAOrderRequest,
         simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
@@ -63,11 +64,12 @@ class ExchangerASource(
             throw IOException("Exchange order does not match the requested simulation mode")
         }
 
-        if (order.state.isNullOrBlank() || order.pollAfterSeconds < 0 ||
+        if (order.orderKey.isNullOrBlank() || !ORDER_KEY.matches(order.orderKey)) throw ExchangerAIncompleteOrder(orderId = order.orderId)
+        if (!isValidExchangeOrderId(order.orderId) || order.state.isNullOrBlank() || order.pollAfterSeconds < 0 ||
             order.depositAddress.isNullOrBlank() || order.payAmount.isNullOrBlank() || order.receiveAmount.isNullOrBlank() ||
             order.payoutAddress.isNullOrBlank() || order.refundAddress.isNullOrBlank()
         ) {
-            throw ExchangerAIncompleteOrder(order.orderId)
+            throw ExchangerAIncompleteOrder(orderId = order.orderId, orderKey = order.orderKey)
         }
         return order
     }
@@ -75,9 +77,11 @@ class ExchangerASource(
     @Throws(IOException::class, IllegalArgumentException::class)
     suspend fun orderStatus(
         orderId: String,
+        orderKey: String,
         simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
     ): ExchangerAOrderStatusRemote {
-        require(ORDER_ID.matches(orderId)) { "Invalid order ID" }
+        require(isValidExchangeOrderId(orderId)) { "Invalid order ID" }
+        require(ORDER_KEY.matches(orderKey)) { "Invalid order key" }
         val url = infrastructureUrls.resolve("/v1/exchanger-a/orders/$orderId")
         // The backend routes a saved simulated ID to its simulator even without a scenario header.
         val header = if (isSimulatedOrderId(orderId)) {
@@ -86,7 +90,7 @@ class ExchangerASource(
         } else {
             null
         }
-        val status = api.orderStatus(url, header)
+        val status = api.orderStatus(url = url, orderKey = orderKey, simulation = header)
         val missingDetails = null in listOf<Any?>(status.payAmount, status.receiveAmount, status.refund)
         if (status.orderId != orderId || status.state.isNullOrBlank() || missingDetails) {
             throw IOException("Invalid order status response")
@@ -138,8 +142,10 @@ class ExchangerASource(
     private companion object {
         const val HTTP_UNAVAILABLE_FOR_LEGAL_REASONS = 451
         const val SIMULATION_HOST = "nova-infra-dev.novasama-tech.org"
-        val ORDER_ID = Regex("[a-z0-9]{14,24}")
+        val ORDER_KEY = Regex("k[1-9][0-9]?_[A-Za-z0-9_-]{22}")
     }
 }
 
-internal class ExchangerAIncompleteOrder(val orderId: String) : IOException("Incomplete order creation response")
+private val ORDER_ID = Regex("[a-z0-9]{14,24}")
+
+internal fun isValidExchangeOrderId(orderId: String): Boolean = ORDER_ID.matches(orderId)

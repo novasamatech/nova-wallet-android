@@ -53,14 +53,35 @@ data class SwapQuotePayload(
 data class SwapRouteEdgePayload(
     val assetIn: AssetPayload,
     val assetOut: AssetPayload,
-    val exchangeType: SwapExchangeType,
+    val exchange: Exchange,
     val pool: String?,
     val quotedAmount: BigInteger,
     val quote: BigInteger,
     val executionTime: SwapExecutionTimeRangePayload? = null,
     val simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
     val providerWarning: String? = null,
-) : Parcelable
+) : Parcelable {
+
+    val exchangeType: SwapExchangeType
+        get() = when (exchange) {
+            is Exchange.OnChain -> exchange.type
+            is Exchange.ExchangerA -> SwapExchangeType.EXCHANGER_A
+        }
+
+    sealed interface Exchange : Parcelable {
+
+        @Parcelize
+        data class OnChain(val type: SwapExchangeType) : Exchange {
+
+            init {
+                require(type != SwapExchangeType.EXCHANGER_A)
+            }
+        }
+
+        @Parcelize
+        data class ExchangerA(val payAssetId: Int, val receiveAssetId: Int) : Exchange
+    }
+}
 
 @Parcelize
 data class SwapExecutionTimeRangePayload(
@@ -96,6 +117,7 @@ data class SwapFeeAmountPayload(
     val executingAccount: ByteArray? = null,
     val signingAccount: ByteArray? = null,
     val label: String? = null,
+    val gas: SwapGasPayload? = null,
 ) : Parcelable
 
 @Parcelize

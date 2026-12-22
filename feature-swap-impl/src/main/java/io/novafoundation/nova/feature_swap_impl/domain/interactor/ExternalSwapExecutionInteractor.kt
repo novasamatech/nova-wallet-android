@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.domain.interactor
 
+import io.novafoundation.nova.runtime.ethereum.EvmRpcException
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.usesEvmTransfers
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapRemainingRoute
 import android.util.Log
 import io.novafoundation.nova.common.base.errors.SigningCancelledException
@@ -106,6 +108,7 @@ internal class ExternalSwapExecutionInteractor @Inject constructor(
         SwapRegionUnavailableException::class,
         SigningCancelledException::class,
         RpcException::class,
+        EvmRpcException::class,
         IOException::class,
         IllegalStateException::class,
     )
@@ -122,7 +125,7 @@ internal class ExternalSwapExecutionInteractor @Inject constructor(
                 attemptId = session.orderAttemptId,
                 quote = quote,
                 reviewedLimit = limit,
-                fee = payload.fee.initialSubmissionFee
+                fee = payload.fee.initialSubmissionFee.fee
             )
         }.getOrElse { error ->
             if (error.isDepositRestriction()) throw error
@@ -130,6 +133,9 @@ internal class ExternalSwapExecutionInteractor @Inject constructor(
             // A lost response can leave a signed deposit. Resume the saved attempt without sending it again.
             val saved = orderState(payload.metaAccountId).first()
             if (saved == ExternalSwapOrderState.NotStarted) throw error
+            if (saved == ExternalSwapOrderState.Created && quote.assetIn.usesEvmTransfers()) {
+                return ExternalSwapOrderState.ReviewDeposit
+            }
             saved
         }
     }
@@ -165,6 +171,7 @@ internal class ExternalSwapExecutionInteractor @Inject constructor(
                     emit(Deposit.AWAITING_CONFIRMATION)
                 }
             }
+            ExternalSwapOrderState.ReviewDeposit -> emit(reviewOrder(metaAccountId, SwapExecutionProgress.ReviewOrder.Reason.UNPAID))
             ExternalSwapOrderState.DepositBlocked -> emit(Deposit.BLOCKED)
             is ExternalSwapOrderState.OutsideSwapLimits -> emit(
                 SwapExecutionProgress.OutsideLimits(payAmount = order.payAmount, receiveAmount = order.receiveAmount)
@@ -324,7 +331,7 @@ internal suspend fun CoroutineScope.awaitDepositState(
 }
 
 private fun ExternalSwapOrderState.needsReview(): Boolean = when (this) {
-    ExternalSwapOrderState.NotStarted, ExternalSwapOrderState.CreationPending, ExternalSwapOrderState.Created -> true
+    ExternalSwapOrderState.NotStarted, ExternalSwapOrderState.CreationPending, ExternalSwapOrderState.Created, ExternalSwapOrderState.ReviewDeposit -> true
     ExternalSwapOrderState.Simulated, ExternalSwapOrderState.DepositSigning, ExternalSwapOrderState.DepositBlocked, ExternalSwapOrderState.DepositRejected,
     ExternalSwapOrderState.DepositSubmissionUnknown, ExternalSwapOrderState.DepositSubmitted, is ExternalSwapOrderState.OutsideSwapLimits -> false
 }

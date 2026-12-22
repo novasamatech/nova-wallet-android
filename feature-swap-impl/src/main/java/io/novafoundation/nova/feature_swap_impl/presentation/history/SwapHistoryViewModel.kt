@@ -1,43 +1,44 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history
 
-import io.novafoundation.nova.common.base.BaseViewModel
 import androidx.annotation.StringRes
-import io.novafoundation.nova.feature_swap_impl.R
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
+import androidx.lifecycle.viewModelScope
+import io.novafoundation.nova.common.base.BaseViewModel
 import io.novafoundation.nova.common.list.toListWithHeaders
-import io.novafoundation.nova.common.mixin.retry.RetryMixin
 import io.novafoundation.nova.common.mixin.api.Retriable
+import io.novafoundation.nova.common.mixin.retry.RetryMixin
 import io.novafoundation.nova.common.utils.inBackground
+import io.novafoundation.nova.common.utils.launchUnit
 import io.novafoundation.nova.common.utils.withSafeLoading
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
+import io.novafoundation.nova.feature_swap_impl.R
+import io.novafoundation.nova.feature_swap_impl.data.SwapHistoryPriceSource
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryInteractor
-import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
-import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
+import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.openSwapHistoryDetailsIfWalletSelected
+import io.novafoundation.nova.feature_swap_impl.presentation.history.filters.SwapHistoryFiltersCommunicator
+import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import androidx.lifecycle.viewModelScope
-import io.novafoundation.nova.common.utils.launchUnit
-import io.novafoundation.nova.feature_swap_impl.data.SwapHistoryPriceSource
-import io.novafoundation.nova.feature_swap_impl.presentation.history.filters.SwapHistoryFiltersCommunicator
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SwapHistoryViewModel internal constructor(
     private val selectedAccountUseCase: SelectedAccountUseCase,
     private val router: SwapRouter,
     retryMixinFactory: RetryMixin.Factory,
-    historyInteractor: SwapHistoryInteractor,
+    private val historyInteractor: SwapHistoryInteractor,
     chainRegistry: ChainRegistry,
     private val historyFormatter: SwapHistoryFormatter,
     private val priceSource: SwapHistoryPriceSource,
@@ -64,8 +65,11 @@ class SwapHistoryViewModel internal constructor(
                         historyInteractor.observeHistory(account.id),
                         chainRegistry.chainsById,
                         filters,
-                        transform = ::content,
-                    ).flatMapLatest { it }.inBackground()
+                    ) { records, chains, filters ->
+                        content(records, chains, filters).onEach {
+                            if (!filters.isFiltered) historyInteractor.markHistoryViewed(account.id, records)
+                        }
+                    }.flatMapLatest { it }.inBackground()
                 },
                 transform = { it.withSafeLoading() },
             )
@@ -115,9 +119,7 @@ class SwapHistoryViewModel internal constructor(
     }
 
     internal fun operationClicked(item: SwapHistoryItemModel) = launchUnit {
-        if (selectedAccountUseCase.getSelectedMetaAccount().id == item.id.metaAccountId) {
-            router.openSwapHistoryDetails(item.id)
-        }
+        router.openSwapHistoryDetailsIfWalletSelected(item.id, selectedAccountUseCase.getSelectedMetaAccount().id)
     }
 
     fun backClicked() {

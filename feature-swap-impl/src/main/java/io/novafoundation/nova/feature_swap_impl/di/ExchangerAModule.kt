@@ -11,6 +11,9 @@ import io.novafoundation.nova.common.di.scope.FeatureScope
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapExecutionTracking
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecutionTracker
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAApi
+import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderKeyCipher
+import io.novafoundation.nova.infrastructure.crypto.AesGcmCipher
+import io.novafoundation.nova.infrastructure.crypto.AndroidKeystoreAesKey
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAAssetsRepository
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAQuoteRepository
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerASource
@@ -56,6 +59,14 @@ class ExchangerAModule {
         debugSettings: DebugSettings,
     ): ExchangerAQuoteRepository {
         return ExchangerAQuoteRepository(source = source, amountConstraints = amountConstraints, debugSettings = debugSettings)
+    }
+
+    @Provides
+    @FeatureScope
+    fun provideExchangerAOrderKeyCipher(): ExchangerAOrderKeyCipher {
+        val key = AndroidKeystoreAesKey("nova.exchanger-a.order-key.v1")
+        val cipher = AesGcmCipher(key)
+        return ExchangerAOrderKeyCipher(cipher)
     }
 
     @Provides

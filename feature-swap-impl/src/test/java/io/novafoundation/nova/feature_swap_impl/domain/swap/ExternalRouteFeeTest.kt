@@ -40,17 +40,21 @@ import kotlinx.coroutines.flow.toList
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_impl.domain.TestComputationalCache
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.AssetExchange
+import io.novafoundation.nova.feature_swap_impl.data.assetExchange.ParentQuoterArgs
 import android.util.Log
 import org.mockito.Mockito.mockStatic
 import io.novafoundation.nova.common.utils.Fraction
+import io.novafoundation.nova.common.validation.ValidationStatus
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentProviderRegistry
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
 import io.novafoundation.nova.feature_account_api.data.signer.SignerProvider
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
+import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationDisplayData
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionObserver
@@ -72,6 +76,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.fee.SubmissionOnlyAt
 import io.novafoundation.nova.feature_swap_api.domain.model.routeId
 import io.novafoundation.nova.feature_swap_core.domain.paths.RealPathQuoterFactory
 import io.novafoundation.nova.feature_swap_core_api.data.paths.model.QuotedEdge
+import io.novafoundation.nova.feature_swap_core_api.data.primitive.errors.SwapQuoteException
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.assetConversion.AssetConversionExchangeFactory
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.crossChain.CrossChainTransferAssetExchangeFactory
@@ -84,19 +89,27 @@ import io.novafoundation.nova.feature_swap_impl.domain.SwapInputReserve
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerASwapPair
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerACatalogue
+import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
+import io.novafoundation.nova.feature_swap_impl.domain.validation.validations.SwapCanPayExtraFeesValidation
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
+import io.novafoundation.nova.feature_wallet_api.domain.model.Asset
+import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.repository.ChainStateRepository
 import io.novafoundation.nova.test_shared.any
 import io.novafoundation.nova.test_shared.whenever
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.`when`
@@ -170,6 +183,113 @@ class ExternalRouteFeeTest {
     private val hydraUsdt = asset("hydration", 3)
     private val usdt = asset("hub", 1)
     private val tao = asset("bittensor", 0)
+    private val eth = asset("ethereum", 0)
+
+    private lateinit var swapHost: AssetExchange.SwapHost
+
+    @Test
+    fun `receive selection permits adding a chain account before confirming the pair`() = runBlocking {
+        verifyAddingAccount(selectingPay = false)
+    }
+
+    @Test
+    fun `pay selection permits adding an Ethereum address before confirming the pair`() = runBlocking {
+        verifyAddingAccount(selectingPay = true)
+    }
+
+    private suspend fun CoroutineScope.verifyAddingAccount(selectingPay: Boolean) {
+        prepareSelection()
+        if (selectingPay) depositEdge(from = eth, to = dot) else depositEdge(from = dot, to = eth)
+
+        mockStatic(Log::class.java).use {
+            val options = service.selectionAvailability(dot.fullId, selectingPay, 7, this).first()
+            assertTrue(eth.fullId in options.compatible)
+            assertFalse(service.isSelectionCompatible(eth.fullId, dot.fullId, selectingPay, 7, this))
+
+            addEthereumAddress(chainSpecific = !selectingPay)
+            assertTrue(service.isSelectionCompatible(eth.fullId, dot.fullId, selectingPay, 7, this))
+        }
+    }
+
+    @Test
+    fun `quoter retries a cached unavailable route after adding the missing address`() = runBlocking {
+        val edge = nativeAlternative()
+        val destination = eth.fullId
+        whenever(edge.to).thenReturn(destination)
+        prepareSelection(onChain = listOf(edge))
+        depositEdge(from = dot, to = eth)
+        val args = ParentQuoterArgs(
+            chainAssetIn = dot,
+            chainAssetOut = eth,
+            amount = 200.toBigInteger(),
+            swapDirection = SwapDirection.SPECIFIED_IN,
+            metaAccountId = 7,
+        )
+
+        mockStatic(Log::class.java).use {
+            service.selectionAvailability(dot.fullId, selectingPay = false, metaAccountId = 7, computationScope = this).first()
+            assertEquals(SwapQuoteException.NoRoute, runCatching { swapHost.quote(args) }.exceptionOrNull())
+            addEthereumAddress(chainSpecific = false)
+            assertEquals(99.toBigInteger(), swapHost.quote(args))
+        }
+    }
+
+    private suspend fun addEthereumAddress(chainSpecific: Boolean) {
+        val updated = mock(MetaAccount::class.java)
+        whenever(updated.id).thenReturn(7L)
+        whenever(updated.hasAccountIn(any())).thenReturn(true)
+        val address = ByteArray(20) { 1 }
+        if (chainSpecific) {
+            val account = MetaAccount.ChainAccount(metaId = 7, chainId = "ethereum", publicKey = null, accountId = address, cryptoType = null)
+            whenever(updated.chainAccounts).thenReturn(mapOf("ethereum" to account))
+        } else {
+            whenever(updated.ethereumAddress).thenReturn(address)
+        }
+        whenever(accountRepository.getMetaAccount(7)).thenReturn(updated)
+    }
+
+    @Test
+    fun `receive selection cannot use an absent address as an intermediate step`() = runBlocking {
+        val first = mock(OnChainSwapEdge::class.java)
+        val origin = dot.fullId
+        val intermediate = eth.fullId
+        whenever(first.from).thenReturn(origin)
+        whenever(first.to).thenReturn(intermediate)
+        whenever(first.restrictionKind).thenReturn(MutableStateFlow(SwapRestrictionKind.NONE))
+        prepareSelection(onChain = listOf(first))
+        depositEdge(from = eth, to = tao)
+
+        val options = mockStatic(Log::class.java).use {
+            service.selectionAvailability(origin, selectingPay = false, metaAccountId = 7, computationScope = this).first()
+        }
+        assertTrue(tao.fullId in options.available)
+        assertTrue(intermediate in options.compatible)
+        assertFalse(tao.fullId in options.compatible)
+    }
+
+    private suspend fun prepareSelection(onChain: List<SwapGraphEdge> = emptyList()) {
+        val hub = mock(Chain::class.java)
+        val ethereum = mock(Chain::class.java)
+        val bittensor = mock(Chain::class.java)
+        whenever(hub.assetsById).thenReturn(mapOf(0 to dot))
+        whenever(ethereum.assetsById).thenReturn(mapOf(0 to eth))
+        whenever(bittensor.assetsById).thenReturn(mapOf(0 to tao))
+        whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(mapOf("hub" to hub, "ethereum" to ethereum, "bittensor" to bittensor)))
+        whenever(chainRegistry.currentChains).thenReturn(MutableStateFlow(emptyList()))
+        val exchange = mock(AssetExchange::class.java)
+        whenever(exchange.availableDirectSwapConnections()).thenReturn(onChain)
+        whenever(crossChainTransferFactory.create(any())).thenAnswer {
+            swapHost = it.getArgument(0)
+            exchange
+        }
+
+        val wallet = mock(MetaAccount::class.java)
+        whenever(wallet.id).thenReturn(7L)
+        whenever(wallet.hasAccountIn(hub)).thenReturn(true)
+        whenever(wallet.hasAccountIn(bittensor)).thenReturn(true)
+        whenever(wallet.supportsAddingChainAccount(ethereum)).thenReturn(true)
+        whenever(accountRepository.getMetaAccount(7)).thenReturn(wallet)
+    }
 
     @Test
     fun `deposit submit and execute return failure until order execution is implemented`() = runBlocking {
@@ -233,6 +353,60 @@ class ExternalRouteFeeTest {
         assertEquals(dot.fullId, result.route.single().to)
         assertEquals(Balance.ONE, result.totalFeeAmount(tao))
         assertEquals(Balance.ZERO, result.totalFeeAmount(dot))
+    }
+
+    @Test
+    fun `an unpaid ERC20 deposit estimates the actual recipient and validates ETH against the full gas cap`() = runBlocking {
+        val native = asset("ethereum", 0)
+        val token = asset("ethereum", 1)
+        val recipient = "0x" + "ab".repeat(20)
+        val edge = depositEdge(token)
+        val amount = 123.toBigInteger()
+        val step = SegmentExecuteArgs(QuotedEdge(quotedAmount = amount, quote = Balance.TEN, edge = edge))
+        val args = SwapFeeArgs(
+            assetIn = token,
+            slippage = Fraction.ZERO,
+            executionPath = listOf(step),
+            direction = SwapDirection.SPECIFIED_IN,
+            firstSegmentFees = FeePaymentCurrency.Native,
+            metaAccountId = 7,
+            depositAddress = recipient,
+        )
+        val gas = EvmFee(
+            gasLimit = 50_000.toBigInteger(),
+            gasPricing = GasPricing.Eip1559(maxPriorityFeePerGas = Balance.ONE, maxFeePerGas = 9.toBigInteger(), expectedFeePerGas = 5.toBigInteger()),
+            submissionOrigin = SubmissionOrigin.singleOrigin(ByteArray(20) { 7 }),
+            asset = native,
+        )
+        val estimated = SubmissionOnlyAtomicSwapOperationFee(gas)
+        whenever(depositFeeEstimator.estimateFee(any(), any())).thenAnswer {
+            val operation = it.getArgument<AtomicSwapOperationArgs>(1)
+            assertEquals(recipient, operation.depositAddress)
+            assertEquals(7L, operation.metaAccountId)
+            assertEquals(amount, operation.estimatedSwapLimit.estimatedAmountIn)
+            estimated
+        }
+        whenever(swapInputReserve.requiredFor(any(), any())).thenReturn(SwapMaxAdditionalAmountDeduction(Balance.ZERO))
+        val fee = service.estimateFee(args)
+        assertEquals(Balance.ZERO, fee.totalFeeAmount(token))
+        assertEquals(gas.amount, fee.totalFeeAmount(native))
+
+        val assets = mock(AssetsValidationContext::class.java)
+        val balance = mock(Asset::class.java)
+        val payload = mock(SwapPayload::class.java)
+        val validation = SwapCanPayExtraFeesValidation(assets)
+        whenever(payload.fee).thenReturn(fee)
+        whenever(payload.amountIn).thenReturn(token.withAmount(amount))
+        whenever(assets.getAsset(native)).thenReturn(balance)
+        whenever(balance.transferableInPlanks).thenReturn(Balance.ZERO, gas.amount - Balance.ONE, gas.amount, gas.amount + Balance.ONE)
+        repeat(2) {
+            val status = validation.validate(payload) as ValidationStatus.NotValid
+            val failure = status.reason as SwapValidationFailure.InsufficientBalance.CannotPayFee
+            assertEquals(native, failure.feeAsset)
+            assertEquals(gas.amount, failure.fee)
+        }
+        assertTrue(validation.validate(payload) is ValidationStatus.Valid)
+        assertTrue(validation.validate(payload) is ValidationStatus.Valid)
     }
 
     @Test
@@ -441,7 +615,13 @@ class ExternalRouteFeeTest {
         var broadcasts = 0
         val operation = object : AtomicSwapOperation by baseOperation {
             override suspend fun execute(args: AtomicSwapOperationSubmissionArgs): Result<SwapExecutionCorrection> {
-                args.submissionCallbacks!!.onBeforeBroadcast(ExtrinsicSubmission("signed-hash", origin, CallExecutionType.IMMEDIATE, hierarchy))
+                val submission = ExtrinsicSubmission.Substrate(
+                    hash = "signed-hash",
+                    submissionOrigin = origin,
+                    callExecutionType = CallExecutionType.IMMEDIATE,
+                    submissionHierarchy = hierarchy,
+                )
+                args.submissionCallbacks!!.onBeforeBroadcast(submission)
                 broadcasts++
                 return Result.failure(IOException("Outcome unavailable"))
             }
@@ -488,8 +668,8 @@ class ExternalRouteFeeTest {
         return ExchangerAQuoteResult.Quote(
             args = args,
             limits = ExchangerAPayLimits(min = Balance.ONE, max = null),
-            amountIn = args.assetIn.withAmount(if (sell) args.amount else counterpart),
-            amountOut = args.assetOut.withAmount(if (sell) counterpart else args.amount),
+            amountIn = args.pair.assetIn.withAmount(if (sell) args.amount else counterpart),
+            amountOut = args.pair.assetOut.withAmount(if (sell) counterpart else args.amount),
             depositFee = null,
             withdrawalFee = null,
             executionTime = null,
@@ -511,7 +691,8 @@ class ExternalRouteFeeTest {
     }
 
     private suspend fun depositEdge(from: Chain.Asset, to: Chain.Asset = tao): SwapGraphEdge {
-        `when`(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(assetIn = from, assetOut = to)))
+        val pair = ExchangerASwapPair(assetIn = from, assetOut = to, remoteAssetInId = from.id, remoteAssetOutId = to.id)
+        `when`(catalogue.availablePairs()).thenReturn(listOf(pair))
         return externalExchange.availableDirectSwapConnections().single()
     }
 

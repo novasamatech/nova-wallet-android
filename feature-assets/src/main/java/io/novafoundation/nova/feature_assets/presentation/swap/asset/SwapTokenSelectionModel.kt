@@ -14,6 +14,7 @@ internal data class SwapTokenRow(
     val title: String,
     val network: String,
     val amount: AmountModel?,
+    val needsAccount: Boolean,
     val networkIcon: Icon,
     val restrictionKind: SwapRestrictionKind,
     val selected: Boolean

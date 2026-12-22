@@ -5,6 +5,14 @@ import androidx.room.Embedded
 import androidx.room.Entity
 import io.novafoundation.nova.core_db.model.AssetAndChainId
 
+internal const val OPERATION_SOURCE_BLOCKCHAIN = 0
+internal const val OPERATION_SOURCE_REMOTE = 1
+internal const val OPERATION_SOURCE_APP = 2
+
+internal const val OPERATION_STATUS_PENDING = 0
+internal const val OPERATION_STATUS_COMPLETED = 1
+internal const val OPERATION_STATUS_FAILED = 2
+
 @Entity(
     tableName = "operations",
     primaryKeys = ["id", "address", "chainId", "assetId"],
@@ -21,11 +29,15 @@ data class OperationBaseLocal(
     val hash: String?,
 ) {
 
-    enum class Source {
-        BLOCKCHAIN, REMOTE, APP
+    enum class Source(val storedValue: Int) {
+        BLOCKCHAIN(OPERATION_SOURCE_BLOCKCHAIN),
+        REMOTE(OPERATION_SOURCE_REMOTE),
+        APP(OPERATION_SOURCE_APP)
     }
 
-    enum class Status {
-        PENDING, COMPLETED, FAILED
+    enum class Status(val storedValue: Int) {
+        PENDING(OPERATION_STATUS_PENDING),
+        COMPLETED(OPERATION_STATUS_COMPLETED),
+        FAILED(OPERATION_STATUS_FAILED)
     }
 }

@@ -117,14 +117,14 @@ class SwapHistoryAccountsFormatterTest {
     }
 
     @Test
-    fun `unavailable networks preserve full captured address copying`() = runTest {
+    fun `unavailable networks show the full captured address`() = runTest {
         decorate("saved-signing-address", null)
         decorate("saved-payout-address", null)
 
         val rows = formatter.format(record(externalStep()), emptyMap())
 
-        assertEquals("saved-signing-address", (rows[1].action as Action.Copy).value)
-        assertEquals("saved-payout-address", (rows[2].action as Action.Copy).value)
+        assertEquals("saved-signing-address", (rows[1].action as Action.Info).value)
+        assertEquals("saved-payout-address", (rows[2].action as Action.Info).value)
     }
 
     @Test

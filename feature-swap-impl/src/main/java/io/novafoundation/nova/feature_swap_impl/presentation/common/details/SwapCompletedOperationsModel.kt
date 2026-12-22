@@ -4,4 +4,5 @@ data class SwapCompletedOperationsModel(
     val title: String,
     val summary: String,
     val operations: List<SwapStageModel>,
+    val time: String? = null,
 )

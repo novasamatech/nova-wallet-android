@@ -1,62 +1,70 @@
 package io.novafoundation.nova.feature_swap_impl.data.repository
 
-import io.novafoundation.nova.core_db.converters.SwapConverters
 import com.google.gson.Gson
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapContinuation
-import org.junit.Assert.assertTrue
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
-import io.novafoundation.nova.core_db.model.SwapStepExecutionLocal
-import io.novafoundation.nova.core_db.model.SwapRouteEdgeLocal
+import io.novafoundation.nova.common.data.storage.Preferences
+import io.novafoundation.nova.core_db.converters.SwapConverters
 import io.novafoundation.nova.core_db.model.AssetAndChainId
-import io.novafoundation.nova.feature_swap_impl.data.mapSwapStepsToLocal
-import io.novafoundation.nova.feature_swap_impl.data.mapSwapStepsToCreateParams
-import io.novafoundation.nova.feature_swap_impl.domain.history.CreateSwapHistoryEntryParams
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
-import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationFeeDisplayData.SwapFeeType
-import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
-import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
-import java.math.BigDecimal
-import java.math.BigInteger
-import io.novafoundation.nova.core_db.model.SwapFeeLocal
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
-import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
-import io.novafoundation.nova.core_db.model.SwapExchangerAOrderLinkLocal
 import io.novafoundation.nova.core_db.model.SwapExchangeTypeLocal
+import io.novafoundation.nova.core_db.model.SwapExchangerAOrderLinkLocal
+import io.novafoundation.nova.core_db.model.SwapFeeLocal
 import io.novafoundation.nova.core_db.model.SwapLocal
+import io.novafoundation.nova.core_db.model.SwapRouteEdgeLocal
+import io.novafoundation.nova.core_db.model.SwapStepExecutionLocal
 import io.novafoundation.nova.core_db.model.SwapStepLocal
+import io.novafoundation.nova.core_db.model.SwapStepStatusJoin
 import io.novafoundation.nova.core_db.model.SwapWithDetails
+import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationFeeDisplayData.SwapFeeType
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.feature_swap_api.domain.model.fee.SubmissionOnlyAtomicSwapOperationFee
+import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.data.SwapSource
-import io.novafoundation.nova.feature_swap_impl.data.fees.SwapPaidFeeSource
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
-import io.novafoundation.nova.feature_swap_impl.domain.history.repeatParams
+import io.novafoundation.nova.feature_swap_impl.data.fees.SwapPaidFeeSource
+import io.novafoundation.nova.feature_swap_impl.data.mapSwapStepsToCreateParams
+import io.novafoundation.nova.feature_swap_impl.data.mapSwapStepsToLocal
+import io.novafoundation.nova.feature_swap_impl.domain.history.CreateSwapHistoryEntryParams
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapContinuation
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryReceive
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
+import io.novafoundation.nova.feature_swap_impl.domain.history.createHistoryAsset
+import io.novafoundation.nova.feature_swap_impl.domain.history.historyFees
+import io.novafoundation.nova.feature_swap_impl.domain.history.repeatParams
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
-import io.novafoundation.nova.test_shared.whenever
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
+import io.novafoundation.nova.test_shared.eq
+import io.novafoundation.nova.test_shared.whenever
+import java.math.BigDecimal
+import java.math.BigInteger
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import io.novafoundation.nova.feature_swap_impl.domain.history.createHistoryAsset
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryReceive
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
-import io.novafoundation.nova.core_db.model.SwapStepStatusJoin
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SwapHistoryRepositoryTest {
@@ -71,11 +79,14 @@ class SwapHistoryRepositoryTest {
 
     private val paidFeeSource = mock(SwapPaidFeeSource::class.java)
 
+    private val preferences = mock(Preferences::class.java)
+
     private val repository = SwapHistoryRepository(
         swapSource = swapSource,
         orderRepository = orderRepository,
         chainRegistry = chainRegistry,
         paidFeeSource = paidFeeSource,
+        preferences = preferences,
     )
 
     init {
@@ -89,6 +100,10 @@ class SwapHistoryRepositoryTest {
             executionState = SwapStepExecutionLocal.State.SIGNING, orderAttemptId = null,
             createdOrderId = null, blockReason = null, submissionState = null, providerState = null, depositClosed = null,
         )
+        val key = "swap.history.viewed.active.7"
+        val changes = MutableStateFlow(key)
+        whenever(preferences.keyFlow(key)).thenReturn(changes)
+        whenever(preferences.getStringSet(key)).thenReturn(emptySet())
         val statuses = MutableStateFlow(listOf(projection))
         whenever(swapSource.observeStepStatuses(7)).thenReturn(statuses)
         val values = mutableListOf<Boolean>()
@@ -97,11 +112,20 @@ class SwapHistoryRepositoryTest {
         }
 
         statuses.value = listOf(projection.copy(executionState = SwapStepExecutionLocal.State.AWAITING_EXECUTION))
+        runCurrent()
+        repository.markHistoryViewed(metaAccountId = 7, active = setOf("swap"), resumable = emptySet())
+        verify(preferences).putStringSet(key, setOf("swap"))
+        whenever(preferences.getStringSet(key)).thenReturn(setOf("swap"))
+        changes.value = "updated"
+        runCurrent()
+        assertEquals(listOf(true, false), values)
+        statuses.value = listOf(projection, projection.copy(swapId = "new"))
+        runCurrent()
         statuses.value = listOf(projection.copy(executionState = SwapStepExecutionLocal.State.COMPLETED))
         statuses.value = emptyList()
         runCurrent()
 
-        assertEquals(listOf(true, false), values)
+        assertEquals(listOf(true, false, true, false), values)
         verify(swapSource).observeStepStatuses(7)
         verifyNoInteractions(orderRepository, chainRegistry)
         collection.cancel()
@@ -460,6 +484,79 @@ class SwapHistoryRepositoryTest {
             val updated = requireNotNull(repository.observeDetails(7, "swap").first())
             assertEquals(listOf(historyFee(type = SwapFeeType.NETWORK, amount = 4)), updated.steps.last().networkFees)
         }
+    }
+
+    @Test
+    fun `EIP-1559 deposit history shows the reviewed estimate then payment and keeps the maximum for continuation`() = runTest {
+        val link = SwapExchangerAOrderLinkLocal(metaId = 7, orderAttemptId = "deposit", swapId = "swap", stepId = "0")
+        val original = savedSwap(listOf(link))
+        val asset = createHistoryAsset(id = FullChainAssetId(chainId = "pay", assetId = 0), symbol = "ETH", precision = 18)
+        val reviewed = EvmFee(
+            gasLimit = 21_000.toBigInteger(),
+            gasPricing = GasPricing.Eip1559(
+                maxPriorityFeePerGas = BigInteger.ONE,
+                maxFeePerGas = 19.toBigInteger(),
+                expectedFeePerGas = BigInteger.TEN,
+            ),
+            submissionOrigin = SubmissionOrigin.singleOrigin(ByteArray(20) { 1 }),
+            asset = requireNotNull(asset.chainAsset),
+        )
+        val params = CreateSwapHistoryEntryParams(
+            id = "swap",
+            metaAccountId = 7,
+            amountIn = BigDecimal.ONE,
+            estimatedAmountOut = BigDecimal.TEN,
+            requestedAmount = BigDecimal.ONE,
+            direction = SwapDirection.SPECIFIED_IN,
+            slippage = 0.01,
+            confirmedAt = 1,
+            steps = mapSwapStepsToCreateParams(original.steps),
+            fees = SubmissionOnlyAtomicSwapOperationFee(reviewed).historyFees(segmentIndex = 0),
+        )
+        repository.save(params)
+
+        val captor = ArgumentCaptor.forClass(SwapLocal::class.java)
+        verify(swapSource).save(captor.capture() ?: original.swap, eq(original.steps))
+        val swap = captor.value
+        val converters = SwapConverters(Gson())
+        fun stored(fees: List<SwapFeeLocal>) = SwapWithDetails(
+            swap = swap.copy(confirmedFees = converters.toFees(converters.fromFees(fees))),
+            steps = original.steps,
+            orderLinks = original.orderLinks,
+        )
+
+        val saved = MutableStateFlow(stored(swap.confirmedFees))
+        val key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString(link.orderAttemptId))
+        val execution = mock(ExternalSwapExecution::class.java)
+        whenever(execution.signedHash).thenReturn("hash")
+        whenever(orderRepository.observeHistoryState(key)).thenReturn(flowOf(ExternalSwapHistoryState.Created(execution)))
+        whenever(swapSource.observeSwap(7, "swap")).thenReturn(saved)
+
+        val before = requireNotNull(repository.observeDetails(7, "swap").first())
+        val estimate = historyFee(type = SwapFeeType.NETWORK, amount = 210_000)
+        assertEquals(listOf(estimate), before.steps.single().networkFees)
+        assertEquals(399_000.toBigInteger(), before.submissionFees[0]?.amount)
+
+        val payment = SwapFeeLocal.Payment(transactionHash = "hash", amountInPlanks = "168000")
+        saved.value = stored(listOf(swap.confirmedFees.single().copy(payment = payment)))
+        val after = requireNotNull(repository.observeDetails(7, "swap").first())
+        val paid = historyFee(type = SwapFeeType.NETWORK, amount = 168_000).copy(isEstimated = false)
+        assertEquals(listOf(paid), after.steps.single().networkFees)
+        assertEquals(before.submissionFees, after.submissionFees)
+    }
+
+    @Test
+    fun `legacy fee JSON without a display amount uses the original estimate and continuation reserve`() = runTest {
+        val original = savedSwap()
+        val json = """[{"segmentIndex":0,"asset":{"chainId":"pay","assetId":0},"amountInPlanks":"19","kind":"SUBMISSION"}]"""
+        val swap = original.swap.copy(confirmedFees = SwapConverters(Gson()).toFees(json))
+        val saved = SwapWithDetails(swap = swap, steps = original.steps, orderLinks = emptyList())
+        whenever(swapSource.observeSwap(7, "swap")).thenReturn(flowOf(saved))
+
+        val record = requireNotNull(repository.observeDetails(7, "swap").first())
+
+        assertEquals(listOf(historyFee(type = SwapFeeType.NETWORK, amount = 19)), record.steps.single().networkFees)
+        assertEquals(BigInteger.valueOf(19), record.submissionFees[0]?.amount)
     }
 
     @Test

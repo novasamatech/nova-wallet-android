@@ -53,7 +53,12 @@ class SwapTransactionHistoryMapperTest {
         val fee = mock(AtomicSwapOperationFee::class.java)
         whenever(fee.submissionFee).thenReturn(SubmissionFeeWithLabel(SubstrateFee(BigInteger.ONE, origin, feeAsset)))
         val segment = SwapFee.SwapSegment(fee, operation, SwapFee.SwapSegment.SegmentNetFlow(BigInteger.TEN, BigInteger.valueOf(19), BigInteger.ONE))
-        val submission = ExtrinsicSubmission("hash", origin, CallExecutionType.IMMEDIATE, hierarchy)
+        val submission = ExtrinsicSubmission.Substrate(
+            hash = "hash",
+            submissionOrigin = origin,
+            callExecutionType = CallExecutionType.IMMEDIATE,
+            submissionHierarchy = hierarchy,
+        )
 
         val pending = mapper.pendingOperations(7, segment, limit, submission)
 
@@ -66,7 +71,12 @@ class SwapTransactionHistoryMapperTest {
     @Test
     fun `delayed approval does not fabricate a pending executed swap`() = runTest {
         val segment = mock(SwapFee.SwapSegment::class.java)
-        val submission = ExtrinsicSubmission("approval", origin, CallExecutionType.DELAYED, hierarchy)
+        val submission = ExtrinsicSubmission.Substrate(
+            hash = "approval",
+            submissionOrigin = origin,
+            callExecutionType = CallExecutionType.DELAYED,
+            submissionHierarchy = hierarchy,
+        )
 
         assertTrue(mapper.pendingOperations(7, segment, limit, submission).isEmpty())
         verifyNoInteractions(chainRegistry, accountRepository, segment)

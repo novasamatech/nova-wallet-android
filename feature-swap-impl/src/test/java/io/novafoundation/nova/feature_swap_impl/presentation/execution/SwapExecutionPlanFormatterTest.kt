@@ -213,7 +213,11 @@ class SwapExecutionPlanFormatterTest {
     private fun edge(assetIn: AssetPayload, assetOut: AssetPayload, exchangeType: SwapExchangeType): SwapRouteEdgePayload = SwapRouteEdgePayload(
         assetIn = assetIn,
         assetOut = assetOut,
-        exchangeType = exchangeType,
+        exchange = if (exchangeType == SwapExchangeType.EXCHANGER_A) {
+            SwapRouteEdgePayload.Exchange.ExchangerA(payAssetId = 31, receiveAssetId = 47)
+        } else {
+            SwapRouteEdgePayload.Exchange.OnChain(exchangeType)
+        },
         pool = null,
         quotedAmount = BigInteger.TEN,
         quote = BigInteger.TEN,

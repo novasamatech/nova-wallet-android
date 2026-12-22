@@ -1,8 +1,10 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerAGraphEdge
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.di.scope.FeatureScope
 import io.novafoundation.nova.common.utils.formatting.toStripTrailingZerosString
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepReference
@@ -13,6 +15,7 @@ import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal.State
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
@@ -25,6 +28,8 @@ import io.novafoundation.nova.feature_wallet_api.domain.model.decimalAmount
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import java.io.IOException
 import javax.inject.Inject
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapOrderSessions
@@ -33,6 +38,7 @@ import kotlinx.coroutines.flow.map
 @FeatureScope
 class ExchangerAOrderRepository @Inject constructor(
     private val source: ExchangerASource,
+    private val orderKeyCipher: ExchangerAOrderKeyCipher,
     private val orderDao: ExchangerAOrderDao,
     private val amountConstraints: ExchangerAAmountConstraints,
     private val showReceivedAssetUseCase: ShowReceivedAssetUseCase,
@@ -70,6 +76,16 @@ class ExchangerAOrderRepository @Inject constructor(
     suspend fun getExecution(key: OrderAttemptKey): ExternalSwapExecution? =
         orderDao.findWithStatus(key.metaAccountId, key.attemptId.value)?.toExecution()
 
+    suspend fun getExecutionForTracking(key: OrderAttemptKey): ExternalSwapExecution? {
+        val saved = orderDao.findWithStatus(key.metaAccountId, key.attemptId.value) ?: return null
+        val created = saved.order.created ?: return null
+        val execution = saved.toExecution() ?: return null
+        val canQueryStatus = created.encryptedOrderKey != null && isValidExchangeOrderId(created.orderId)
+        if (execution.status == ExternalSwapExecution.Status.DEPOSIT_BLOCKED && !canQueryStatus) return null
+
+        return execution
+    }
+
     suspend fun unfinishedOrderKeys(): List<OrderAttemptKey> =
         orderDao.unfinishedAttempts(finalProviderStates).map { OrderAttemptKey(it.metaId, OrderAttemptId.fromString(it.orderAttemptId)) }
 
@@ -81,7 +97,8 @@ class ExchangerAOrderRepository @Inject constructor(
 
     @Throws(IOException::class, IllegalArgumentException::class)
     private suspend fun refreshStatus(key: OrderAttemptKey, canRefresh: (ExternalSwapExecution) -> Boolean) {
-        val execution = getExecution(key) ?: return
+        val saved = orderDao.findWithStatus(key.metaAccountId, key.attemptId.value) ?: return
+        val execution = saved.toExecution() ?: return
         if (!canRefresh(execution)) return
 
         val simulation = if (execution.isSimulated) {
@@ -89,7 +106,7 @@ class ExchangerAOrderRepository @Inject constructor(
         } else {
             ChangeNowSimulation.DISABLED
         }
-        val response = source.orderStatus(execution.orderId, simulation)
+        val response = fetchOrderStatus(saved.order, simulation)
         orderDao.runInTransaction {
             val current = orderDao.findWithStatus(key.metaAccountId, key.attemptId.value) ?: return@runInTransaction
             val currentExecution = current.toExecution() ?: return@runInTransaction
@@ -121,6 +138,9 @@ class ExchangerAOrderRepository @Inject constructor(
         refundAddress: String,
         payoutAddress: String,
     ): ExternalSwapOrder {
+        val edge = quote.quotedPath.path.single().edge
+        check(edge is ExchangerAGraphEdge)
+        val pair = edge.pair
         val attempt = ExchangerAOrderLocal(
             metaId = key.metaAccountId,
             orderAttemptId = key.attemptId.value,
@@ -128,6 +148,8 @@ class ExchangerAOrderRepository @Inject constructor(
             payAssetId = quote.assetIn.id,
             receiveChainId = quote.assetOut.chainId,
             receiveAssetId = quote.assetOut.id,
+            exchangerPayAssetId = pair.remoteAssetInId,
+            exchangerReceiveAssetId = pair.remoteAssetOutId,
             payAmount = formatExchangerARequestAmount(quote.amountIn, amountConstraints),
             estimatedReceiveAmount = quote.amountOut.decimalAmount.toStripTrailingZerosString(),
             refundAddress = refundAddress,
@@ -158,6 +180,11 @@ class ExchangerAOrderRepository @Inject constructor(
 
     @Throws(IllegalStateException::class)
     suspend fun saveCreatedOrder(key: OrderAttemptKey, order: ExternalSwapOrder.Created) {
+        persistCreatedOrder(key, order.toLocal())
+    }
+
+    @Throws(IllegalStateException::class)
+    private suspend fun persistCreatedOrder(key: OrderAttemptKey, updated: ExchangerAOrderLocal.Created) {
         orderDao.runInTransaction {
             val saved = checkNotNull(orderDao.findWithStatus(key.metaAccountId, key.attemptId.value)) { "External swap attempt no longer exists" }
             val attempt = saved.order
@@ -167,10 +194,10 @@ class ExchangerAOrderRepository @Inject constructor(
                 else -> System.currentTimeMillis()
             }
             check(attempt.submission?.transactionHash == null) { "A signed deposit cannot be replaced" }
-            val updated = order.toLocal()
             val previous = attempt.created
             check(previous == null || previous.orderId == updated.orderId)
             val created = updated.copy(
+                encryptedOrderKey = updated.encryptedOrderKey ?: previous?.encryptedOrderKey,
                 deposit = updated.deposit ?: previous?.deposit,
                 amounts = updated.amounts ?: previous?.amounts
             )
@@ -180,22 +207,56 @@ class ExchangerAOrderRepository @Inject constructor(
 
     suspend fun deletePendingAttempt(key: OrderAttemptKey) = orderDao.deletePendingAttempt(key.metaAccountId, key.attemptId.value)
 
-    @Throws(IllegalStateException::class, IOException::class)
-    suspend fun createOrder(key: OrderAttemptKey, payChain: Chain, simulation: ChangeNowSimulation): ExternalSwapOrder.Created {
+    @Throws(IllegalStateException::class, IOException::class, SwapRegionUnavailableException::class)
+    suspend fun createAndSaveOrder(
+        key: OrderAttemptKey,
+        payChain: Chain,
+        simulation: ChangeNowSimulation,
+        review: (ExternalSwapOrder.Created) -> ExternalSwapOrder.Created,
+    ): ExternalSwapOrder.Created {
         val attempt = requireAttempt(key)
-        return try {
-            val response = source.createOrder(attempt.toRequest(), simulation)
-            response.mapToCreatedOrder(attempt, payChain)
-        } catch (incomplete: ExchangerAIncompleteOrder) {
-            ExternalSwapOrder.Blocked(incomplete.orderId, ExternalSwapOrder.BlockReason.INCOMPLETE_RESPONSE)
-        }
+        // Preserve a known response even if the screen closes while creation is in flight.
+        val response = runCatching { source.createOrder(attempt.toRequest(), simulation) }
+            .getOrElse { failure ->
+                if (failure !is ExchangerAIncompleteOrder) throw failure
+                val blocked = ExternalSwapOrder.Blocked(orderId = failure.orderId, reason = ExternalSwapOrder.BlockReason.INCOMPLETE_RESPONSE)
+                return saveNewOrder(key, blocked, failure.orderKey)
+            }
+
+        val order = review(response.mapToCreatedOrder(attempt, payChain))
+        check(order.orderId == response.orderId)
+        return saveNewOrder(key, order, response.orderKey)
     }
 
     @Throws(IOException::class, IllegalStateException::class)
+    private suspend fun saveNewOrder(
+        key: OrderAttemptKey,
+        order: ExternalSwapOrder.Created,
+        orderKey: String?,
+    ): ExternalSwapOrder.Created = withContext(NonCancellable) {
+        val encryptedOrderKey = orderKey?.let { orderKeyCipher.encrypt(order.orderId, it) }
+        persistCreatedOrder(key, order.toLocal().copy(encryptedOrderKey = encryptedOrderKey))
+        order
+    }
+
+    @Throws(IOException::class)
+    private suspend fun fetchOrderStatus(attempt: ExchangerAOrderLocal, simulation: ChangeNowSimulation): ExchangerAOrderStatusRemote {
+        val created = attempt.created ?: throw IOException("Missing exchange order")
+        val encryptedOrderKey = created.encryptedOrderKey ?: throw IOException("Missing exchange order key")
+        val orderKey = orderKeyCipher.decrypt(created.orderId, encryptedOrderKey)
+        return runCatchingCancellable {
+            source.orderStatus(orderId = created.orderId, orderKey = orderKey, simulation = simulation)
+        }.getOrElse { failure ->
+            if (failure is IllegalArgumentException) throw IOException("Invalid saved exchange order credentials", failure)
+            throw failure
+        }
+    }
+
+    @Throws(IOException::class, IllegalStateException::class, SwapRegionUnavailableException::class)
     suspend fun orderStatus(key: OrderAttemptKey, payAsset: Chain.Asset): ExternalSwapOrder.Created {
         val attempt = requireAttempt(key)
         source.requireRegionAccess()
-        val response = source.orderStatus(requireNotNull(attempt.created).orderId)
+        val response = fetchOrderStatus(attempt, ChangeNowSimulation.DISABLED)
         return response.mapToCreatedOrder(attempt, payAsset)
     }
 
@@ -228,6 +289,7 @@ class ExchangerAOrderRepository @Inject constructor(
                 else -> error("The external order no longer accepts a deposit")
             }
             val attempt = saved.order
+            checkNotNull(attempt.created?.encryptedOrderKey) { "Cannot sign a deposit without an order key" }
             check(quote.simulation == ChangeNowSimulation.DISABLED) {
                 "Simulated orders cannot enter deposit signing"
             }
@@ -253,8 +315,8 @@ class ExchangerAOrderRepository @Inject constructor(
         checkNotNull(orderDao.find(key.metaAccountId, key.attemptId.value)) { "External swap attempt no longer exists" }
 
     private fun ExchangerAOrderLocal.toRequest() = ExchangerAOrderRequest(
-        from = ExchangerAAssetReference(payChainId, payAssetId),
-        to = ExchangerAAssetReference(receiveChainId, receiveAssetId),
+        from = ExchangerAAssetReference(chainId = payChainId, assetId = exchangerPayAssetId),
+        to = ExchangerAAssetReference(chainId = receiveChainId, assetId = exchangerReceiveAssetId),
         payAmount = payAmount,
         payoutAddress = payoutAddress,
         refundAddress = refundAddress,

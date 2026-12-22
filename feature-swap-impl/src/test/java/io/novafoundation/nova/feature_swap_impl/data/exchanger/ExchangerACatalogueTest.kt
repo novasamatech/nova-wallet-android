@@ -1,5 +1,10 @@
 package io.novafoundation.nova.feature_swap_impl.data.exchanger
 
+import io.novafoundation.nova.common.utils.asPrecision
+import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAAmountConstraints
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAQuoteArgs
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.ExchangerAQuoteResult
 import io.novafoundation.nova.runtime.ext.Ids
 import io.novafoundation.nova.test_shared.whenever
 import com.google.gson.Gson
@@ -48,7 +53,9 @@ class ExchangerACatalogueTest {
 
     private val bittensor = chain(tao.chainId, listOf(tao))
 
-    private val ethereum = chain(eth.chainId, listOf(eth))
+    private val erc20 = asset(Chain.Ids.ETHEREUM, 1, Chain.Asset.Type.EvmErc20("0x" + "11".repeat(20)))
+
+    private val ethereum = chain(eth.chainId, listOf(eth, erc20))
 
     private val chains = MutableStateFlow(listOf(assetHub, bittensor, ethereum))
 
@@ -112,10 +119,68 @@ class ExchangerACatalogueTest {
     }
 
     @Test
-    fun `Ethereum supports payouts but cannot fund deposits until its transfers can record the signed hash`() = runBlocking {
-        respond(remote(eth), remote(tao), remote(dot))
+    fun `native and ERC20 deposits and payouts honor separate provider direction flags`() = runBlocking {
+        respond(remote(eth), remote(erc20), remote(dot))
 
-        assertEquals(listOf(tao to eth, tao to dot, dot to eth, dot to tao), directions())
+        assertEquals(listOf(eth to erc20, eth to dot, erc20 to eth, erc20 to dot, dot to eth, dot to erc20), directions())
+
+        respond(remote(eth, receive = false), remote(erc20, send = false), remote(dot))
+        assertEquals(listOf(eth to erc20, eth to dot, dot to erc20), directions())
+    }
+
+    @Test
+    fun `WBTC matches by contract even when the remote ID belongs to another local token`() = runBlocking {
+        val contract = "0x2260fac5E5542a773Aa44fBCfeDf7C193bc2C599"
+        val wbtc = asset(eth.chainId, -863964170, Chain.Asset.Type.EvmErc20(contract))
+        chains.value = listOf(assetHub, chain(eth.chainId, listOf(eth, erc20, wbtc)))
+        val json = """{"chainId":"${eth.chainId}","assetId":1,"tokenId":"${contract.lowercase()}","send":true,"receive":true}"""
+        val hubToken = ExchangerAAssetRemote(chainId = usdt.chainId, assetId = usdt.id, send = true, receive = true, tokenId = "1984")
+        respond(hubToken, gson.fromJson(json, ExchangerAAssetRemote::class.java))
+
+        val (forward, reverse) = catalogue.availablePairs()
+        assertSame(usdt, forward.assetIn)
+        assertSame(wbtc, forward.assetOut)
+        assertEquals(1, forward.remoteAssetOutId)
+        assertSame(wbtc, reverse.assetIn)
+        assertEquals(1, reverse.remoteAssetInId)
+    }
+
+    @Test
+    fun `Ethereum receive tokens quote with their catalogue IDs and local withdrawal fees`() = runBlocking {
+        val contracts = mapOf(
+            1735999848 to "0x6b175474e89094c44da98b954eedeac495271d0f", // DAI
+            2142427723 to "0xae7ab96520de3a18e5e111b5eaab095312d7fe84", // stETH
+            1895555336 to "0x6c5bA91642F10282b576d91922Ae6448C9d52f4E", // PHA
+            1564372048 to "0x7D1AfA7B718fb893dB30A3aBc0Cfc608AaCfeBB0", // MATIC
+            -863964170 to "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599", // WBTC
+        )
+        val response = gson.fromJson(
+            """{"kind":"quote","payAmount":"1","receiveAmount":"0.1","limits":{"minPayAmount":"0.1"},"networkFees":{"withdrawal":"0.0001"}}""",
+            ExchangerAQuoteRemote::class.java
+        )
+        whenever(eth.precision).thenReturn(18.asPrecision())
+        for ((id, contract) in contracts) {
+            val token = asset(eth.chainId, id, Chain.Asset.Type.EvmErc20(contract))
+            whenever(token.precision).thenReturn(if (id < 0) 8.asPrecision() else 18.asPrecision())
+            chains.value = listOf(chain(eth.chainId, listOf(eth, token)))
+            val remoteId = if (id < 0) 42 else id
+            respond(remote(eth), ExchangerAAssetRemote(chainId = eth.chainId, assetId = remoteId, send = false, receive = true, tokenId = contract))
+            val pair = catalogue.availablePairs().single()
+            val args = ExchangerAQuoteArgs(pair = pair, amount = java.math.BigInteger.TEN.pow(18), swapDirection = SwapDirection.SPECIFIED_IN)
+
+            assertEquals(remoteId, mapExchangerAQuoteRequest(args, ExchangerAAmountConstraints()).to.assetId)
+            val quote = mapExchangerAQuote(response, args) as ExchangerAQuoteResult.Quote
+            assertSame(token, quote.amountOut.chainAsset)
+            assertSame(token, quote.withdrawalFee?.chainAsset)
+        }
+    }
+
+    @Test
+    fun `unmatched Ethereum contracts never fall back to the local numeric ID`() = runBlocking {
+        val unknown = ExchangerAAssetRemote(chainId = eth.chainId, assetId = erc20.id, send = true, receive = true, tokenId = "0x" + "22".repeat(20))
+        respond(remote(eth), unknown, remote(tao))
+
+        assertEquals(listOf(eth to tao, tao to eth), directions())
     }
 
     @Test
@@ -220,6 +285,8 @@ class ExchangerACatalogueTest {
         val chain = mock(Chain::class.java)
         val assetsById = assets.associateBy { it.id }
         `when`(chain.id).thenReturn(id)
+        `when`(chain.assets).thenReturn(assets)
+        `when`(chain.isEthereumBased).thenReturn(id == Chain.Ids.ETHEREUM)
         `when`(chain.assetsById).thenReturn(assetsById)
         `when`(chain.connectionState).thenReturn(if (enabled) Chain.ConnectionState.FULL_SYNC else Chain.ConnectionState.DISABLED)
         return chain

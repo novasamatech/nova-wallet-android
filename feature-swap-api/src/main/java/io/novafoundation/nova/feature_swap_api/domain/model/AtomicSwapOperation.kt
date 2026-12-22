@@ -76,6 +76,7 @@ class AtomicSwapOperationArgs(
     val estimatedSwapLimit: SwapLimit,
     val feePaymentCurrency: FeePaymentCurrency,
     val metaAccountId: Long? = null,
+    val depositAddress: String? = null,
 )
 
 fun AtomicSwapOperationFee.amountToLeaveOnOriginToPayTxFees(): Balance {

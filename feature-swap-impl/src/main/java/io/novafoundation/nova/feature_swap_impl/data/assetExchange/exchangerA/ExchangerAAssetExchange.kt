@@ -1,5 +1,8 @@
 package io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA
 
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerAGraphEdge
+import java.net.SocketTimeoutException
+import io.novafoundation.nova.runtime.ethereum.EvmRpcException
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmissionResult
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionCorrection
@@ -87,9 +90,9 @@ class ExchangerAAssetExchange @Inject internal constructor(
     }
 
     private inner class ExchangerAEdge(
-        private val pair: ExchangerASwapPair,
+        override val pair: ExchangerASwapPair,
         private val restriction: MutableStateFlow<SwapRestrictionKind>
-    ) : SwapGraphEdge {
+    ) : ExchangerAGraphEdge {
 
         override val restrictionKind: StateFlow<SwapRestrictionKind> = restriction
 
@@ -108,6 +111,7 @@ class ExchangerAAssetExchange @Inject internal constructor(
 
             override val estimatedSwapLimit = args.estimatedSwapLimit
 
+            @Throws(SocketTimeoutException::class, EvmRpcException::class)
             override suspend fun estimateFee(isServiceCommissionOperation: Boolean) = depositFees.estimateFee(pair.assetIn, args)
 
             override suspend fun additionalMaxAmountDeduction() = depositFees.minimumBalance(pair.assetIn)
@@ -155,7 +159,7 @@ class ExchangerAAssetExchange @Inject internal constructor(
             }
             val requestAmount = if (isIntermediate) intermediateAmount(amount, direction) else amount
             val result = try {
-                request { quotes.quote(ExchangerAQuoteArgs(pair.assetIn, pair.assetOut, requestAmount, direction)) }
+                request { quotes.quote(ExchangerAQuoteArgs(pair = pair, amount = requestAmount, swapDirection = direction)) }
             } catch (refused: SwapRegionUnavailableException) {
                 restriction.value = SwapRestrictionKind.REGION
                 throw refused

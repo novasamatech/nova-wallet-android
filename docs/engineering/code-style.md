@@ -64,8 +64,9 @@ Declare expected failures that can escape a Kotlin function with `@Throws(Specif
 
 For each declared exception, the caller must either handle it (for example, by showing a validation error) or declare it on its own signature. If the caller translates the failure and throws a different exception, declare the translated type. Kotlin callers compile with unhandled exceptions, so trace each failure to its handler during implementation and review. [Repository and forwarding function example](../../feature-wallet-api/src/main/java/io/novafoundation/nova/feature_wallet_api/data/repository/CoinPriceRepository.kt)
 
-Prefer `runCatching` when an operation needs an explicit success/failure result. Expose `Result<T>` when
-the caller needs to handle or present the failure, and make callers consume it explicitly. Do not use
+Prefer `runCatching` over `try/catch` when error handling is preserved. For cleanup before rethrowing,
+use `onFailure` or `onFailureInstance` followed by `getOrThrow()`. Expose `Result<T>` when callers must
+handle or present failures. Require explicit consumption. Do not use
 `try/finally` merely to sequence independent fallible actions: capture their results separately when all
 must be attempted, and preserve failures instead of masking the earlier one. Keep `finally` for actual
 resource cleanup and lifecycle guarantees. In suspend code, rethrow `CancellationException` rather than

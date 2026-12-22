@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.di
 
+import io.novafoundation.nova.feature_gift_impl.domain.IsGiftSpentUseCase
 import dagger.Module
 import dagger.Provides
 import io.novafoundation.nova.common.data.memory.ComputationalCache
@@ -37,6 +38,7 @@ import io.novafoundation.nova.feature_gift_impl.presentation.common.UnpackingGif
 import io.novafoundation.nova.feature_gift_impl.presentation.common.claim.ClaimGiftMixinFactory
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.domain.SendUseCase
+import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 
 @Module()
@@ -53,12 +55,25 @@ class GiftFeatureModule {
     @Provides
     @FeatureScope
     fun providesGiftsInteractor(
+        isGiftSpentUseCase: IsGiftSpentUseCase,
         repository: GiftsRepository,
         assetSourceRegistry: AssetSourceRegistry,
         chainRegistry: ChainRegistry,
-        selectedAccountUseCase: SelectedAccountUseCase
+        selectedAccountUseCase: SelectedAccountUseCase,
+        walletRepository: WalletRepository,
+        giftSecretsRepository: GiftSecretsRepository,
+        accountRepository: AccountRepository
     ): GiftsInteractor {
-        return RealGiftsInteractor(repository, assetSourceRegistry, chainRegistry, selectedAccountUseCase)
+        return RealGiftsInteractor(
+            isGiftSpentUseCase = isGiftSpentUseCase,
+            giftsRepository = repository,
+            assetSourceRegistry = assetSourceRegistry,
+            chainRegistry = chainRegistry,
+            selectedAccountUseCase = selectedAccountUseCase,
+            walletRepository = walletRepository,
+            giftSecrets = giftSecretsRepository,
+            accounts = accountRepository
+        )
     }
 
     @Provides
@@ -119,22 +134,26 @@ class GiftFeatureModule {
     @Provides
     @FeatureScope
     fun provideClaimGiftInteractor(
+        isGiftSpentUseCase: IsGiftSpentUseCase,
         giftSecretsUseCase: GiftSecretsUseCase,
         chainRegistry: ChainRegistry,
         assetSourceRegistry: AssetSourceRegistry,
         sendUseCase: SendUseCase,
+        walletRepository: WalletRepository,
         createGiftMetaAccountUseCase: CreateGiftMetaAccountUseCase,
         secretStoreV2: SecretStoreV2,
         accountRepository: AccountRepository
     ): ClaimGiftInteractor {
         return RealClaimGiftInteractor(
-            giftSecretsUseCase,
-            chainRegistry,
-            assetSourceRegistry,
-            sendUseCase,
-            createGiftMetaAccountUseCase,
-            secretStoreV2,
-            accountRepository
+            isGiftSpentUseCase = isGiftSpentUseCase,
+            giftSecretsUseCase = giftSecretsUseCase,
+            chainRegistry = chainRegistry,
+            assetSourceRegistry = assetSourceRegistry,
+            sendUseCase = sendUseCase,
+            walletRepository = walletRepository,
+            createGiftMetaAccountUseCase = createGiftMetaAccountUseCase,
+            secretStoreV2 = secretStoreV2,
+            accountRepository = accountRepository
         )
     }
 

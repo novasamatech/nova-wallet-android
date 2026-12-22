@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.di
 
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapContinuationIndicator
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapContinuationObserver
 import io.novafoundation.nova.feature_currency_api.domain.interfaces.CurrencyRepository
 import io.novafoundation.nova.feature_wallet_api.data.repository.CoinPriceRepository
 import io.novafoundation.nova.feature_wallet_api.domain.price.ChartsInteractor
@@ -64,6 +66,9 @@ import io.novafoundation.nova.runtime.repository.ChainStateRepository
 
 @Module(includes = [HydraDxExchangeModule::class, AssetConversionExchangeModule::class, CrossChainTransferExchangeModule::class])
 class SwapFeatureModule {
+
+    @Provides
+    fun provideSwapContinuationIndicator(observer: SwapContinuationObserver): SwapContinuationIndicator = observer
 
     @Provides
     fun provideChartsInteractor(

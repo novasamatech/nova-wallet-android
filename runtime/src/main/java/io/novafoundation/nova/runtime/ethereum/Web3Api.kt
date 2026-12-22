@@ -1,5 +1,6 @@
 package io.novafoundation.nova.runtime.ethereum
 
+import io.novafoundation.nova.core.ethereum.OpStackReceipt
 import io.novafoundation.nova.core.ethereum.Web3Api
 import io.novafoundation.nova.core.ethereum.log.Topic
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
@@ -7,6 +8,7 @@ import io.novafoundation.nova.runtime.multiNetwork.connection.UpdatableNodes
 import io.novafoundation.nova.runtime.multiNetwork.connection.autobalance.strategy.NodeSelectionStrategyProvider
 import io.novasama.substrate_sdk_android.extensions.requireHexPrefix
 import io.novasama.substrate_sdk_android.wsrpc.SocketService
+import io.reactivex.Flowable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.reactive.asFlow
 import okhttp3.OkHttpClient
@@ -65,7 +67,13 @@ internal class RealWeb3Api(
     private val web3jService: Web3jService,
     private val delegate: Web3j
 ) : Web3Api, Web3j by delegate {
-    override fun newHeadsFlow(): Flow<NewHeadsNotification> = newHeadsNotifications().asFlow()
+    private val sharedNewHeads = Flowable.defer { delegate.newHeadsNotifications() }.share().asFlow()
+
+    override fun opStackReceipt(hash: String): Request<String, OpStackReceipt.RpcResponse> {
+        return Request("eth_getTransactionReceipt", listOf(hash), web3jService, OpStackReceipt.RpcResponse::class.java)
+    }
+
+    override fun newHeadsFlow(): Flow<NewHeadsNotification> = sharedNewHeads
 
     override fun logsNotifications(addresses: List<String>, topics: List<Topic>): Flow<LogNotification> {
         val logParams = createLogParams(addresses, topics)

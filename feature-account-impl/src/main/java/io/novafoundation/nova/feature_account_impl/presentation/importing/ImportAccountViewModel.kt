@@ -123,10 +123,11 @@ class ImportAccountViewModel(
     }
 
     private suspend fun continueBasedOnCodeStatus() {
-        if (interactor.isCodeSet()) {
-            router.openMain()
-        } else {
-            router.openCreatePincode()
+        val account = payload.addAccountPayload
+        when {
+            !interactor.isCodeSet() -> router.openCreatePincode()
+            account is AddAccountPayload.ChainAccount && account.returnToCaller -> router.finishChainAccountAddition()
+            else -> router.openMain()
         }
     }
 

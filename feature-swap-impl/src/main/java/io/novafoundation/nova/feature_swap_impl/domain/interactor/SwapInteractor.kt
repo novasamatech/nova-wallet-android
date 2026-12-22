@@ -80,7 +80,7 @@ class SwapInteractor internal constructor(
         }
 
         val segments = feesBySegment.map { fees ->
-            fees.map { it.asset.fullId.withAmount(it.amount) }.totalFeeInFiat(tokens)
+            fees.map { it.asset.fullId.withAmount(it.displayAmount) }.totalFeeInFiat(tokens)
         }
         return SwapFeePrices(tokens = tokens, segments = segments)
     }
@@ -89,12 +89,8 @@ class SwapInteractor internal constructor(
         swapService.sync(coroutineScope)
     }
 
-    suspend fun getUpdateSystem(
-        chainFlow: Flow<Chain>,
-        state: SwapSettingsState,
-        coroutineScope: CoroutineScope
-    ): UpdateSystem {
-        return swapUpdateSystemFactory.create(chainFlow, state, coroutineScope)
+    fun getUpdateSystem(state: SwapSettingsState): UpdateSystem {
+        return swapUpdateSystemFactory.create(state)
     }
 
     suspend fun resolveRoute(route: List<SwapRouteEdgeId>, scope: CoroutineScope): List<SwapGraphEdge> {

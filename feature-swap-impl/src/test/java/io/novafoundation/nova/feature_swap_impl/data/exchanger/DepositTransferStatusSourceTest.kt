@@ -4,52 +4,100 @@ import io.novafoundation.nova.common.data.network.runtime.model.SignedBlock.Bloc
 import io.novafoundation.nova.common.data.network.subquery.SubQueryNodes
 import io.novafoundation.nova.common.data.network.subquery.SubQueryResponse
 import io.novafoundation.nova.common.utils.Precision
+import io.novafoundation.nova.core.ethereum.Web3Api
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
 import io.novafoundation.nova.feature_swap_impl.data.SwapTransactionBlockSource
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSource
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.AssetHistory
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.realtime.RealtimeHistoryUpdate
+import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.feature_wallet_api.domain.model.Operation
+import io.novafoundation.nova.runtime.ethereum.contract.erc20.Erc20Queries
 import io.novafoundation.nova.runtime.ext.addressOf
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain.Node.ConnectionType
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.runtime.network.rpc.RpcCalls
 import io.novafoundation.nova.test_shared.any
 import io.novafoundation.nova.test_shared.eq
+import java.math.BigInteger
+import java.util.concurrent.CompletableFuture
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
+import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
+import org.web3j.protocol.core.Request
+import org.web3j.protocol.core.Response
+import org.web3j.protocol.core.methods.response.EthGetTransactionReceipt
+import org.web3j.protocol.core.methods.response.EthTransaction
+import org.web3j.protocol.core.methods.response.Log
+import org.web3j.protocol.core.methods.response.Transaction
+import org.web3j.protocol.core.methods.response.TransactionReceipt
 
 class DepositTransferStatusSourceTest {
 
     private val blockApi = mock(DepositBlockApi::class.java)
+
     private val chainRegistry = mock(ChainRegistry::class.java)
+
     private val rpcCalls = mock(RpcCalls::class.java)
+
     private val sources = mock(AssetSourceRegistry::class.java)
+
     private val history = mock(AssetHistory::class.java)
+
+    private val walletRepository = mock(WalletRepository::class.java)
+
+    private val api = mock(Web3Api::class.java)
 
     private val blockSource = SwapTransactionBlockSource(blockApi = blockApi, rpcCalls = rpcCalls)
 
-    private val subject = DepositTransferStatusSource(blockSource = blockSource, chainRegistry = chainRegistry, assetSourceRegistry = sources)
+    private val subject = DepositTransferStatusSource(
+        blockSource = blockSource,
+        chainRegistry = chainRegistry,
+        assetSourceRegistry = sources,
+        walletRepository = walletRepository,
+    )
 
     private val chain = mock(Chain::class.java)
+
     private val asset = mock(Chain.Asset::class.java)
+
     private val order = mock(ExternalSwapExecution::class.java)
+
     private val sender = ByteArray(32) { 1 }
+
     private val deposit = ByteArray(32) { 2 }
+
     private val amount = 230.toBigInteger()
+
+    private val payer = "0x" + "ab".repeat(20)
+
+    private val destination = "0x" + "cd".repeat(20)
+
+    private val contract = "0x" + "ef".repeat(20)
+
+    private val signedHash = "0x" + "11".repeat(32)
+
+    private val block = "0x" + "22".repeat(32)
+
+    private val included = EvmTransferOutcome.Included(successful = true, fee = BigInteger.TEN, blockHash = block, blockNumber = BigInteger.ONE)
 
     @Test
     fun `missing index entry makes no claim about the deposit`() = runTest {
         stubOrder()
         index()
-        assertNull(subject.findFinalizedStatus(order, "hash"))
+        assertNull(subject.findStatus(order, "hash"))
         verifyNoInteractions(rpcCalls, history)
     }
 
@@ -57,7 +105,7 @@ class DepositTransferStatusSourceTest {
     fun `a block above the finalized head cannot settle the deposit`() = runTest {
         stubOrder()
         index(101)
-        assertNull(subject.findFinalizedStatus(order, "hash"))
+        assertNull(subject.findStatus(order, "hash"))
         verifyNoInteractions(history)
     }
 
@@ -76,8 +124,142 @@ class DepositTransferStatusSourceTest {
             update(token = otherAsset),
         )
         `when`(history.fetchOperationsForBalanceChange(chain, asset, "canonical", sender)).thenReturn(unrelated, unrelated + update())
-        assertNull(subject.findFinalizedStatus(order, "hash"))
-        assertEquals(Operation.Status.COMPLETED, subject.findFinalizedStatus(order, "hash"))
+        assertNull(subject.findStatus(order, "hash"))
+        assertEquals(Operation.Status.COMPLETED, subject.findStatus(order, "hash"))
+    }
+
+    @Test
+    fun `missing dropped and incomplete EVM outcomes cannot reject a deposit but an included revert can`() = runTest {
+        stubEvmOrder(Chain.Asset.Type.EvmErc20(contractAddress = contract))
+        `when`(walletRepository.resolvedEvmSubmission("chain", signedHash)).thenReturn(
+            null,
+            EvmTransferOutcome.Dropped,
+            included.copy(successful = false, blockHash = null),
+            included.copy(successful = false)
+        )
+        `when`(order.depositState).thenReturn(ExternalSwapExecution.DepositState.Submitted)
+
+        repeat(3) { assertNull(subject.findStatus(order, signedHash)) }
+        assertEquals(Operation.Status.FAILED, subject.findStatus(order, signedHash))
+        verifyNoInteractions(api, blockApi, rpcCalls, history)
+    }
+
+    @Test
+    fun `native deposit reconciliation verifies the exact signed transfer in the tracked block`() = runTest {
+        stubEvmOrder(Chain.Asset.Type.EvmNative)
+        val tx = Transaction().apply {
+            hash = signedHash
+            blockHash = block
+            from = payer
+            to = destination
+            input = "0x"
+            setValue("0xe6")
+        }
+        val response = EthTransaction().apply { result = tx }
+        doReturn(request(CompletableFuture.completedFuture(response))).`when`(api).ethGetTransactionByHash(signedHash)
+
+        assertEquals(Operation.Status.COMPLETED, subject.findStatus(order, signedHash))
+        tx.setValue("0xe5")
+        assertNull(subject.findStatus(order, signedHash))
+        tx.setValue("0xe6")
+        tx.to = payer
+        assertNull(subject.findStatus(order, signedHash))
+        tx.to = destination
+        tx.blockHash = signedHash
+        assertNull(subject.findStatus(order, signedHash))
+        tx.blockHash = block
+        tx.hash = block
+        assertNull(subject.findStatus(order, signedHash))
+        verifyNoInteractions(blockApi, rpcCalls, history)
+    }
+
+    @Test
+    fun `successful token receipt requires a matching Transfer event from the reviewed contract`() = runTest {
+        stubEvmOrder(Chain.Asset.Type.EvmErc20(contractAddress = contract))
+        val receipt = TransactionReceipt().apply {
+            transactionHash = signedHash
+            blockHash = block
+            from = payer
+            to = contract
+            status = "0x1"
+            logs = emptyList()
+        }
+        val response = EthGetTransactionReceipt().apply { result = receipt }
+        doReturn(request(CompletableFuture.completedFuture(response))).`when`(api).ethGetTransactionReceipt(signedHash)
+
+        assertNull(subject.findStatus(order, signedHash))
+        val unrelated = listOf(
+            transferLog().apply { address = payer },
+            transferLog().apply { transactionHash = block },
+            transferLog().apply { isRemoved = true },
+            transferLog().apply { topics = topics.take(2) },
+            transferLog().apply { topics = listOf(topics[0], topics[2], topics[1]) },
+            transferLog().apply { data = "0x" + "0".repeat(64) },
+        )
+        receipt.logs = unrelated
+        assertNull(subject.findStatus(order, signedHash))
+        receipt.logs = unrelated + transferLog()
+        assertEquals(Operation.Status.COMPLETED, subject.findStatus(order, signedHash))
+        receipt.status = null
+        assertNull(subject.findStatus(order, signedHash))
+        verifyNoInteractions(blockApi, rpcCalls, history)
+    }
+
+    @Test
+    fun `successful submission and changed review terms never trigger extra network reads`() = runTest {
+        stubEvmOrder(Chain.Asset.Type.EvmNative)
+        `when`(order.depositState).thenReturn(ExternalSwapExecution.DepositState.Submitted)
+        assertNull(subject.findStatus(order, signedHash))
+        `when`(order.depositState).thenReturn(ExternalSwapExecution.DepositState.SubmissionUnknown)
+        assertNull(subject.findStatus(order, block))
+        `when`(order.payAmount).thenReturn("2.301".toBigDecimal())
+        assertNull(subject.findStatus(order, signedHash))
+        `when`(order.payAmount).thenReturn("2.30".toBigDecimal())
+        `when`(order.signingAddress).thenReturn(destination)
+        assertNull(subject.findStatus(order, signedHash))
+        verifyNoInteractions(api, blockApi, rpcCalls, history)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `EVM proof read is bounded and cancellation propagates`() = runTest {
+        stubEvmOrder(Chain.Asset.Type.EvmNative)
+        val pending = CompletableFuture<EthTransaction>()
+        doReturn(request(pending)).`when`(api).ethGetTransactionByHash(signedHash)
+        assertNull(subject.findStatus(order, signedHash))
+        assertEquals(5000L, testScheduler.currentTime)
+
+        val cancelled = CancellationException()
+        `when`(walletRepository.resolvedEvmSubmission("chain", signedHash)).thenThrow(cancelled)
+        assertSame(cancelled, runCatching { subject.findStatus(order, signedHash) }.exceptionOrNull())
+    }
+
+    private fun transferLog() = Log().apply {
+        transactionHash = signedHash
+        blockHash = block
+        address = contract
+        topics = listOf(Erc20Queries.transferEventSignature(), "0x" + "00".repeat(12) + "ab".repeat(20), "0x" + "00".repeat(12) + "cd".repeat(20))
+        data = "0x" + "00".repeat(31) + "e6"
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T : Response<*>> request(response: CompletableFuture<T>): Request<*, T> {
+        val request = mock(Request::class.java) as Request<*, T>
+        `when`(request.sendAsync()).thenReturn(response)
+        return request
+    }
+
+    private suspend fun stubEvmOrder(type: Chain.Asset.Type) {
+        stubOrder()
+        `when`(asset.type).thenReturn(type)
+        `when`(chain.isEthereumBased).thenReturn(true)
+        `when`(order.refundAddress).thenReturn(payer)
+        `when`(order.signingAddress).thenReturn("0x" + "AB".repeat(20))
+        `when`(order.depositAddress).thenReturn(destination)
+        `when`(order.signedHash).thenReturn(signedHash)
+        `when`(order.depositState).thenReturn(ExternalSwapExecution.DepositState.SubmissionUnknown)
+        `when`(walletRepository.resolvedEvmSubmission("chain", signedHash)).thenReturn(included)
+        `when`(chainRegistry.getEthereumApi("chain", ConnectionType.HTTPS)).thenReturn(api)
     }
 
     private fun update(

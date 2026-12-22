@@ -24,6 +24,17 @@ import org.junit.Test
 class SwapActivityMappingTest {
 
     @Test
+    fun `continuation candidates include pending transfers and exclude completed and unrelated swaps`() {
+        val first = step(SwapStepExecutionLocal.State.COMPLETED)
+        val last = step().copy(type = SwapStepLocal.Type.EXCHANGER_A, position = 1)
+        val unrelated = step(SwapStepExecutionLocal.State.AWAITING_EXECUTION).copy(swapId = "unrelated")
+
+        assertEquals(listOf(first.swapId), listOf(first, last, unrelated).activeExchangeIds())
+        assertEquals(listOf(first.swapId), listOf(first.copy(executionState = SwapStepExecutionLocal.State.ORIGIN_EXECUTED), last).activeExchangeIds())
+        assertEquals(emptyList<String>(), listOf(first, unrelated).activeExchangeIds())
+    }
+
+    @Test
     fun `on-chain projection matches full records for every state and an unfinished suffix`() {
         val states = listOf(null) + SwapStepExecutionLocal.State.entries
         for (first in states) {
@@ -158,6 +169,8 @@ class SwapActivityMappingTest {
             payAssetId = 0,
             receiveChainId = "chain",
             receiveAssetId = 0,
+            exchangerPayAssetId = 0,
+            exchangerReceiveAssetId = 0,
             payAmount = "1",
             estimatedReceiveAmount = "1",
             payoutAddress = "payout",

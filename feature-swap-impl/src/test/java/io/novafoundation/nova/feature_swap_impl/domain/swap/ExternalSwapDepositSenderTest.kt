@@ -1,5 +1,9 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
+import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
+import io.novafoundation.nova.test_shared.any
+import io.novafoundation.nova.feature_wallet_api.domain.EvmSubmissionCallbacks
 import io.novafoundation.nova.common.utils.Precision
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
@@ -13,6 +17,7 @@ import io.novafoundation.nova.feature_account_api.data.signer.SubmissionHierarch
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.WeightedAssetTransfer
 import io.novafoundation.nova.feature_wallet_api.domain.SendUseCase
+import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import io.novafoundation.nova.feature_wallet_api.domain.TransferSubmissionMode
 import io.novafoundation.nova.runtime.ext.addressOf
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
@@ -37,9 +42,22 @@ class ExternalSwapDepositSenderTest {
     private val feeAsset = mock(Chain.Asset::class.java)
     private val account = ByteArray(32) { 1 }
     private val origin = SubmissionOrigin.singleOrigin(account)
-    private val receipt = ExtrinsicSubmission("0xf0", origin, CallExecutionType.IMMEDIATE, SubmissionHierarchy(wallet, CallExecutionType.IMMEDIATE))
+
+    private val receipt = ExtrinsicSubmission.Substrate(
+        hash = "0xf0",
+        submissionOrigin = origin,
+        callExecutionType = CallExecutionType.IMMEDIATE,
+        submissionHierarchy = SubmissionHierarchy(metaAccount = wallet, callExecutionType = CallExecutionType.IMMEDIATE),
+    )
+
     private val sendUseCase = RecordingSendUseCase(receipt)
-    private val sender = ExternalSwapDepositSender(sendUseCase, signerProvider)
+    private val depositValidation = mock(EvmDepositValidation::class.java)
+
+    private val sender = ExternalSwapDepositSender(
+        sendUseCase = sendUseCase,
+        signerProvider = signerProvider,
+        depositValidation = depositValidation,
+    )
     private val amount = BigInteger.valueOf(123456789L)
     private val fee = SubstrateFee(BigInteger.ONE, origin, feeAsset)
 
@@ -48,7 +66,7 @@ class ExternalSwapDepositSenderTest {
         val recipient = setUpAccounts()
         var persistedHash: String? = null
 
-        val hash = sender.submit(wallet, chain, pay, recipient, amount, fee) { persistedHash = it }
+        val hash = submit(recipient) { persistedHash = it }
 
         val sent = sendUseCase.transfer
         assertSame(wallet, sent.sender)
@@ -69,19 +87,86 @@ class ExternalSwapDepositSenderTest {
         val recipient = setUpAccounts()
         val differentOrigin = SubmissionOrigin.singleOrigin(ByteArray(32) { 2 })
         for (submission in listOf(
-            ExtrinsicSubmission(receipt.hash, differentOrigin, CallExecutionType.IMMEDIATE, receipt.submissionHierarchy),
-            ExtrinsicSubmission(receipt.hash, origin, CallExecutionType.DELAYED, SubmissionHierarchy(wallet, CallExecutionType.DELAYED)),
+            ExtrinsicSubmission.Substrate(
+                hash = receipt.hash,
+                submissionOrigin = differentOrigin,
+                callExecutionType = CallExecutionType.IMMEDIATE,
+                submissionHierarchy = receipt.submissionHierarchy,
+            ),
+            ExtrinsicSubmission.Substrate(
+                hash = receipt.hash,
+                submissionOrigin = origin,
+                callExecutionType = CallExecutionType.DELAYED,
+                submissionHierarchy = SubmissionHierarchy(metaAccount = wallet, callExecutionType = CallExecutionType.DELAYED),
+            ),
         )) {
             sendUseCase.submission = submission
             var journaled = false
 
-            val result = runCatching { sender.submit(wallet, chain, pay, recipient, amount, fee) { journaled = true } }
+            val result = runCatching { submit(recipient) { journaled = true } }
 
             assertTrue(result.isFailure)
             assertFalse(journaled)
             assertFalse(sendUseCase.broadcast)
         }
     }
+
+    @Test
+    fun `EVM rejection refers to the exact deposit journaled before broadcast and validation failures never sign`() = runTest {
+        setUpAccounts()
+        val signerId = ByteArray(20) { 1 }
+        val senderOrigin = SubmissionOrigin.singleOrigin(signerId)
+        `when`(chain.isEthereumBased).thenReturn(true)
+        `when`(pay.type).thenReturn(Chain.Asset.Type.EvmNative)
+        `when`(wallet.accountIdIn(chain)).thenReturn(signerId)
+        val recipient = chain.addressOf(ByteArray(20) { 2 })
+        val reviewed = EvmFee(
+            gasLimit = 21_000.toBigInteger(),
+            gasPricing = GasPricing.Legacy(BigInteger.TEN),
+            submissionOrigin = senderOrigin,
+            asset = pay,
+        )
+        val signed = ExtrinsicSubmission.Evm(receipt.hash, senderOrigin, receipt.submissionHierarchy, BigInteger.ONE)
+        sendUseCase.submission = signed
+        val recorded = mutableListOf<String>()
+        val rejected = mutableListOf<String>()
+        suspend fun send() = sender.submit(
+            wallet = wallet,
+            chain = chain,
+            asset = pay,
+            depositAddress = recipient,
+            amount = amount,
+            fee = reviewed,
+            onDepositRejected = { rejected += it },
+            beforeBroadcast = {
+                assertFalse(sendUseCase.broadcast)
+                recorded += it
+            },
+        )
+
+        `when`(depositValidation.canSubmit(any(), any())).thenReturn(false, true)
+        assertTrue(runCatching { send() }.isFailure)
+        assertFalse(sendUseCase.broadcast)
+        assertTrue(recorded.isEmpty())
+
+        assertEquals(signed.hash, send())
+        assertEquals(recipient, sendUseCase.transfer.recipient)
+        assertEquals(amount, sendUseCase.transfer.amountPlanks)
+        assertEquals(listOf(signed.hash), recorded)
+        sendUseCase.evmCallbacks.onRejected(signed)
+        assertEquals(recorded, rejected)
+    }
+
+    private suspend fun submit(recipient: String, record: suspend (String) -> Unit) = sender.submit(
+        wallet = wallet,
+        chain = chain,
+        asset = pay,
+        depositAddress = recipient,
+        amount = amount,
+        fee = fee,
+        onDepositRejected = { error("Unexpected rejection") },
+        beforeBroadcast = record,
+    )
 
     private suspend fun setUpAccounts(): String {
         `when`(chain.id).thenReturn("hub")
@@ -98,6 +183,7 @@ class ExternalSwapDepositSenderTest {
 
     private class RecordingSendUseCase(var submission: ExtrinsicSubmission) : SendUseCase {
         lateinit var transfer: WeightedAssetTransfer
+        lateinit var evmCallbacks: EvmSubmissionCallbacks
         var broadcast = false
 
         override suspend fun performOnChainTransfer(
@@ -108,12 +194,19 @@ class ExternalSwapDepositSenderTest {
         ): Result<ExtrinsicSubmission> {
             this.transfer = transfer
             require(submissionMode is TransferSubmissionMode.RecordedBeforeBroadcast)
+            if (submission is ExtrinsicSubmission.Evm) evmCallbacks = submissionMode.callbacks as EvmSubmissionCallbacks
             submissionMode.callbacks.onBeforeBroadcast(submission)
             broadcast = true
             return Result.success(submission)
         }
 
-        override suspend fun performOnChainTransferAndAwaitExecution(transfer: WeightedAssetTransfer, fee: SubmissionFee, coroutineScope: CoroutineScope) =
-            error("Unexpected transfer")
+        override suspend fun performOnChainTransferAndAwaitExecution(
+            transfer: WeightedAssetTransfer,
+            fee: SubmissionFee,
+            coroutineScope: CoroutineScope,
+            purpose: TransferPurpose,
+        ) = error("Unexpected transfer")
+
+        override suspend fun awaitEvmSubmission(chain: Chain, hash: String) = error("Unexpected EVM submission")
     }
 }

@@ -48,7 +48,7 @@ internal class SwapFeeDetailsFormatter @Inject constructor(
             val operation = segment.operation.constructDisplayData(segment.netFlow)
             val components = segment.fee.constructDisplayData().components.map { component ->
                 val fees = component.fees.map {
-                    feeDisplay(it.amount, it.asset, prices.tokens[it.asset.fullId], estimated = false)
+                    feeDisplay(it.displayAmount, it.asset, prices.tokens[it.asset.fullId], estimated = false)
                 }
                 SwapComponentFeeModel(label = component.type.formatLabel(), individualFees = fees)
             }
@@ -58,7 +58,7 @@ internal class SwapFeeDetailsFormatter @Inject constructor(
     }
 
     fun formatHistory(history: SwapHistoryBreakdown): SwapFeeModel {
-        val segments = history.record.steps.map { step ->
+        val segments = history.feeRecord.steps.map { step ->
             val components = step.networkFees.groupBy { it.type }.map { (type, fees) ->
                 val displays = fees.map { fee ->
                     val (id, amount) = fee.amount
@@ -69,7 +69,7 @@ internal class SwapFeeDetailsFormatter @Inject constructor(
             }
             SwapSegmentFeeModel(operation = step.toFeeOperationModel(history.chains), feeComponents = components)
         }
-        val total = fiatFormatter.formatHistoryFeeTotal(record = history.record, prices = history.prices, resourceManager = resourceManager)
+        val total = fiatFormatter.formatHistoryFeeTotal(record = history.feeRecord, prices = history.prices, resourceManager = resourceManager)
         return SwapFeeModel(total = total, segments = segments)
     }
 

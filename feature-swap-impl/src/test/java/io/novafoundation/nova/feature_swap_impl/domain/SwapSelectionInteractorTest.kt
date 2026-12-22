@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain
 
+import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import com.google.gson.Gson
 import io.novafoundation.nova.common.data.config.GlobalConfigDataSource
 import io.novafoundation.nova.common.data.storage.Preferences
@@ -61,6 +62,26 @@ class SwapSelectionInteractorTest {
         assertEquals(SwapSelectionInteractor.Selection(dot, usdc), interactor.initialSelection(1))
         `when`(remote.getGlobalConfig()).thenReturn(GlobalConfig("m", "p", "s", null))
         assertEquals(SwapSelectionInteractor.Selection(dot, usdc), interactor.initialSelection(2))
+    }
+
+    @Test
+    fun `an incoming pair leaves only the side without an account open for selection`() = runBlocking<Unit> {
+        val pah = mock(Chain::class.java)
+        `when`(pah.id).thenReturn(chainId)
+        val ethereum = mock(Chain::class.java)
+        `when`(ethereum.id).thenReturn("ethereum")
+        val eth = asset(0)
+        `when`(eth.chainId).thenReturn("ethereum")
+        `when`(registry.currentChains).thenReturn(MutableStateFlow(listOf(pah, ethereum)))
+        val wallet = mock(MetaAccount::class.java)
+        `when`(wallet.hasAccountIn(pah)).thenReturn(true)
+
+        val pair = SwapSelectionInteractor.Selection(dot, eth)
+        assertEquals(pair.copy(assetOut = null), interactor.availableSelection(wallet, pair))
+        assertEquals(SwapSelectionInteractor.Selection(null, dot), interactor.availableSelection(wallet, SwapSelectionInteractor.Selection(eth, dot)))
+
+        `when`(wallet.hasAccountIn(ethereum)).thenReturn(true)
+        assertEquals(pair, interactor.availableSelection(wallet, pair))
     }
 
     private suspend fun prepare(pair: SwapPairConfig?) {

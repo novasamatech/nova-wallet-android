@@ -9,9 +9,13 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 
 internal class SwapHistoryBreakdown(
     val record: SwapHistoryRecord,
+    val firstStep: Int = 0,
     val chains: Map<ChainId, Chain>,
+    val lastStep: Int = record.steps.lastIndex,
     val prices: Map<SwapHistoryPriceSource.Request, HistoricalToken>,
 ) {
+
+    val feeRecord = record.copy(steps = record.steps.slice(firstStep..lastStep))
 
     val tokens = prices.mapKeys { it.key.asset.fullId }
 }

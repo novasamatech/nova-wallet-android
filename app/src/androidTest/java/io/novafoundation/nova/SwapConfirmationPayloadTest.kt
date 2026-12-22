@@ -10,6 +10,8 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapDirectionParcel
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeAmountPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeePayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeSegmentPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapGasPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapQuotePayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapRouteEdgePayload
@@ -18,6 +20,7 @@ import io.novafoundation.nova.feature_swap_impl.presentation.confirmation.SwapCo
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
 import io.novafoundation.nova.feature_wallet_api.presentation.model.fullChainAssetId
 import java.math.BigInteger
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,6 +69,52 @@ class SwapConfirmationPayloadTest {
 
     @Test
     @UiThreadTest
+    fun restoresEvmGasAndSignerAcrossReviewAndExecution() {
+        val gasLimit = 21_000.toBigInteger()
+        val gasPrice = 11.toBigInteger()
+        val quotes = listOf(
+            SwapGasPayload.Legacy(gasLimit = gasLimit, gasPrice = gasPrice),
+            SwapGasPayload.Eip1559(
+                gasLimit = gasLimit,
+                maxPriorityFeePerGas = BigInteger.ONE,
+                maxFeePerGas = gasPrice,
+                expectedFeePerGas = 6.toBigInteger(),
+            )
+        )
+        for (gas in quotes) {
+            val signer = ByteArray(20) { 7 }
+            val submission = SwapFeeAmountPayload(
+                asset = pay,
+                amount = gasLimit * gasPrice,
+                executingAccount = signer,
+                signingAccount = signer,
+                gas = gas,
+            )
+            val segment = SwapFeeSegmentPayload(
+                assetIn = pay,
+                assetOut = operation.quote.assetOut,
+                submissionFee = submission,
+                paidByAccount = emptyList(),
+                paidFromAmount = emptyList(),
+                serviceCommission = null,
+                displayComponents = emptyList(),
+                amountIn = operation.quote.amountIn,
+                amountOut = operation.quote.amountOut,
+                amountOutMin = operation.quote.amountOut,
+            )
+            val payload = operationFor(SwapExchangeType.EXCHANGER_A).copy(fee = operation.fee.copy(segments = listOf(segment)))
+            val reviewed = restoreReview(SwapConfirmationFragment.createPayload(payload)).payload<SwapOperationPayload>()
+            val fragment = SwapExecutionFragment().apply { arguments = roundTrip(SwapExecutionFragment.createPayload(reviewed)) }
+            val restored = fragment.payload<SwapOperationPayload>().fee.segments.single().submissionFee
+            assertEquals(gas, restored.gas)
+            assertEquals(submission.amount, restored.amount)
+            assertArrayEquals(signer, restored.executingAccount)
+            assertArrayEquals(signer, restored.signingAccount)
+        }
+    }
+
+    @Test
+    @UiThreadTest
     fun restoresExecutionWithTheConfirmedOperation() {
         for (type in listOf(SwapExchangeType.HYDRATION, SwapExchangeType.EXCHANGER_A)) {
             val payload = operationFor(type)
@@ -82,7 +131,11 @@ class SwapConfirmationPayloadTest {
             SwapRouteEdgePayload(
                 assetIn = operation.quote.assetIn,
                 assetOut = operation.quote.assetOut,
-                exchangeType = type,
+                exchange = if (type == SwapExchangeType.EXCHANGER_A) {
+                    SwapRouteEdgePayload.Exchange.ExchangerA(payAssetId = 31, receiveAssetId = 47)
+                } else {
+                    SwapRouteEdgePayload.Exchange.OnChain(type)
+                },
                 pool = null,
                 quotedAmount = operation.quote.amountIn,
                 quote = operation.quote.amountOut,
@@ -102,6 +155,7 @@ class SwapConfirmationPayloadTest {
         assertEquals(expected.quote.amountOut, actual.quote.amountOut)
         assertEquals(expected.quote.requestedAmount, actual.quote.requestedAmount)
         assertEquals(expected.quote.direction, actual.quote.direction)
+        assertEquals(expected.quote.route.single().exchange, actual.quote.route.single().exchange)
         assertEquals(expected.quote.route.single().exchangeType, actual.quote.route.single().exchangeType)
         assertEquals(expected.quote.route.single().assetIn.fullChainAssetId, actual.quote.route.single().assetIn.fullChainAssetId)
         assertEquals(expected.quote.route.single().assetOut.fullChainAssetId, actual.quote.route.single().assetOut.fullChainAssetId)
