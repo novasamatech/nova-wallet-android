@@ -1,14 +1,9 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionRecipient
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionOutcome
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageStatus
-import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
 import androidx.arch.core.executor.ArchTaskExecutor
 import androidx.arch.core.executor.TaskExecutor
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.Observer
+import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.common.mixin.api.ValidationFailureUi
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.CopyValueMixin
@@ -26,8 +21,6 @@ import io.novafoundation.nova.feature_account_api.presenatation.actions.External
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
-import io.novafoundation.nova.feature_wallet_api.presentation.model.fullChainAssetId
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapDirectionParcel
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapEntryPoint
@@ -35,36 +28,45 @@ import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeeAmountP
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeePayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapQuotePayload
-import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapExecutionInteractor
 import io.novafoundation.nova.feature_swap_impl.R
-import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
+import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapExecutionInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapDustCheckFee
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.model.SwapConfirmationDetailsModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapConfirmationDetailsFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapPartModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageStatus
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.model.SwapConfirmationDetailsModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeLoaderMixin
-import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapState
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionButton
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionOutcome
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Action
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionButton
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Summary
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionRecipient
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState.Status
+import io.novafoundation.nova.feature_swap_impl.presentation.history.details.SwapHistoryDetailsModel
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeModel
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeStatus
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Summary
-import kotlinx.coroutines.flow.MutableStateFlow
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.FeeLoaderMixinV2
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
+import io.novafoundation.nova.feature_wallet_api.presentation.model.fullChainAssetId
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.test_shared.any
 import io.novafoundation.nova.test_shared.argThat
 import io.novafoundation.nova.test_shared.eq
@@ -75,6 +77,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -82,16 +85,16 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
-import org.mockito.Mockito.mock
 import org.mockito.ArgumentMatchers.anyLong
+import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
@@ -230,6 +233,46 @@ class SwapExecutionViewModelTest {
         verify(executionInteractor, times(3)).restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())
         verify(executionInteractor, never()).startSwap(any(), any())
         verifyNoInteractions(operationLoader)
+    }
+
+    @Test
+    fun `only local information opens the full value sheet`() = runTest {
+        val chain = mock(Chain::class.java)
+        val type = ExternalActions.Type.Extrinsic("hash")
+        whenever(resourceManager.getString(R.string.common_transaction_id)).thenReturn("Transaction ID")
+
+        withViewModel(status = Status.RUNNING) { viewModel ->
+            viewModel.progress.first { it === missing }
+            viewModel.partRowClicked(SwapHistoryDetailsModel.Action.External(type = type, chain = chain))
+            runCurrent()
+            verifyNoInteractions(descriptionBottomSheetLauncher, executionAnalytics)
+
+            viewModel.partRowClicked(SwapHistoryDetailsModel.Action.Info(title = R.string.common_transaction_id, value = "hash"))
+            runCurrent()
+            verify(descriptionBottomSheetLauncher).launchDescriptionBottomSheet("Transaction ID", "hash")
+        }
+    }
+
+    @Test
+    fun `part route only opens while the order is displayed`() = runTest {
+        val route = SwapBreakdownPayload.History(swapId = "swap", firstStep = 1, lastStep = 1)
+        val part = mock(SwapPartModel::class.java)
+        whenever(part.breakdown).thenReturn(route)
+        val shown = SwapExecutionProgressModel(title = "Waiting", parts = listOf(part))
+        val updates = MutableStateFlow<SwapExecutionProgress>(mock(SwapExecutionProgress.Order::class.java))
+        whenever(progressFormatter.order(any(), eq(operation), anyLong())).thenReturn(shown)
+        whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(updates)
+
+        withViewModel(status = Status.RUNNING) { viewModel ->
+            viewModel.progress.first { it === shown }
+            viewModel.partRouteClicked(route.copy(firstStep = 0))
+            verifyNoInteractions(router, executionAnalytics)
+            viewModel.partRouteClicked(route)
+            updates.value = SwapExecutionProgress.OrderMissing
+            viewModel.progress.first { it === missing }
+            viewModel.partRouteClicked(route)
+            verify(router).openSwapRoute(route)
+        }
     }
 
     @Test

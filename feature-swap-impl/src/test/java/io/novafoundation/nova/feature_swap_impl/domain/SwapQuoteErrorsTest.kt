@@ -114,7 +114,8 @@ class SwapQuoteErrorsTest {
         `when`(tao.precision).thenReturn(9.asPrecision())
         `when`(input.precision).thenReturn(12.asPrecision())
 
-        `when`(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(assetIn = input, assetOut = tao)))
+        val pair = ExchangerASwapPair(assetIn = input, assetOut = tao, remoteAssetInId = input.id, remoteAssetOutId = tao.id)
+        `when`(catalogue.availablePairs()).thenReturn(listOf(pair))
         val connections = exchange.availableDirectSwapConnections()
 
         val prototype = mock(AtomicSwapOperationPrototype::class.java)
@@ -164,7 +165,8 @@ class SwapQuoteErrorsTest {
         whenever(tao.chainId).thenReturn(Chain.Geneses.BITTENSOR)
         whenever(tao.precision).thenReturn(9.asPrecision())
         whenever(input.precision).thenReturn(10.asPrecision())
-        whenever(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(assetIn = tao, assetOut = input)))
+        val pair = ExchangerASwapPair(assetIn = tao, assetOut = input, remoteAssetInId = tao.id, remoteAssetOutId = input.id)
+        whenever(catalogue.availablePairs()).thenReturn(listOf(pair))
         val connections = exchange.availableDirectSwapConnections()
 
         val filter = EdgeVisitFilter<SwapGraphEdge> { _, _ -> true }
@@ -273,7 +275,10 @@ class SwapQuoteErrorsTest {
 
     @Test
     fun `a provider refusal blocks all its pairs until the next directions load`() = runBlocking<Unit> {
-        val pairs = listOf(ExchangerASwapPair(assetIn = input, assetOut = output), ExchangerASwapPair(assetIn = asset(1), assetOut = output))
+        val pairs = listOf(
+            ExchangerASwapPair(assetIn = input, assetOut = output, remoteAssetInId = input.id, remoteAssetOutId = output.id),
+            ExchangerASwapPair(assetIn = asset(1), assetOut = output, remoteAssetInId = 1, remoteAssetOutId = output.id),
+        )
         `when`(catalogue.availablePairs()).thenReturn(pairs)
         var blockedAtEntry = false
         `when`(source.requireRegionAccess()).thenAnswer {
@@ -306,11 +311,12 @@ class SwapQuoteErrorsTest {
 
     @Test
     fun `deposit limits on a receive quote are reported in the deposit asset`() = runBlocking<Unit> {
-        `when`(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(assetIn = input, assetOut = output)))
+        val pair = ExchangerASwapPair(assetIn = input, assetOut = output, remoteAssetInId = input.id, remoteAssetOutId = output.id)
+        `when`(catalogue.availablePairs()).thenReturn(listOf(pair))
         val edge = exchange.availableDirectSwapConnections().single()
 
         suspend fun quoteWithLimit(reason: ExchangerAQuoteResult.OutOfRange.Reason, maximum: BigInteger?): Throwable? {
-            val args = ExchangerAQuoteArgs(input, output, BigInteger.TEN, SwapDirection.SPECIFIED_OUT)
+            val args = ExchangerAQuoteArgs(pair = pair, amount = BigInteger.TEN, swapDirection = SwapDirection.SPECIFIED_OUT)
             val result = ExchangerAQuoteResult.OutOfRange(args, ExchangerAPayLimits(BigInteger.ONE, maximum), reason)
             `when`(quotes.quote(args)).thenReturn(result)
             return runCatching { edge.quote(args.amount, args.swapDirection) }.exceptionOrNull()
@@ -331,7 +337,8 @@ class SwapQuoteErrorsTest {
     fun `terminal exchange quotes the intermediate deposit in both directions`() = runBlocking<Unit> {
         val bridge = asset(1)
         `when`(bridge.precision).thenReturn(10.asPrecision())
-        `when`(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(assetIn = bridge, assetOut = output)))
+        val pair = ExchangerASwapPair(assetIn = bridge, assetOut = output, remoteAssetInId = bridge.id, remoteAssetOutId = output.id)
+        `when`(catalogue.availablePairs()).thenReturn(listOf(pair))
         val terminal = exchange.availableDirectSwapConnections().single()
         val prefix = object : QuotableEdge {
             override val from = input.fullId

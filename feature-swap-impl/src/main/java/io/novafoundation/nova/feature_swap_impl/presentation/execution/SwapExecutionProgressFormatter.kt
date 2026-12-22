@@ -1,45 +1,45 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageStatus
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsFormatter
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.TokenSymbol
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.TokenConfig
+import io.novafoundation.nova.common.utils.formatting.format
 import io.novafoundation.nova.common.view.ExecutionTimerView
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgressStep
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.domain.swap.DelayedSwapDepositException
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
 import io.novafoundation.nova.feature_swap_impl.domain.swap.WatchOnlySwapOrderException
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageStatus
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Content
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Stage
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionButton
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionOutcome
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Details
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel.Summary
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapProgressModel
+import io.novafoundation.nova.feature_wallet_api.domain.model.amountFromPlanks
+import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
+import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatToken
+import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.TokenConfig
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AssetPayload
 import io.novafoundation.nova.feature_wallet_api.presentation.model.fullChainAssetId
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
-import io.novafoundation.nova.runtime.multiNetwork.assetOrNull
-import io.novafoundation.nova.feature_wallet_api.domain.model.amountFromPlanks
-import java.math.BigDecimal
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
-import io.novafoundation.nova.runtime.multiNetwork.chainsById
-import javax.inject.Inject
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
-import io.novafoundation.nova.common.utils.formatting.format
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgressStep
-import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapState
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatToken
 import io.novafoundation.nova.runtime.multiNetwork.asset
-import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
+import io.novafoundation.nova.runtime.multiNetwork.assetOrNull
+import io.novafoundation.nova.runtime.multiNetwork.chainsById
+import java.math.BigDecimal
+import javax.inject.Inject
 
 internal class SwapExecutionProgressFormatter @Inject constructor(
     private val resourceManager: ResourceManager,
@@ -276,7 +276,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
             subtitleColor = R.color.button_text_accent,
             timer = timer,
             progress = progress.progress.takeUnless { progress.stage == Stage.UNKNOWN },
-            completedOperations = model.completedOperations,
+            parts = model.parts,
             stages = progress.stages,
             warning = warning,
             message = if (progress.canClose && warning == null) resourceManager.getString(R.string.swap_external_continues) else null,
@@ -295,7 +295,6 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
         val outcome = result.outcome
         val success = outcome == SwapExecutionOutcome.COMPLETED
         val error = outcome == SwapExecutionOutcome.FAILED || outcome == SwapExecutionOutcome.DEPOSIT_BLOCKED
-        val showSupport = action.action is Action.ContactSupport
         return SwapExecutionProgressModel(
             title = resourceManager.getString(outcome.title),
             titleColor = outcome.titleColor,
@@ -305,14 +304,13 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
             progressColor = if (error) R.color.text_primary else R.color.text_secondary,
             errorBackground = error,
             warning = result.historyAction?.let { resourceManager.getString(R.string.swap_tracking_unavailable) },
-            completedOperations = model.completedOperations,
+            parts = model.parts,
             stages = result.stages,
             transaction = result.transaction ?: model.depositTransaction.takeIf { action.action is Action.ShowHistory },
-            supportId = model.exchangeId.takeIf { showSupport },
             primaryButton = if (success) button(R.string.common_done, Action.Close) else action,
             secondaryButton = if (success) action else result.historyAction?.let { externalAction(model, it) },
             canClose = true,
-            summary = model.details(showExchangeId = !showSupport),
+            summary = model.details(),
         )
     }
 
@@ -333,7 +331,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
         Action.ContactSupport(url = "https://support.changenow.io/hc/en-us/requests/new")
     )
 
-    private fun ExternalSwapExecutionModel.details(showExchangeId: Boolean = false): Details {
+    private fun ExternalSwapExecutionModel.details(): Details {
         val displayedRate = when (val state = content) {
             is Content.Running -> rate
             is Content.Result -> if (state.outcome == SwapExecutionOutcome.COMPLETED) executedRate else rate
@@ -346,7 +344,6 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
             fee = fee,
             recipient = recipient.takeIf { content is Content.Running },
             executionTime = executionTime.takeIf { content is Content.Running },
-            exchangeId = exchangeId.takeIf { showExchangeId },
         )
     }
 

@@ -1,0 +1,83 @@
+<io.novafoundation.nova.common.view.ExpandableView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_swap_timeline_card"
+    android:clipToOutline="true"
+    app:chevronId="@id/swapPartChevron"
+    app:collapsedByDefault="true"
+    app:expandableId="@id/swapPartContent"
+    app:supportAnimation="false"
+    app:toggleViewId="@id/swapPartHeader">
+
+    <LinearLayout
+        android:id="@+id/swapPartHeader"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:minHeight="56dp"
+        android:background="@drawable/bg_swap_timeline_header"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <FrameLayout
+            android:id="@+id/swapPartStage"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:importantForAccessibility="noHideDescendants" />
+
+        <ImageView
+            android:id="@+id/swapPartChevron"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:layout_marginStart="8dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_chevron_up"
+            app:tint="@color/icon_secondary" />
+
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/swapPartContent"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="12dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/swapPartHeader">
+
+        <io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteTableCellView
+            android:id="@+id/swapPartRoute"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:dividerVisible="false"
+            app:titleIcon="@drawable/ic_info" />
+
+        <LinearLayout
+            android:id="@+id/swapPartStages"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
+        <io.novafoundation.nova.common.view.TableView
+            android:id="@+id/swapPartRows"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:childrenPaddingBottom="0dp"
+            app:childrenPaddingEnd="0dp"
+            app:childrenPaddingStart="0dp"
+            app:childrenPaddingTop="0dp"
+            app:drawDividers="false"
+            app:showBackground="false" />
+
+    </LinearLayout>
+
+</io.novafoundation.nova.common.view.ExpandableView>

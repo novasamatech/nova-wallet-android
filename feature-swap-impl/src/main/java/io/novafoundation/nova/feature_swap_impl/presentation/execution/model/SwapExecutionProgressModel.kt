@@ -1,13 +1,14 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution.model
 
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsModel
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
 import androidx.annotation.ColorRes
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.common.view.ExecutionTimerView
 import io.novafoundation.nova.feature_swap_impl.R
-import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteModel
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRepeat
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapPartModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStageModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.route.SwapRouteModel
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
 import io.novafoundation.nova.feature_wallet_api.presentation.view.swap.SwapAssetsView
 
@@ -29,7 +30,7 @@ internal class SwapExecutionProgressModel(
     val message: String? = null,
     val transaction: String? = null,
     val providerTransaction: String? = null,
-    val supportId: String? = null,
+    val parts: List<SwapPartModel> = emptyList(),
     val primaryButton: SwapExecutionButton? = null,
     val secondaryButton: SwapExecutionButton? = null,
     val canClose: Boolean = false,
@@ -90,6 +91,5 @@ internal class SwapExecutionProgressModel(
         val fee: FeeDisplay,
         val recipient: SwapExecutionRecipient?,
         val executionTime: String?,
-        val exchangeId: String?,
     ) : Summary
 }

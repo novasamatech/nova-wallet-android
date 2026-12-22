@@ -25,6 +25,24 @@ class SwapHistoryInteractor @Inject constructor(
 
     fun hasActiveSwapFlow(metaAccountId: Long): Flow<Boolean> = historyRepository.observeHasActiveSwap(metaAccountId)
 
+    fun observeActiveExchanges(metaAccountId: Long): Flow<List<SwapHistoryRecord>> = historyRepository.observeActiveExchanges(metaAccountId)
+
+    fun markHistoryViewed(metaAccountId: Long, records: List<SwapHistoryRecord>) {
+        val active = records.filter { it.id.metaAccountId == metaAccountId && it.isActive }
+        val resumable = active.filter { it.continuation is SwapContinuation.Available }
+        historyRepository.markHistoryViewed(
+            metaAccountId = metaAccountId,
+            active = active.mapTo(mutableSetOf()) { it.id.swapId },
+            resumable = resumable.mapTo(mutableSetOf()) { it.id.swapId },
+        )
+    }
+
+    fun trackUnseenActiveExchanges(metaAccountId: Long): Flow<List<SwapHistoryRecord>> = observeActiveExchanges(metaAccountId)
+        .trackOnChain { records -> records.filter { it.needsRecovery() }.map { it.id } }
+        .combine(historyRepository.observeViewedContinuations(metaAccountId)) { records, viewed ->
+            records.filterNot { it.id.swapId in viewed }
+        }
+
     fun observeHistory(metaAccountId: Long): Flow<List<SwapHistoryRecord>> =
         executionTracker.trackWhileVisible(historyRepository.observeHistory(metaAccountId)) { snapshot ->
             snapshot.orderKeys

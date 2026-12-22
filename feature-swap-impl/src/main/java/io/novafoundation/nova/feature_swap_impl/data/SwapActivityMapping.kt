@@ -9,10 +9,18 @@ import io.novafoundation.nova.feature_swap_impl.domain.history.isActive
 import io.novafoundation.nova.feature_swap_impl.domain.history.resolveSwapHistoryStatus
 import io.novafoundation.nova.feature_swap_impl.domain.swap.toHistoryStatus
 
-internal fun List<SwapStepStatusJoin>.hasActiveSwap(): Boolean = groupBy { it.swapId }.values.any { steps ->
-    val ordered = steps.sortedBy { it.position }
+internal fun List<SwapStepStatusJoin>.hasActiveSwap(excluding: Set<String> = emptySet()): Boolean {
+    return groupBy { it.swapId }.any { (id, steps) -> id !in excluding && steps.isActiveSwap() }
+}
+
+internal fun List<SwapStepStatusJoin>.activeExchangeIds(): List<String> = groupBy { it.swapId }
+    .filterValues { steps -> steps.any { it.type == SwapStepLocal.Type.EXCHANGER_A } && steps.isActiveSwap() }
+    .keys.toList()
+
+private fun List<SwapStepStatusJoin>.isActiveSwap(): Boolean {
+    val ordered = sortedBy { it.position }
     val last = ordered.last()
-    resolveSwapHistoryStatus(
+    return resolveSwapHistoryStatus(
         stepStatuses = ordered.map { it.historyStatus() },
         onChainStatuses = ordered.filter { it.type == SwapStepLocal.Type.ON_CHAIN }.map { it.historyStatus() },
         lastStepHasOrderAttempt = last.type == SwapStepLocal.Type.EXCHANGER_A && last.orderAttemptId != null,

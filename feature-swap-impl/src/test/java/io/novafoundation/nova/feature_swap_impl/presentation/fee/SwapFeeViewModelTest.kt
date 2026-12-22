@@ -227,6 +227,10 @@ class SwapFeeViewModelTest {
         val paid = formatter.formatHistory(SwapHistoryBreakdown(record = paidRecord, chains = chains, prices = prices))
         val offline = formatter.formatHistory(SwapHistoryBreakdown(record = paidRecord, chains = chains, prices = emptyMap()))
 
+        val partial = record.copy(steps = listOf(paidStep, step))
+        val remaining = formatter.formatHistory(SwapHistoryBreakdown(record = partial, firstStep = 1, chains = chains, prices = prices))
+        assertEquals(1, remaining.segments.size)
+        assertEquals("≈ USD 0.33", remaining.total)
         assertEquals("≈ USD 0.33", mixed.total)
         assertEquals(listOf("0.11 DOT", "≈ 0.22 DOT"), mixed.segments.single().feeComponents.flatMap { it.individualFees }.map { it.title })
         assertEquals("USD 0.33", paid.total)

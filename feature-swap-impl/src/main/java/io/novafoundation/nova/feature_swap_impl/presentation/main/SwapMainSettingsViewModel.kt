@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
 import io.novafoundation.nova.common.data.storage.DebugSettings
 import kotlinx.coroutines.flow.onStart
@@ -98,13 +99,16 @@ import io.novafoundation.nova.feature_swap_api.presentation.view.bottomSheet.des
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
 import io.novafoundation.nova.feature_swap_impl.BuildConfig
 import io.novafoundation.nova.feature_swap_impl.R
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapContinuationObserver
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryInteractor
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapDustCheckFee
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.toSwapState
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.openSwapHistoryDetailsIfWalletSelected
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.createForSwap
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.DepositLimitFieldValidator
@@ -174,10 +178,12 @@ import io.novasama.substrate_sdk_android.hash.isPositive
 private val QUOTE_LOADING_TIMEOUT = 30.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class SwapMainSettingsViewModel(
+class SwapMainSettingsViewModel internal constructor(
     private val swapRouter: SwapRouter,
     private val swapInteractor: SwapInteractor,
     swapHistoryInteractor: SwapHistoryInteractor,
+    swapContinuationObserver: SwapContinuationObserver,
+    swapRecordAssetsFormatter: SwapRecordAssetsFormatter,
     private val swapSettingsState: SwapSettingsState,
     private val debugSettings: DebugSettings,
     private val selectionInteractor: SwapSelectionInteractor,
@@ -214,6 +220,16 @@ class SwapMainSettingsViewModel(
 ) : BaseViewModel(),
     DescriptionBottomSheetLauncher by descriptionBottomSheetLauncher,
     Validatable by validationExecutor {
+
+    internal val continuationBanner = combine(
+        swapContinuationObserver.latest(),
+        chainRegistry.chainsById,
+    ) { record, chains ->
+        record ?: return@combine null
+
+        val assets = swapRecordAssetsFormatter.format(record, chains)
+        mapSwapContinuationBanner(record.id, assets, resourceManager)
+    }.inBackground()
 
     val hasActiveSwap = selectedAccountUseCase.selectedMetaAccountFlow()
         .map { it.id }
@@ -660,6 +676,10 @@ class SwapMainSettingsViewModel(
                 requestId = requestId
             )
         )
+    }
+
+    fun continuationClicked(id: SwapHistoryItemId) = launchUnit {
+        swapRouter.openSwapHistoryDetailsIfWalletSelected(id, selectedAccountUseCase.getSelectedMetaAccount().id)
     }
 
     fun historyClicked() {

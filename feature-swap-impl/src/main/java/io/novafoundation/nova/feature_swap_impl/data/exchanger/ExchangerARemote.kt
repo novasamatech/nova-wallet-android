@@ -15,7 +15,8 @@ class ExchangerAAssetRemote(
     val chainId: String,
     val assetId: Int?,
     val send: Boolean?,
-    val receive: Boolean?
+    val receive: Boolean?,
+    val tokenId: String? = null,
 )
 
 class ExchangerAAssetReference(

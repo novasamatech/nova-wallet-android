@@ -1,5 +1,6 @@
 package io.novafoundation.nova.app.root.presentation.main
 
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapContinuationIndicator
 import io.novafoundation.nova.app.R
 import io.novafoundation.nova.app.root.presentation.RootRouter
 import io.novafoundation.nova.common.base.BaseViewModel
@@ -14,6 +15,7 @@ import io.novafoundation.nova.feature_versions_api.domain.UpdateNotificationsInt
 import kotlinx.coroutines.launch
 
 class MainViewModel(
+    swapContinuationIndicator: SwapContinuationIndicator,
     updateNotificationsInteractor: UpdateNotificationsInteractor,
     private val automaticInteractionGate: AutomaticInteractionGate,
     private val welcomePushNotificationsInteractor: WelcomePushNotificationsInteractor,
@@ -23,6 +25,10 @@ class MainViewModel(
     private val chainMigrationDetailsSelectToShowUseCase: ChainMigrationDetailsSelectToShowUseCase,
     private val analyticsService: AnalyticsService
 ) : BaseViewModel() {
+
+    val hasResumableSwap = swapContinuationIndicator.hasResumableSwap()
+
+    private var currentTab: String? = null
 
     init {
         updateNotificationsInteractor.allowInAppUpdateCheck()
@@ -41,12 +47,6 @@ class MainViewModel(
             }
         }
     }
-
-    /**
-     * Only users that already have a wallet are asked to accept the updated documents - someone who has just
-     * onboarded has accepted them on the welcome screen already.
-     */
-    private var currentTab: String? = null
 
     fun onDestinationChanged(destinationId: Int) {
         val tab = tabNameFor(destinationId) ?: return
@@ -70,6 +70,10 @@ class MainViewModel(
         else -> null
     }
 
+    /**
+     * Only users that already have a wallet are asked to accept the updated documents - someone who has just
+     * onboarded has accepted them on the welcome screen already.
+     */
     private fun checkLegalConsent() = launch {
         if (!accountRepository.hasActiveMetaAccounts()) return@launch
 

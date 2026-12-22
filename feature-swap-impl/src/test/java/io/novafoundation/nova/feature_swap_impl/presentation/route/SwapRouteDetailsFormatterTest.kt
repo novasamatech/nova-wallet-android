@@ -7,13 +7,12 @@ import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepos
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_currency_api.domain.model.Currency
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationDisplayData
-import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicOperationFeeDisplayData.SwapFeeType
-import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapHistoryBreakdownProvider
+import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_swap_impl.R
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_impl.data.SwapHistoryPriceSource
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryItemId
@@ -21,22 +20,21 @@ import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryPay
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepExecution
+import io.novafoundation.nova.feature_swap_impl.domain.history.createHistoryAsset
+import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapFeePrices
+import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapHistoryState
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
-import io.novafoundation.nova.feature_swap_impl.domain.history.createHistoryAsset
-import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
-import org.mockito.Mockito.verifyNoInteractions
-import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
-import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapFeePrices
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapHistoryBreakdown
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapHistoryBreakdownProvider
 import io.novafoundation.nova.feature_swap_impl.presentation.route.model.SwapRouteItemModel
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetIdWithAmount
 import io.novafoundation.nova.feature_wallet_api.domain.model.FiatAmount
 import io.novafoundation.nova.feature_wallet_api.domain.model.HistoricalCoinRate
 import io.novafoundation.nova.feature_wallet_api.domain.model.HistoricalToken
+import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.FiatFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.TokenConfig
@@ -48,13 +46,17 @@ import io.novafoundation.nova.test_shared.whenever
 import java.math.BigDecimal
 import java.math.BigInteger
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 
 class SwapRouteDetailsFormatterTest {
 
@@ -231,6 +233,12 @@ class SwapRouteDetailsFormatterTest {
         val chains = chainRegistry.chainsById.first()
         val planned = formatter.format(history(batch, order), chains, emptyMap())
         assertEquals(4, planned.size)
+        val prefix = formatter.formatHistory(SwapHistoryBreakdown(record = history(batch, order), chains = chains, lastStep = 0, prices = emptyMap()))
+        assertEquals(1, prefix.items.size)
+        assertFalse(prefix.showProviderTerms)
+        val remaining = formatter.format(history(batch, order), chains, emptyMap(), firstStep = 1)
+        assertEquals(3, remaining.size)
+        assertEquals("≈ 500 PAY", (remaining.first() as SwapRouteItemModel.Transfer).amount.amount)
         val swap = planned.first() as SwapRouteItemModel.Swap
         assertEquals("≈ 505 IN", swap.amountFrom.amount)
         assertEquals("≈ 502 PAY", swap.amountTo.amount)

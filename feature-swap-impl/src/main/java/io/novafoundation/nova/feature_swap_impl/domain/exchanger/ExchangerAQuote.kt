@@ -1,15 +1,14 @@
 package io.novafoundation.nova.feature_swap_impl.domain.exchanger
 
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerASwapPair
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.feature_wallet_api.domain.model.ChainAssetWithAmount
 import io.novafoundation.nova.feature_swap_core_api.data.primitive.model.SwapDirection
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import kotlin.time.Duration
 
 data class ExchangerAQuoteArgs(
-    val assetIn: Chain.Asset,
-    val assetOut: Chain.Asset,
+    val pair: ExchangerASwapPair,
     val amount: Balance,
     val swapDirection: SwapDirection
 )
@@ -26,8 +25,8 @@ sealed class ExchangerAQuoteResult {
         val amountIn: ChainAssetWithAmount,
         val amountOut: ChainAssetWithAmount,
         // Provider fees are already included in amountOut. The wallet's deposit transaction fee is separate.
-        val depositFee: ChainAssetWithAmount?,
-        val withdrawalFee: ChainAssetWithAmount?,
+        val depositFee: ExchangerANetworkFee?,
+        val withdrawalFee: ExchangerANetworkFee?,
         val executionTime: ClosedRange<Duration>?,
         val warning: String?,
         val simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,

@@ -317,6 +317,8 @@ class SwapDaoTest {
         payAssetId = 1,
         receiveChainId = "tao",
         receiveAssetId = 0,
+        exchangerPayAssetId = 1,
+        exchangerReceiveAssetId = 0,
         payAmount = "1.5",
         estimatedReceiveAmount = "0.012",
         payoutAddress = "payout",

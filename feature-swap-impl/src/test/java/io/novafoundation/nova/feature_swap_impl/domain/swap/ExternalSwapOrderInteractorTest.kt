@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.domain.swap
 
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerASwapPair
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerAGraphEdge
 import io.novafoundation.nova.test_shared.whenever
 import io.novafoundation.nova.core_db.model.SwapRouteEdgeLocal
 import io.novafoundation.nova.core_db.model.SwapStepLocal
@@ -285,6 +287,25 @@ class ExternalSwapOrderInteractorTest {
     @After
     fun closeAndroidLog() {
         androidLog.close()
+    }
+
+    @Test
+    fun `order uses catalogue IDs and execution restores both wallet IDs`() = runTest {
+        setup()
+        val pair = ExchangerASwapPair(assetIn = pay, assetOut = receive, remoteAssetInId = 71, remoteAssetOutId = 92)
+        val quote = quote(pair = pair)
+        assertEquals(ExternalSwapOrderState.DepositSubmitted, subject.confirm(quote))
+        assertEquals(ExternalSwapOrderState.DepositSubmitted, reopened().confirm(quote))
+        assertEquals(71, requests.single().from.assetId)
+        assertEquals(92, requests.single().to.assetId)
+        val saved = requireNotNull(orderDao.find(WALLET, REVIEW.value))
+        assertEquals(pay.id, saved.payAssetId)
+        assertEquals(receive.id, saved.receiveAssetId)
+        assertEquals(71, saved.exchangerPayAssetId)
+        assertEquals(92, saved.exchangerReceiveAssetId)
+        val execution = requireNotNull(orderRepository.getExecution(OrderAttemptKey(metaAccountId = WALLET, attemptId = REVIEW)))
+        assertEquals(pay.fullId, execution.payAsset)
+        assertEquals(receive.fullId, execution.receiveAsset)
     }
 
     @Test
@@ -1247,6 +1268,8 @@ class ExternalSwapOrderInteractorTest {
             payAssetId = pay.id,
             receiveChainId = receive.chainId,
             receiveAssetId = receive.id,
+            exchangerPayAssetId = pay.id,
+            exchangerReceiveAssetId = receive.id,
             payAmount = "2.34",
             estimatedReceiveAmount = "0.12",
             payoutAddress = receiveChain.addressOf(payoutId),
@@ -1439,15 +1462,17 @@ class ExternalSwapOrderInteractorTest {
         mixed: Boolean = false,
         direction: SwapDirection = SwapDirection.SPECIFIED_OUT,
         simulation: ChangeNowSimulation = ChangeNowSimulation.DISABLED,
+        pair: ExchangerASwapPair = ExchangerASwapPair(assetIn = pay, assetOut = receive, remoteAssetInId = pay.id, remoteAssetOutId = receive.id),
     ): SwapQuote {
         val planksOut = BigInteger("120000000")
-        val edge = mock(SwapGraphEdge::class.java)
+        val edge = mock(ExchangerAGraphEdge::class.java)
+        whenever(edge.pair).thenReturn(pair)
         `when`(edge.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
         val from = pay.fullId
         val to = receive.fullId
         `when`(edge.from).thenReturn(from)
         `when`(edge.to).thenReturn(to)
-        val external = when (direction) {
+        val external: QuotedEdge<SwapGraphEdge> = when (direction) {
             SwapDirection.SPECIFIED_IN -> QuotedEdge(quotedAmount = planksIn, quote = planksOut, edge = edge, simulation = simulation)
             SwapDirection.SPECIFIED_OUT -> QuotedEdge(quotedAmount = planksOut, quote = planksIn, edge = edge, simulation = simulation)
         }

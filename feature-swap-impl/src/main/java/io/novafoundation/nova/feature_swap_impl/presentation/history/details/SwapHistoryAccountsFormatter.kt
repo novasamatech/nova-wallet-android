@@ -63,7 +63,7 @@ internal class SwapHistoryAccountsFormatter @Inject constructor(
 
     private fun addressAction(address: String, chain: Chain?): Action {
         return if (chain == null) {
-            Action.Copy(value = address)
+            Action.Info(title = R.string.common_address, value = address)
         } else {
             Action.External(type = ExternalActions.Type.Address(address), chain = chain)
         }

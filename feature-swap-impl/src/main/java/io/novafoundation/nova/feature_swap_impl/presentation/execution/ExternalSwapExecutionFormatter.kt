@@ -1,39 +1,40 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapCompletedOperationsFormatter
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStagesFormatter
-import io.novafoundation.nova.common.utils.isPositive
-import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
 import io.novafoundation.nova.common.resources.ResourceManager
-import io.novafoundation.nova.feature_swap_impl.presentation.common.state.executionEstimate
+import io.novafoundation.nova.common.utils.isPositive
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapStartPayload
 import io.novafoundation.nova.feature_swap_impl.R
-import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryPay
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryReceive
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
 import io.novafoundation.nova.feature_swap_impl.domain.history.repeatParams
+import io.novafoundation.nova.feature_swap_impl.domain.history.route
+import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapExecution.Status
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SwapExecutionTimeFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapPartsFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapStagesFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.route.toRouteModel
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.executionEstimate
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Action
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Content
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.ExternalSwapExecutionModel.Stage
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionOutcome
+import io.novafoundation.nova.feature_swap_impl.presentation.history.details.ExternalSwapDetailsFormatter
+import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
-import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatToken
+import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.model.FeeDisplay
+import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountSign
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryPay
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryReceive
-import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryStep
-import io.novafoundation.nova.feature_swap_impl.domain.history.route
-import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapExecutionProgress
-import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapRecordAssetsFormatter
-import io.novafoundation.nova.feature_swap_impl.presentation.common.route.toRouteModel
 import io.novafoundation.nova.runtime.multiNetwork.chainsById
-import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionOutcome
-import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountSign
 import java.math.BigDecimal
 import java.math.MathContext
 import javax.inject.Inject
@@ -42,7 +43,8 @@ import kotlin.time.Duration.Companion.milliseconds
 internal class ExternalSwapExecutionFormatter @Inject constructor(
     private val chainRegistry: ChainRegistry,
     private val assetsFormatter: SwapRecordAssetsFormatter,
-    private val completedOperationsFormatter: SwapCompletedOperationsFormatter,
+    private val partsFormatter: SwapPartsFormatter,
+    private val externalDetailsFormatter: ExternalSwapDetailsFormatter,
     private val stagesFormatter: SwapStagesFormatter,
     private val tokenRepository: TokenRepository,
     private val tokenFormatter: TokenFormatter,
@@ -128,14 +130,13 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
             ),
             recipient = recipient,
             executionTime = executionTime,
-            exchangeId = execution.orderId,
+            parts = partsFormatter.format(record, chains, externalDetailsFormatter.format(execution, chains)),
             content = content,
             depositTransaction = if (execution.isSimulated) null else execution.signedHash ?: execution.depositTxHash,
             providerDepositTransaction = execution.depositTxHash?.takeIf {
                 !execution.isSimulated && execution.signedHash != null && it != execution.signedHash
             },
             repeat = record.repeatParams(),
-            completedOperations = completedOperationsFormatter.format(record, chains),
             trackingUnavailable = record.isTrackingUnavailable,
             isSimulated = execution.isSimulated,
         )

@@ -19,16 +19,20 @@ internal class SwapHistoryBreakdownProvider @Inject constructor(
     private val priceSource: SwapHistoryPriceSource,
 ) {
 
-    fun observe(metaAccountId: Long, swapId: String): Flow<SwapHistoryBreakdown?> {
+    fun observe(metaAccountId: Long, swapId: String, firstStep: Int = 0, lastStep: Int? = null): Flow<SwapHistoryBreakdown?> {
         val records = historyInteractor.observeDetails(metaAccountId, swapId)
         return combine(records, chainRegistry.chainsById, ::Pair).flatMapLatest { (record, chains) ->
-            if (record == null) return@flatMapLatest flowOf(null)
+            if (record == null || firstStep !in record.steps.indices) return@flatMapLatest flowOf(null)
+            val last = lastStep ?: record.steps.lastIndex
+            if (last !in firstStep..record.steps.lastIndex) return@flatMapLatest flowOf(null)
 
             val requests = record.networkFeeRequests(chains)
-            if (requests.isEmpty()) return@flatMapLatest flowOf(SwapHistoryBreakdown(record = record, chains = chains, prices = emptyMap()))
+            if (requests.isEmpty()) {
+                return@flatMapLatest flowOf(SwapHistoryBreakdown(record = record, firstStep = firstStep, lastStep = last, chains = chains, prices = emptyMap()))
+            }
 
             priceSource.observeResolved(requests).map { prices ->
-                SwapHistoryBreakdown(record = record, chains = chains, prices = prices)
+                SwapHistoryBreakdown(record = record, firstStep = firstStep, lastStep = last, chains = chains, prices = prices)
             }
         }
     }

@@ -1,5 +1,8 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.common.state
 
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerAGraphEdge
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapRouteEdgePayload
+import io.novafoundation.nova.feature_swap_impl.domain.exchanger.catalogue.ExchangerASwapPair
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.common.utils.Fraction.Companion.fractions
@@ -54,7 +57,7 @@ class SwapOperationPayloadMapperTest {
     private val service = mock(SwapService::class.java)
     private val input = asset(0)
     private val output = asset(2)
-    private val edge = mock(SwapGraphEdge::class.java)
+    private lateinit var edge: SwapGraphEdge
     private val operation = mock(AtomicSwapOperation::class.java)
     private val unusedArgs = mock(SwapFeeArgs::class.java)
     private val mapper = SwapOperationPayloadMapper(registry, service)
@@ -96,10 +99,22 @@ class SwapOperationPayloadMapperTest {
     }
 
     @Test
+    fun `restoring confirmation rejects changed catalogue IDs for the same wallet route`() = runBlocking {
+        prepare(external = true)
+        val external = edge as ExchangerAGraphEdge
+        val payload = mapper.toPayload(state(), metaAccountId = 42, returnToTab = true)
+        assertEquals(SwapRouteEdgePayload.Exchange.ExchangerA(payAssetId = 31, receiveAssetId = 47), payload.quote.route.single().exchange)
+        whenever(service.resolveRoute(listOf(edge.routeId()), this)).thenReturn(listOf(edge))
+        val changedPair = external.pair.copy(remoteAssetOutId = 48)
+        whenever(external.pair).thenReturn(changedPair)
+
+        assertTrue(runCatching { mapper.fromPayload(payload, this) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
     fun `external deposit restores reviewed legacy and type 2 gas for signing and display without a new quote`() = runBlocking {
-        prepare()
+        prepare(external = true)
         whenever(input.type).thenReturn(Chain.Asset.Type.EvmNative)
-        whenever(edge.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
         whenever(service.resolveRoute(listOf(edge.routeId()), this)).thenReturn(listOf(edge))
         whenever(service.constructOperations(any() ?: unusedArgs)).thenReturn(listOf(operation))
         val quotes = listOf(
@@ -154,8 +169,7 @@ class SwapOperationPayloadMapperTest {
 
     @Test
     fun `review keeps the full provider range separate from the remaining transaction countdown`() = runBlocking {
-        prepare()
-        `when`(edge.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
+        prepare(external = true)
         `when`(service.resolveRoute(listOf(edge.routeId()), this)).thenReturn(listOf(edge))
         `when`(service.constructOperations(any() ?: unusedArgs)).thenReturn(listOf(operation))
         val terminalTime = 1.minutes..15.minutes
@@ -199,9 +213,8 @@ class SwapOperationPayloadMapperTest {
 
     @Test
     fun `restoring a floating receive quote preserves the amount entered for the next request`() = runBlocking {
-        prepare()
+        prepare(external = true)
         val state = state()
-        `when`(edge.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
         val requested = 100_000_000.toBigInteger()
         val estimated = 99_999_997.toBigInteger()
         val direction = SwapDirection.SPECIFIED_OUT
@@ -245,7 +258,16 @@ class SwapOperationPayloadMapperTest {
         assertTrue(runCatching { mapper.fromPayload(payload, this) }.exceptionOrNull() is IllegalArgumentException)
     }
 
-    private fun prepare() {
+    private fun prepare(external: Boolean = false) {
+        edge = if (external) {
+            val pair = ExchangerASwapPair(assetIn = input, assetOut = output, remoteAssetInId = 31, remoteAssetOutId = 47)
+            mock(ExchangerAGraphEdge::class.java).also {
+                whenever(it.pair).thenReturn(pair)
+                whenever(it.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
+            }
+        } else {
+            mock(SwapGraphEdge::class.java).also { whenever(it.exchangeType).thenReturn(SwapExchangeType.ASSET_CONVERSION) }
+        }
         val chain = mock(Chain::class.java)
         `when`(chain.assetsById).thenReturn(mapOf(0 to input, 2 to output))
         `when`(registry.chainsById).thenReturn(MutableStateFlow(mapOf("chain" to chain)))
@@ -253,7 +275,6 @@ class SwapOperationPayloadMapperTest {
         val outputId = output.fullId
         `when`(edge.from).thenReturn(inputId)
         `when`(edge.to).thenReturn(outputId)
-        `when`(edge.exchangeType).thenReturn(SwapExchangeType.ASSET_CONVERSION)
         `when`(operation.assetIn).thenReturn(inputId)
         `when`(operation.assetOut).thenReturn(outputId)
     }

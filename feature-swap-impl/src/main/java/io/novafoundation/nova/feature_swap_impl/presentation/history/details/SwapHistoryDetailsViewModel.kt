@@ -5,7 +5,6 @@ import io.novafoundation.nova.common.domain.dataOrNull
 import io.novafoundation.nova.common.mixin.api.Retriable
 import io.novafoundation.nova.common.mixin.retry.RetryMixin
 import io.novafoundation.nova.common.resources.ResourceManager
-import io.novafoundation.nova.common.utils.CopyValueMixin
 import io.novafoundation.nova.common.utils.launchUnit
 import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.common.utils.withSafeLoading
@@ -27,7 +26,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 class SwapHistoryDetailsViewModel internal constructor(
     private val router: SwapRouter,
     private val externalActions: ExternalActions.Presentation,
-    private val copyValueMixin: CopyValueMixin,
     private val payload: SwapHistoryDetailsPayload,
     private val selectedAccountUseCase: SelectedAccountUseCase,
     detailsProvider: SwapHistoryDetailsProvider,
@@ -109,6 +107,26 @@ class SwapHistoryDetailsViewModel internal constructor(
         launchSwapRateDescription(resourceManager, rate.description)
     }
 
+    fun remainingRouteClicked() {
+        val card = details.replayCache.lastOrNull()?.dataOrNull?.continuation ?: return
+        if (leaving || loadingAction.value) return
+
+        router.openSwapRoute(SwapBreakdownPayload.History(swapId = payload.swapId, firstStep = card.firstStep))
+    }
+
+    fun remainingFeeClicked() {
+        val card = details.replayCache.lastOrNull()?.dataOrNull?.continuation ?: return
+        if (leaving || loadingAction.value || card.fee == null) return
+
+        router.openSwapFee(SwapBreakdownPayload.History(swapId = payload.swapId, firstStep = card.firstStep))
+    }
+
+    fun partRouteClicked(route: SwapBreakdownPayload.History) {
+        val model = details.replayCache.lastOrNull()?.dataOrNull ?: return
+        if (leaving || loadingAction.value || model.parts.none { it.breakdown == route }) return
+        router.openSwapRoute(route)
+    }
+
     fun routeClicked() {
         if (leaving || loadingAction.value || details.replayCache.lastOrNull()?.dataOrNull == null) return
         router.openSwapRoute(SwapBreakdownPayload.History(swapId = payload.swapId))
@@ -125,8 +143,8 @@ class SwapHistoryDetailsViewModel internal constructor(
 
     fun rowClicked(action: SwapHistoryDetailsModel.Action) = launchUnit {
         when (action) {
-            is SwapHistoryDetailsModel.Action.Copy -> {
-                copyValueMixin.copyValue(action.value)
+            is SwapHistoryDetailsModel.Action.Info -> {
+                launchDescriptionBottomSheet(resourceManager.getString(action.title), action.value)
             }
             is SwapHistoryDetailsModel.Action.External -> {
                 externalActions.showExternalActions(action.type, action.chain)

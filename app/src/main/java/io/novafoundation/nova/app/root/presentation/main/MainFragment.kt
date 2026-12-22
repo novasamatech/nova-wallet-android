@@ -133,7 +133,8 @@ class MainFragment : BaseFragment<MainViewModel, FragmentMainBinding>() {
     }
 
     override fun subscribe(viewModel: MainViewModel) {
-        // Nothing to observe: analytics consent is its own screen now
+        val swapIndicator = SwapTabIndicator(binder.bottomNavigationView)
+        viewModel.hasResumableSwap.observeAndResume(swapIndicator::setVisible)
     }
 
     private fun showMoreNavigation() {

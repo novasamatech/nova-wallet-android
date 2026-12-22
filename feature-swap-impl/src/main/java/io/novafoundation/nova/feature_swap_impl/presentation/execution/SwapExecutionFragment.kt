@@ -1,9 +1,5 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
-import io.novafoundation.nova.common.utils.setTextOrHide
-import io.novafoundation.nova.common.utils.setImageResourceOrHide
-import io.novafoundation.nova.common.utils.letOrHide
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionRecipient
 import android.os.Bundle
 import android.view.Gravity
 import android.view.animation.AnimationUtils
@@ -15,16 +11,18 @@ import io.novafoundation.nova.common.mixin.impl.observeRetries
 import io.novafoundation.nova.common.mixin.impl.observeValidations
 import io.novafoundation.nova.common.utils.FragmentPayloadCreator
 import io.novafoundation.nova.common.utils.PayloadCreator
+import io.novafoundation.nova.common.utils.letOrHide
 import io.novafoundation.nova.common.utils.payload
 import io.novafoundation.nova.common.utils.setCurrentText
+import io.novafoundation.nova.common.utils.setImageResourceOrHide
 import io.novafoundation.nova.common.utils.setImageTint
 import io.novafoundation.nova.common.utils.setTextColorRes
+import io.novafoundation.nova.common.utils.setTextOrHide
 import io.novafoundation.nova.common.utils.setVisible
 import io.novafoundation.nova.common.view.ExecutionTimerView
-import io.novafoundation.nova.common.view.setMessageOrHide
 import io.novafoundation.nova.common.view.PrimaryButtonV2
-import io.novafoundation.nova.common.view.TableCellView
 import io.novafoundation.nova.common.view.bottomSheet.description.observeDescription
+import io.novafoundation.nova.common.view.setMessageOrHide
 import io.novafoundation.nova.common.view.shape.getRoundedCornerDrawable
 import io.novafoundation.nova.feature_account_api.presenatation.actions.setupExternalActions
 import io.novafoundation.nova.feature_swap_api.di.SwapFeatureApi
@@ -36,8 +34,9 @@ import io.novafoundation.nova.feature_swap_impl.di.SwapFeatureComponent
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapSession
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.showSwapDetailValue
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.restoreSwapSession
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionButton
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionRecipient
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapProgressModel
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.setupFeeLoading
@@ -72,7 +71,6 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
         binder.swapExecutionSimulation.setMessageOrHide(viewModel.simulationMessage)
         binder.swapExecutionAssets.setArrowBackgroundTint(R.color.swap_pair_arrow_background)
         binder.swapExecutionAttention.background = requireContext().getRoundedCornerDrawable(R.color.warning_block_background, cornerSizeInDp = 36)
-        binder.swapExecutionResultInfo.setBackgroundResource(R.drawable.bg_swap_timeline_card)
         binder.swapExecutionClose.setOnClickListener { viewModel.backClicked() }
         binder.swapExecutionRecipient.setOnClickListener { viewModel.recipientClicked() }
         binder.swapExecutionRate.setOnClickListener { viewModel.rateClicked() }
@@ -145,11 +143,13 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
         if (model.shimmer) binder.swapExecutionStepShimmer.showShimmer(true) else binder.swapExecutionStepShimmer.hideShimmer()
         showSteps(model.steps)
 
-        binder.swapExecutionTimeline.setProgress(model.completedOperations, model.stages)
+        if (model.parts.isEmpty()) {
+            binder.swapExecutionTimeline.setProgress(model.completedOperations, model.stages)
+        } else {
+            binder.swapExecutionTimeline.setParts(model.parts, viewModel::partRouteClicked, viewModel::partRowClicked)
+        }
         binder.swapExecutionWarning.setMessageOrHide(model.warning)
         binder.swapExecutionResultMessage.setTextOrHide(model.message)
-        binder.swapExecutionResultInfo.setVisible(model.supportId != null)
-        showCopyableValue(binder.swapExecutionSupportId, model.supportId)
         showDetails(model)
 
         showButton(binder.swapExecutionActionButton, model.primaryButton)
@@ -160,11 +160,11 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
 
     private fun showDetails(model: SwapExecutionProgressModel) {
         binder.swapExecutionResultTransaction.showSwapDetailValue(
-            primary = model.transaction,
+            primary = model.transaction.takeIf { model.parts.isEmpty() },
             onClick = model.transaction?.let { hash -> { viewModel.externalTransactionClicked(hash) } },
         )
         binder.swapExecutionProviderTransaction.showSwapDetailValue(
-            primary = model.providerTransaction,
+            primary = model.providerTransaction.takeIf { model.parts.isEmpty() },
             onClick = model.providerTransaction?.let { hash -> { viewModel.externalTransactionClicked(hash) } },
         )
         binder.swapExecutionAssets.setVisible(model.showReviewedTerms || model.assets != null)
@@ -172,7 +172,6 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
         binder.swapExecutionDetails.setVisible(model.showOperationDetails)
         if (!model.showReviewedTerms) binder.swapExecutionTime.setVisible(model.details?.executionTime != null)
         binder.swapExecutionRecipient.letOrHide(model.details?.recipient, ::showRecipient)
-        showCopyableValue(binder.swapExecutionExchangeId, model.details?.exchangeId)
         binder.swapExecutionRate.setVisible(model.showReviewedTerms || model.details?.rate != null)
         renderReviewedFee()
         model.details?.let { details ->
@@ -181,6 +180,7 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
             binder.swapExecutionNetworkFee.setFeeDisplay(details.fee)
             details.executionTime?.let(binder.swapExecutionTime::showValue)
         }
+        binder.swapExecutionRoute.setVisible(model.parts.isEmpty())
         binder.swapExecutionDetailsRows.invalidateChildrenVisibility()
     }
 
@@ -190,14 +190,6 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
             valueSecondary.contentDescription = recipient.address
             image.letOrHide(recipient.icon) { setImage(it) }
         }
-    }
-
-    private fun showCopyableValue(view: TableCellView, value: String?) {
-        view.showSwapDetailValue(
-            primary = value,
-            actionIcon = R.drawable.ic_copy_outline,
-            onClick = value?.let { text -> { viewModel.copyExchangeId(text) } },
-        )
     }
 
     private fun showButton(view: PrimaryButtonV2, button: SwapExecutionButton?) {

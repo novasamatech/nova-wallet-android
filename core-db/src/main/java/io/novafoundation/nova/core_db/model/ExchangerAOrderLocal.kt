@@ -22,6 +22,8 @@ data class ExchangerAOrderLocal(
     val payAssetId: Int,
     val receiveChainId: String,
     val receiveAssetId: Int,
+    val exchangerPayAssetId: Int,
+    val exchangerReceiveAssetId: Int,
     val payAmount: String,
     val estimatedReceiveAmount: String,
     val payoutAddress: String,

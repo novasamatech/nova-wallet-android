@@ -668,8 +668,8 @@ class ExternalRouteFeeTest {
         return ExchangerAQuoteResult.Quote(
             args = args,
             limits = ExchangerAPayLimits(min = Balance.ONE, max = null),
-            amountIn = args.assetIn.withAmount(if (sell) args.amount else counterpart),
-            amountOut = args.assetOut.withAmount(if (sell) counterpart else args.amount),
+            amountIn = args.pair.assetIn.withAmount(if (sell) args.amount else counterpart),
+            amountOut = args.pair.assetOut.withAmount(if (sell) counterpart else args.amount),
             depositFee = null,
             withdrawalFee = null,
             executionTime = null,
@@ -691,7 +691,8 @@ class ExternalRouteFeeTest {
     }
 
     private suspend fun depositEdge(from: Chain.Asset, to: Chain.Asset = tao): SwapGraphEdge {
-        `when`(catalogue.availablePairs()).thenReturn(listOf(ExchangerASwapPair(assetIn = from, assetOut = to)))
+        val pair = ExchangerASwapPair(assetIn = from, assetOut = to, remoteAssetInId = from.id, remoteAssetOutId = to.id)
+        `when`(catalogue.availablePairs()).thenReturn(listOf(pair))
         return externalExchange.availableDirectSwapConnections().single()
     }
 

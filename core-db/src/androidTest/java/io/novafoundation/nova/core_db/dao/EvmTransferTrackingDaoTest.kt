@@ -38,6 +38,8 @@ class EvmTransferTrackingDaoTest : DaoTest<OperationDao>(AppDatabase::operationD
             payAssetId = 0,
             receiveChainId = "bittensor",
             receiveAssetId = 0,
+            exchangerPayAssetId = 0,
+            exchangerReceiveAssetId = 0,
             payAmount = "1",
             estimatedReceiveAmount = "2",
             payoutAddress = "recipient",
