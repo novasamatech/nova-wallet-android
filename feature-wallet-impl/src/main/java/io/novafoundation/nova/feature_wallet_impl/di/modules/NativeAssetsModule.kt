@@ -18,6 +18,7 @@ import io.novafoundation.nova.feature_wallet_api.data.repository.AccountInfoRepo
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.StaticAssetSource
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.balances.utility.NativeAssetBalance
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.events.utility.NativeAssetEventDetector
+import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.history.PoolRewardsHistoryAvailability
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.history.utility.NativeAssetHistory
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.transfers.utility.NativeAssetTransfers
 import io.novafoundation.nova.feature_wallet_impl.data.network.subquery.SubQueryOperationsApi
@@ -77,12 +78,14 @@ class NativeAssetsModule {
     @FeatureScope
     fun provideHistory(
         chainRegistry: ChainRegistry,
+        poolRewardsHistoryAvailability: PoolRewardsHistoryAvailability,
         realtimeOperationFetcherFactory: SubstrateRealtimeOperationFetcher.Factory,
         subQueryOperationsApi: SubQueryOperationsApi,
         cursorStorage: TransferCursorStorage,
         coinPriceRepository: CoinPriceRepository
     ) = NativeAssetHistory(
         chainRegistry = chainRegistry,
+        poolRewardsHistoryAvailability = poolRewardsHistoryAvailability,
         realtimeOperationFetcherFactory = realtimeOperationFetcherFactory,
         walletOperationsApi = subQueryOperationsApi,
         cursorStorage = cursorStorage,

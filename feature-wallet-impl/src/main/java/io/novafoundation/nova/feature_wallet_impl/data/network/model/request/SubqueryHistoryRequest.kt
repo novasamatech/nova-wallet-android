@@ -14,6 +14,8 @@ import io.novafoundation.nova.runtime.ext.isSwapSupported
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain.Asset
 
+const val SUBQUERY_POOL_REWARD_SECTION = "poolReward"
+
 private class ModuleRestriction(
     val moduleName: String,
     val restrictedCalls: List<String>
@@ -41,6 +43,12 @@ private fun ModuleRestriction.Companion.ignoreSpecialOperationTypesExtrinsics() 
     )
 )
 
+/**
+ * @param includePoolRewards whether nomination pool rewards and slashes are requested and matched by the
+ * rewards filter. The caller decides it from the chain runtime (native token of a chain with the nomination
+ * pools pallet); the `staking` list of [asset] deliberately takes no part in it and only selects the rewards
+ * of the other staking types.
+ */
 class SubqueryHistoryRequest(
     accountAddress: String,
     legacyAccountAddress: String?,
@@ -49,6 +57,7 @@ class SubqueryHistoryRequest(
     filters: Set<TransactionFilter>,
     asset: Asset,
     chain: Chain,
+    includePoolRewards: Boolean,
 ) : SubQueryFilters {
     val query = """
     {
@@ -59,7 +68,7 @@ class SubqueryHistoryRequest(
                 orderBy: TIMESTAMP_DESC,
                 filter: { 
                     ${addressFilter(accountAddress, legacyAccountAddress)}
-                    ${filters.toQueryFilter(asset, chain)}
+                    ${filters.toQueryFilter(asset, chain, includePoolRewards)}
                 }
             ) {
                 pageInfo {
@@ -72,7 +81,7 @@ class SubqueryHistoryRequest(
                     extrinsicHash
                     blockNumber
                     address
-                    ${rewardsResponseSections(asset)}
+                    ${rewardsResponseSections(asset, includePoolRewards)}
                     extrinsic
                     ${transferResponseSection(asset.type)}
                     ${swapResponseSection(chain)}
@@ -91,19 +100,19 @@ class SubqueryHistoryRequest(
         }
     }
 
-    private fun Set<TransactionFilter>.toQueryFilter(asset: Asset, chain: Chain): String {
+    private fun Set<TransactionFilter>.toQueryFilter(asset: Asset, chain: Chain, includePoolRewards: Boolean): String {
         val additionalFilters = not(isIgnoredExtrinsic())
 
-        val filtersExpressions = mapNotNull { it.filterExpression(asset, chain) }
+        val filtersExpressions = mapNotNull { it.filterExpression(asset, chain, includePoolRewards) }
         val userFilters = anyOf(filtersExpressions)
 
         return userFilters and additionalFilters
     }
 
-    private fun TransactionFilter.filterExpression(asset: Asset, chain: Chain): String? {
+    private fun TransactionFilter.filterExpression(asset: Asset, chain: Chain, includePoolRewards: Boolean): String? {
         return when (this) {
             TransactionFilter.TRANSFER -> transfersFilter(asset.type)
-            TransactionFilter.REWARD -> rewardsFilter(asset)
+            TransactionFilter.REWARD -> rewardsFilter(asset, includePoolRewards)
             TransactionFilter.EXTRINSIC -> hasExtrinsic()
             TransactionFilter.SWAP -> swapFilter(chain, asset)
         }.nullIfEmpty()
@@ -124,27 +133,32 @@ class SubqueryHistoryRequest(
         }
     }
 
-    private fun rewardsResponseSections(asset: Asset): String {
-        return rewardsSections(asset).joinToString(separator = "\n")
+    private fun rewardsResponseSections(asset: Asset, includePoolRewards: Boolean): String {
+        return rewardsSections(asset, includePoolRewards).joinToString(separator = "\n")
     }
 
-    private fun rewardsSections(asset: Asset): List<String> {
-        return asset.staking.mapNotNull { it.rewardSection() }
+    private fun rewardsSections(asset: Asset, includePoolRewards: Boolean): List<String> {
+        val directStakingSections = asset.staking.mapNotNull { it.directStakingRewardSection() }
+        val poolSections = listOfNotNull(SUBQUERY_POOL_REWARD_SECTION.takeIf { includePoolRewards })
+
+        return directStakingSections + poolSections
     }
 
-    private fun Asset.StakingType.rewardSection(): String? {
+    private fun Asset.StakingType.directStakingRewardSection(): String? {
         return when (group()) {
             StakingTypeGroup.RELAYCHAIN,
             StakingTypeGroup.PARACHAIN,
             StakingTypeGroup.MYTHOS -> "reward"
 
-            StakingTypeGroup.NOMINATION_POOL -> "poolReward"
-            StakingTypeGroup.UNSUPPORTED, StakingTypeGroup.BITTENSOR -> null
+            // Pool rewards are requested by includePoolRewards, not by the staking types of the config
+            StakingTypeGroup.NOMINATION_POOL,
+            StakingTypeGroup.UNSUPPORTED,
+            StakingTypeGroup.BITTENSOR -> null
         }
     }
 
-    private fun rewardsFilter(asset: Asset): String {
-        return anyOf(rewardsSections(asset).map { hasType(it) })
+    private fun rewardsFilter(asset: Asset, includePoolRewards: Boolean): String {
+        return anyOf(rewardsSections(asset, includePoolRewards).map { hasType(it) })
     }
 
     private fun transfersFilter(assetType: Asset.Type): String {

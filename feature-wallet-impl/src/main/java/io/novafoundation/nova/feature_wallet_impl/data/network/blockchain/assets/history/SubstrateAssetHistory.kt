@@ -7,6 +7,7 @@ import io.novafoundation.nova.common.data.model.asCursorOrNull
 import io.novafoundation.nova.common.utils.nullIfEmpty
 import io.novafoundation.nova.common.utils.orZero
 import io.novafoundation.nova.feature_currency_api.domain.model.Currency
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.AssetHistoryPage
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.realtime.RealtimeHistoryUpdate
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.realtime.substrate.SubstrateRealtimeOperationFetcher
 import io.novafoundation.nova.feature_wallet_api.data.repository.CoinPriceRepository
@@ -28,9 +29,11 @@ import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.ext.legacyAddressOfOrNull
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novasama.substrate_sdk_android.runtime.AccountId
+import retrofit2.HttpException
 import kotlin.time.Duration.Companion.seconds
 
 abstract class SubstrateAssetHistory(
+    private val poolRewardsHistoryAvailability: PoolRewardsHistoryAvailability,
     private val subqueryApi: SubQueryOperationsApi,
     private val cursorStorage: TransferCursorStorage,
     private val realtimeOperationFetcherFactory: SubstrateRealtimeOperationFetcher.Factory,
@@ -81,7 +84,7 @@ abstract class SubstrateAssetHistory(
         chain: Chain,
         chainAsset: Chain.Asset,
         currency: Currency,
-    ): DataPage<Operation> {
+    ): AssetHistoryPage {
         val substrateTransfersApi = chain.substrateTransfersApi()
 
         return if (substrateTransfersApi != null) {
@@ -96,7 +99,7 @@ abstract class SubstrateAssetHistory(
                 currency = currency
             )
         } else {
-            DataPage.empty()
+            AssetHistoryPage(DataPage.empty(), requestedWithPoolRewards = false)
         }
     }
 
@@ -125,24 +128,27 @@ abstract class SubstrateAssetHistory(
         chainAsset: Chain.Asset,
         currency: Currency,
         apiUrl: String
-    ): DataPage<Operation> {
+    ): AssetHistoryPage {
         val cursor = when (pageOffset) {
             is PageOffset.Loadable.Cursor -> pageOffset.value
             PageOffset.Loadable.FirstPage -> null
             else -> error("SubQuery requires cursor pagination")
         }
 
-        val request = SubqueryHistoryRequest(
+        fun createRequest(includePoolRewards: Boolean) = SubqueryHistoryRequest(
             accountAddress = chain.addressOf(accountId),
             legacyAccountAddress = chain.legacyAddressOfOrNull(accountId),
             pageSize = pageSize,
             cursor = cursor,
             filters = filters,
             asset = chainAsset,
-            chain = chain
+            chain = chain,
+            includePoolRewards = includePoolRewards
         )
 
-        val subqueryResponse = subqueryApi.getOperationsHistory(apiUrl, request).data.query
+        val poolRewardsListed = poolRewardsHistoryAvailability.arePoolRewardsListed(chain, chainAsset)
+        val history = requestHistory(chain, apiUrl, poolRewardsListed, ::createRequest)
+        val subqueryResponse = history.response
 
         val priceHistory = getPriceHistory(chainAsset, currency)
 
@@ -157,12 +163,45 @@ abstract class SubstrateAssetHistory(
         val pageInfo = subqueryResponse.historyElements.pageInfo
         val newPageOffset = PageOffset.CursorOrFull(pageInfo.endCursor)
 
-        return DataPage(newPageOffset, operations)
+        return AssetHistoryPage(DataPage(newPageOffset, operations), history.requestedWithPoolRewards)
     }
 
     private fun Chain.substrateTransfersApi(): Chain.ExternalApi.Transfers.Substrate? {
         return externalApi()
     }
+
+    private suspend fun requestHistory(
+        chain: Chain,
+        apiUrl: String,
+        poolRewardsListed: Boolean,
+        createRequest: (includePoolRewards: Boolean) -> SubqueryHistoryRequest
+    ): RequestedHistory {
+        // The only place that sends a request, so the answer is always labelled by the request that produced it
+        suspend fun request(includePoolRewards: Boolean): RequestedHistory {
+            val response = subqueryApi.getOperationsHistory(apiUrl, createRequest(includePoolRewards)).data.query
+
+            return RequestedHistory(response, requestedWithPoolRewards = includePoolRewards)
+        }
+
+        return try {
+            request(includePoolRewards = poolRewardsListed)
+        } catch (error: HttpException) {
+            val poolRewardsRefused = poolRewardsListed && poolRewardsHistoryAvailability.arePoolRewardsRefused(chain, error)
+            if (!poolRewardsRefused) throw error
+
+            // The history of such a source simply has no pool rows, so it is requested once more without them
+            request(includePoolRewards = false)
+        }
+    }
+
+    /**
+     * The answer of the history source and whether the request that produced it asked for pool rewards:
+     * after a refusal the answer comes from the repeated request, which did not.
+     */
+    private class RequestedHistory(
+        val response: SubqueryHistoryElementResponse.Query,
+        val requestedWithPoolRewards: Boolean
+    )
 
     private fun mapNodeToOperation(
         node: SubqueryHistoryElementResponse.Query.HistoryElements.Node,

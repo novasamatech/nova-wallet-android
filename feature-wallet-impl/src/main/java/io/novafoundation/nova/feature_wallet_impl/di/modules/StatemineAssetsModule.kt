@@ -15,6 +15,7 @@ import io.novafoundation.nova.feature_wallet_api.domain.validation.PhishingValid
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.StaticAssetSource
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.balances.statemine.StatemineAssetBalance
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.events.statemine.StatemineAssetEventDetectorFactory
+import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.history.PoolRewardsHistoryAvailability
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.history.statemine.StatemineAssetHistory
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.transfers.statemine.StatemineAssetTransfers
 import io.novafoundation.nova.feature_wallet_impl.data.network.subquery.SubQueryOperationsApi
@@ -67,12 +68,14 @@ class StatemineAssetsModule {
     @FeatureScope
     fun provideHistory(
         chainRegistry: ChainRegistry,
+        poolRewardsHistoryAvailability: PoolRewardsHistoryAvailability,
         realtimeOperationFetcherFactory: SubstrateRealtimeOperationFetcher.Factory,
         subQueryOperationsApi: SubQueryOperationsApi,
         cursorStorage: TransferCursorStorage,
         coinPriceRepository: CoinPriceRepository
     ) = StatemineAssetHistory(
         chainRegistry = chainRegistry,
+        poolRewardsHistoryAvailability = poolRewardsHistoryAvailability,
         realtimeOperationFetcherFactory = realtimeOperationFetcherFactory,
         walletOperationsApi = subQueryOperationsApi,
         cursorStorage = cursorStorage,

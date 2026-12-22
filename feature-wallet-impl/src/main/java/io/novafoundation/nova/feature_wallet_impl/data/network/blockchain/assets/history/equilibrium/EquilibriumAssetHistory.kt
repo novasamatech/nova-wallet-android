@@ -10,6 +10,7 @@ import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.h
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.realtime.substrate.asSource
 import io.novafoundation.nova.feature_wallet_api.data.repository.CoinPriceRepository
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TransactionFilter
+import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.history.PoolRewardsHistoryAvailability
 import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.history.SubstrateAssetHistory
 import io.novafoundation.nova.feature_wallet_impl.data.network.subquery.SubQueryOperationsApi
 import io.novafoundation.nova.feature_wallet_impl.data.storage.TransferCursorStorage
@@ -24,11 +25,18 @@ import io.novasama.substrate_sdk_android.runtime.metadata.call
 
 class EquilibriumAssetHistory(
     private val chainRegistry: ChainRegistry,
+    poolRewardsHistoryAvailability: PoolRewardsHistoryAvailability,
     walletOperationsApi: SubQueryOperationsApi,
     cursorStorage: TransferCursorStorage,
     coinPriceRepository: CoinPriceRepository,
     realtimeOperationFetcherFactory: SubstrateRealtimeOperationFetcher.Factory
-) : SubstrateAssetHistory(walletOperationsApi, cursorStorage, realtimeOperationFetcherFactory, coinPriceRepository) {
+) : SubstrateAssetHistory(
+    poolRewardsHistoryAvailability,
+    walletOperationsApi,
+    cursorStorage,
+    realtimeOperationFetcherFactory,
+    coinPriceRepository
+) {
 
     override fun realtimeFetcherSources(chain: Chain): List<Source> {
         return listOf(TransferExtractor().asSource())

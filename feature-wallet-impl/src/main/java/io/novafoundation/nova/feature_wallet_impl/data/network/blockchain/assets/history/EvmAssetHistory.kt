@@ -3,6 +3,7 @@ package io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.asset
 import io.novafoundation.nova.common.data.model.DataPage
 import io.novafoundation.nova.common.data.model.PageOffset
 import io.novafoundation.nova.feature_currency_api.domain.model.Currency
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.AssetHistoryPage
 import io.novafoundation.nova.feature_wallet_api.data.repository.CoinPriceRepository
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TransactionFilter
 import io.novafoundation.nova.feature_wallet_api.domain.model.Operation
@@ -45,19 +46,25 @@ abstract class EvmAssetHistory(
         chain: Chain,
         chainAsset: Chain.Asset,
         currency: Currency
-    ): DataPage<Operation> {
-        val evmTransfersApi = chain.evmTransfersApi() ?: return DataPage.empty()
+    ): AssetHistoryPage {
+        val evmTransfersApi = chain.evmTransfersApi()
 
-        return getOperationsEtherscan(
-            pageSize,
-            pageOffset,
-            filters,
-            accountId,
-            chain,
-            chainAsset,
-            evmTransfersApi.url,
-            currency
-        )
+        val operations = if (evmTransfersApi != null) {
+            getOperationsEtherscan(
+                pageSize,
+                pageOffset,
+                filters,
+                accountId,
+                chain,
+                chainAsset,
+                evmTransfersApi.url,
+                currency
+            )
+        } else {
+            DataPage.empty()
+        }
+
+        return AssetHistoryPage(operations, requestedWithPoolRewards = false)
     }
 
     override suspend fun getSyncedPageOffset(

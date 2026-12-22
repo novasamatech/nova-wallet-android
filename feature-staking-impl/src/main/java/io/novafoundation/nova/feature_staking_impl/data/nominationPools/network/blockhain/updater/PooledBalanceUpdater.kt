@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_staking_impl.data.nominationPools.network.blockhain.updater
 
+import io.novafoundation.nova.common.utils.Modules
+import io.novafoundation.nova.common.utils.hasModule
 import io.novafoundation.nova.common.utils.orZero
 import io.novafoundation.nova.core.updater.SharedRequestsBuilder
 import io.novafoundation.nova.core.updater.Updater
@@ -15,10 +17,12 @@ import io.novafoundation.nova.feature_staking_api.domain.model.activeBalance
 import io.novafoundation.nova.feature_staking_api.domain.nominationPool.model.PoolId
 import io.novafoundation.nova.feature_staking_impl.data.network.blockhain.api.ledger
 import io.novafoundation.nova.feature_staking_impl.data.network.blockhain.api.staking
+import io.novafoundation.nova.feature_staking_impl.data.nominationPools.network.blockhain.api.NominationPoolsApi
 import io.novafoundation.nova.feature_staking_impl.data.nominationPools.network.blockhain.api.bondedPools
 import io.novafoundation.nova.feature_staking_impl.data.nominationPools.network.blockhain.api.delegatedStakingOrNull
 import io.novafoundation.nova.feature_staking_impl.data.nominationPools.network.blockhain.api.delegators
 import io.novafoundation.nova.feature_staking_impl.data.nominationPools.network.blockhain.api.nominationPools
+import io.novafoundation.nova.feature_staking_impl.data.nominationPools.network.blockhain.api.nominationPoolsOrNull
 import io.novafoundation.nova.feature_staking_impl.data.nominationPools.network.blockhain.api.poolMembers
 import io.novafoundation.nova.feature_staking_impl.data.nominationPools.network.blockhain.api.subPoolsStorage
 import io.novafoundation.nova.feature_staking_impl.data.nominationPools.network.blockhain.models.BondedPool
@@ -31,7 +35,6 @@ import io.novafoundation.nova.feature_staking_impl.domain.nominationPools.model.
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
 import io.novafoundation.nova.runtime.ext.utilityAsset
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain.Asset.StakingType
 import io.novafoundation.nova.runtime.storage.source.StorageDataSource
 import io.novafoundation.nova.runtime.storage.source.query.StorageQueryContext
 import io.novafoundation.nova.runtime.storage.source.query.api.observeNonNull
@@ -42,6 +45,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
@@ -79,31 +83,62 @@ class PooledBalanceUpdater(
         storageSubscriptionBuilder: SharedRequestsBuilder,
         scopeValue: MetaAccount,
     ): Flow<Updater.SideEffect> {
-        return if (StakingType.NOMINATION_POOLS in chainAsset.staking) {
-            sync(storageSubscriptionBuilder, metaAccount = scopeValue)
-        } else {
-            emptyFlow()
+        // Only a Substrate runtime can carry the pallet, and only such a chain has metadata to look it up in
+        if (!chain.hasSubstrateRuntime) return emptyFlow()
+        val accountId = scopeValue.accountIdIn(chain) ?: return emptyFlow()
+
+        return remoteStorageSource.subscribe(
+            chain.id,
+            storageSubscriptionBuilder
+        ) {
+            // The runtime decides whether the chain has pools. The staking types of the chain config only
+            // drive the Staking section, so they are deliberately not read here
+            val nominationPools = metadata.nominationPoolsOrNull
+
+            when {
+                // Runs when the flow is collected, so a failed removal reaches the update system's error handling
+                nominationPools == null -> flow<Unit> { removeKeptPooledBalance(metaAccount = scopeValue) }
+
+                // The stake of a pool is read from the Staking pallet. Without it the member's stake cannot be
+                // told, which is not the same as having none: nothing is requested and the kept stake stays
+                !metadata.hasModule(Modules.STAKING) -> emptyFlow()
+
+                else -> observePooledBalance(nominationPools, accountId, metaAccount = scopeValue)
+            }
+        }.noSideAffects()
+    }
+
+    context(StorageQueryContext)
+    private fun observePooledBalance(
+        nominationPools: NominationPoolsApi,
+        accountId: AccountId,
+        metaAccount: MetaAccount,
+    ): Flow<Unit> {
+        val poolMemberFlow = nominationPools.poolMembers
+            .observe(accountId)
+
+        val inAccountPoolStakeFlow = observeInAccountPoolStake(accountId)
+
+        val poolWithBalance = poolMemberFlow
+            .map { it?.poolId }
+            .distinctUntilChanged()
+            .flatMapLatest(::subscribeToPoolWithBalance)
+
+        return combine(
+            poolMemberFlow,
+            poolWithBalance,
+            inAccountPoolStakeFlow
+        ) { poolMember, totalPoolBalances, inAccountPoolStake ->
+            insertExternalBalance(poolMember, totalPoolBalances, metaAccount, inAccountPoolStake)
         }
     }
 
-    private suspend fun sync(storageSubscriptionBuilder: SharedRequestsBuilder, metaAccount: MetaAccount): Flow<Updater.SideEffect> {
-        val accountId = metaAccount.accountIdIn(chain) ?: return emptyFlow()
-
-        return remoteStorageSource.subscribe(chain.id, storageSubscriptionBuilder) {
-            val poolMemberFlow = metadata.nominationPools.poolMembers
-                .observe(accountId)
-
-            val inAccountPoolStakeFlow = observeInAccountPoolStake(accountId)
-
-            val poolWithBalance = poolMemberFlow
-                .map { it?.poolId }
-                .distinctUntilChanged()
-                .flatMapLatest(::subscribeToPoolWithBalance)
-
-            combine(poolMemberFlow, poolWithBalance, inAccountPoolStakeFlow) { poolMember, totalPoolBalances, inAccountPoolStake ->
-                insertExternalBalance(poolMember, totalPoolBalances, metaAccount, inAccountPoolStake)
-            }
-        }.noSideAffects()
+    /**
+     * Without the pallet nothing is requested, so nothing would ever correct a stake kept from a runtime
+     * that still had it. Removing it here keeps a runtime upgrade from leaving the stake in the balance forever.
+     */
+    private suspend fun removeKeptPooledBalance(metaAccount: MetaAccount) {
+        externalBalanceDao.updateExternalBalance(pooledBalance(metaAccount, amount = Balance.ZERO))
     }
 
     private suspend fun subscribeToPoolWithBalance(poolId: PoolId?): Flow<TotalPoolBalances?> {
@@ -150,17 +185,17 @@ class PooledBalanceUpdater(
             Balance.ZERO
         }
 
-        val externalBalance = ExternalBalanceLocal(
-            metaId = metaAccount.id,
-            chainId = chain.id,
-            assetId = chainAsset.id,
-            type = ExternalBalanceLocal.Type.NOMINATION_POOL,
-            subtype = ExternalBalanceLocal.EMPTY_SUBTYPE,
-            amount = totalStake
-        )
-
-        externalBalanceDao.updateExternalBalance(externalBalance)
+        externalBalanceDao.updateExternalBalance(pooledBalance(metaAccount, amount = totalStake))
     }
+
+    private fun pooledBalance(metaAccount: MetaAccount, amount: Balance) = ExternalBalanceLocal(
+        metaId = metaAccount.id,
+        chainId = chain.id,
+        assetId = chainAsset.id,
+        type = ExternalBalanceLocal.Type.NOMINATION_POOL,
+        subtype = ExternalBalanceLocal.EMPTY_SUBTYPE,
+        amount = amount
+    )
 
     private class TotalPoolBalances(
         pool: BondedPool,
