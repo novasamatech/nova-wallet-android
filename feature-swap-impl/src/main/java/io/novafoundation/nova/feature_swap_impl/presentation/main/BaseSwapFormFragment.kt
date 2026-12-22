@@ -1,14 +1,12 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
 import android.os.Bundle
+import androidx.core.widget.TextViewCompat
+import io.novafoundation.nova.common.utils.setTextColorRes
 import coil.ImageLoader
 import androidx.core.view.doOnLayout
 import androidx.core.view.doOnPreDraw
 import io.novafoundation.nova.feature_wallet_api.presentation.view.priceCharts.PriceChartSelectionListener
-import androidx.core.text.buildSpannedString
-import androidx.core.text.color
-import androidx.core.text.inSpans
-import android.text.style.TextAppearanceSpan
 import kotlinx.coroutines.flow.combine
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.presentation.main.chart.SwapChartHeaderModel
@@ -244,20 +242,19 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
         } else {
             R.style.TextAppearance_NovaFoundation_SemiBold_Footnote
         }
-        binder.swapChart.swapChartTitle.text = buildSpannedString {
-            append(header.ticker)
-            if (header.price.isNotEmpty()) {
-                append("  ")
-                inSpans(TextAppearanceSpan(requireContext(), priceStyle)) { append(header.price) }
-            }
-            if (header.change.isNotEmpty()) {
-                append("  ")
-                color(requireContext().getColor(header.changeColor)) {
-                    inSpans(TextAppearanceSpan(requireContext(), changeStyle)) { append(header.change) }
-                }
-            }
-        }
-        binder.swapChart.swapChartDate.setTextOrHide(header.date)
+        binder.swapChart.swapChartHeader.contentDescription = listOf(header.ticker, header.price, header.change)
+            .filter { it.isNotEmpty() }
+            .joinToString("  ")
+        binder.swapChart.swapChartTitle.text = header.ticker
+        binder.swapChart.swapChartPrice.text = header.price
+        TextViewCompat.setTextAppearance(binder.swapChart.swapChartPrice, priceStyle)
+        binder.swapChart.swapChartChange.text = header.change
+        TextViewCompat.setTextAppearance(binder.swapChart.swapChartChange, changeStyle)
+        binder.swapChart.swapChartChange.setTextColorRes(header.changeColor)
+        binder.swapChart.swapChartPrice.setVisible(header.price.isNotEmpty())
+        binder.swapChart.swapChartChange.setVisible(header.change.isNotEmpty())
+        binder.swapChart.swapChartDate.text = header.date
+        binder.swapChart.swapChartDate.visibility = if (header.date == null) View.INVISIBLE else View.VISIBLE
     }
 
     private fun animateDetailsTransition() {
