@@ -132,7 +132,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
+import io.novafoundation.nova.common.domain.asLoaded
+import io.novafoundation.nova.common.domain.onError
+import io.novafoundation.nova.common.utils.firstLoaded
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flow
@@ -205,7 +207,11 @@ internal class RealSwapService(
 
         exchangeRegistry(coroutineScope)
             .allExchanges()
-            .forEachAsync { it.sync() }
+            .forEachAsync { exchange ->
+                runCatchingCancellable { exchange.sync() }.onFailure { failure ->
+                    Log.w("Swaps", "Failed to sync ${exchange::class.simpleName}", failure)
+                }
+            }
     }
 
     override suspend fun assetsAvailableForSwap(
@@ -227,9 +233,14 @@ internal class RealSwapService(
         val filter = nodeVisitFilter(scope, metaAccountId)
         val pay = if (selectingPay) selected else opposite
         val receive = if (selectingPay) opposite else selected
-        val catalogue = catalogueForPair(pay, receive, filter, scope).first()
         val role = if (selectingPay) SwapAssetRole.PAY else SwapAssetRole.RECEIVE
-        val graph = if (selected in catalogue.graph.assetsForRole(role)) catalogue.graph else catalogue.graphForPair(pay, receive, filter)
+        val graph = exchangeRegistry(scope).catalogue(scope)
+            .map { catalogue ->
+                // A selectable token can replace the current side even when the opposite network is unavailable.
+                if (selected in catalogue.graph.assetsForRole(role)) catalogue.graph.asLoaded() else catalogue.graphForPair(pay, receive, filter)
+            }
+            .onError { throw it }
+            .firstLoaded()
         return receive in graph.findAllPossibleDestinations(pay, filter)
     }
 
@@ -618,15 +629,6 @@ internal class RealSwapService(
     private suspend fun directionsGraph(computationScope: CoroutineScope): Flow<SwapGraph> =
         exchangeRegistry(computationScope).catalogue(computationScope).map { it.graph }
 
-    private suspend fun catalogueForPair(
-        pay: FullChainAssetId,
-        receive: FullChainAssetId,
-        filter: EdgeVisitFilter<SwapGraphEdge>,
-        scope: CoroutineScope
-    ): Flow<SwapRouteCatalogue> {
-        return exchangeRegistry(scope).catalogue(scope).readyForPair(pay, receive, filter)
-    }
-
     private fun printGraphStats(graph: SwapGraph) {
         if (!BuildConfig.DEBUG) return
 
@@ -763,8 +765,8 @@ internal class RealSwapService(
         val quoter = computationalCache.useCache(key, computationSharingScope) {
             val filter = visitFilter.forRoutes(routeScope)
             val graph = when (routeScope) {
-                RouteScope.All -> catalogueForPair(pay, receive, filter, computationSharingScope).map { it.graphForPair(pay, receive, filter) }
-                RouteScope.OnChain -> directionsGraph(computationSharingScope)
+                RouteScope.All -> exchangeRegistry(computationSharingScope).catalogue(computationSharingScope).graphsForPair(pay, receive, filter)
+                RouteScope.OnChain -> exchangeRegistry(computationSharingScope).onChainCatalogue().graphsForPair(pay, receive, filter)
                 is RouteScope.Selected -> exchangeRegistry(computationSharingScope).catalogue(computationSharingScope)
                     .mapNotNull { it.graphForSelectedRouteOrNull(routeScope.route) }
             }
@@ -1017,24 +1019,31 @@ internal class RealSwapService(
         private val multiChainExchanges: List<AssetExchange>,
     ) {
 
-        private val connections = allExchanges().filterNot { it is AssetExchange.External }.associateWith { exchange ->
-            LazyAsyncCache<Unit, List<SwapGraphEdge>>(scope) { exchange.availableDirectSwapConnections() }
-        }
-
-        suspend fun catalogue(scope: CoroutineScope): Flow<SwapRouteCatalogue> {
-            val onChain = connections.map { (exchange, cache) ->
-                flow { emit(cache.getOrCompute(Unit)) }.catch { failure ->
-                    if (failure is CancellationException) throw failure
-                    Log.w("Swaps", "Failed to load directions from ${exchange::class.simpleName}", failure)
-                    emit(emptyList())
-                }
-            }
-            val external = computationalCache.externalConnections(scope)
-            return combineSwapDirections(onChain, loadExternalDirections { external.getOrCompute(externalExchange) })
-                .onEach { printGraphStats(it.graph) }
+        private val connections = buildList {
+            singleChainExchanges.forEach { (chainId, exchange) -> add(exchange.directions(scope, chainId)) }
+            multiChainExchanges.filterNot { it is AssetExchange.External }.forEach { add(it.directions(scope)) }
         }
 
         private val feePaymentRegistry = SwapFeePaymentRegistry()
+
+        private fun AssetExchange.directions(scope: CoroutineScope, chainId: ChainId? = null): Flow<SwapExchangeDirections> {
+            val cache = LazyAsyncCache<Unit, List<SwapGraphEdge>>(scope) { availableDirectSwapConnections() }
+            return loadSwapDirections(chainId) { cache.getOrCompute(Unit) }
+                .onEach { directions ->
+                    directions.state.onError { failure ->
+                        Log.w("Swaps", "Failed to load directions from ${this::class.simpleName}", failure)
+                    }
+                }
+        }
+
+        fun onChainCatalogue(): Flow<SwapRouteCatalogue> = combineSwapDirections(connections)
+
+        suspend fun catalogue(scope: CoroutineScope): Flow<SwapRouteCatalogue> {
+            val external = computationalCache.externalConnections(scope)
+            val provider = loadSwapDirections { external.getOrCompute(externalExchange) }
+            return combineSwapDirections(connections + provider)
+                .onEach { printGraphStats(it.graph) }
+        }
 
         fun getFeePaymentRegistry(): FeePaymentProviderRegistry {
             return feePaymentRegistry
