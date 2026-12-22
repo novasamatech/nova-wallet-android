@@ -4,7 +4,6 @@ import dagger.BindsInstance
 import dagger.Component
 import io.novafoundation.nova.common.di.CommonApi
 import io.novafoundation.nova.common.di.scope.FeatureScope
-import io.novafoundation.nova.core_db.di.DbApi
 import io.novafoundation.nova.feature_ahm_api.di.ChainMigrationFeatureApi
 import io.novafoundation.nova.feature_ahm_impl.presentation.ChainMigrationRouter
 import io.novafoundation.nova.feature_ahm_impl.presentation.migrationDetails.di.ChainMigrationDetailsComponent
@@ -37,7 +36,6 @@ interface ChainMigrationFeatureComponent : ChainMigrationFeatureApi {
     @Component(
         dependencies = [
             CommonApi::class,
-            DbApi::class,
             RuntimeApi::class,
             BannersFeatureApi::class,
             WalletFeatureApi::class

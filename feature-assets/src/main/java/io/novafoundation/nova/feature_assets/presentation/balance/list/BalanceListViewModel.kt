@@ -42,7 +42,6 @@ import io.novafoundation.nova.feature_assets.presentation.balance.list.model.Nft
 import io.novafoundation.nova.feature_assets.presentation.balance.list.model.TotalBalanceModel
 import io.novafoundation.nova.feature_assets.presentation.balance.list.view.AssetViewModeModel
 import io.novafoundation.nova.feature_assets.presentation.balance.list.view.PendingOperationsCountModel
-import io.novafoundation.nova.feature_assets.presentation.novacard.common.NovaCardRestrictionCheckMixin
 import io.novafoundation.nova.feature_banners_api.presentation.PromotionBannersMixinFactory
 import io.novafoundation.nova.feature_banners_api.presentation.source.BannersSourceFactory
 import io.novafoundation.nova.feature_banners_api.presentation.source.assetsSource
@@ -99,7 +98,6 @@ class BalanceListViewModel(
     private val maskableValueFormatterProvider: MaskableValueFormatterProvider,
     private val buySellSelectorMixinFactory: BuySellSelectorMixinFactory,
     private val multisigPendingOperationsService: MultisigPendingOperationsService,
-    private val novaCardRestrictionCheckMixin: NovaCardRestrictionCheckMixin,
     private val maskingModeUseCase: MaskingModeUseCase,
     private val giftsRestrictionCheckMixin: GiftsRestrictionCheckMixin,
     private val appLinksProvider: AppLinksProvider
@@ -392,12 +390,6 @@ class BalanceListViewModel(
     fun giftClicked() = launchUnit {
         giftsRestrictionCheckMixin.checkRestrictionAndDo {
             router.openGifts()
-        }
-    }
-
-    fun novaCardClicked() = launchUnit {
-        novaCardRestrictionCheckMixin.checkRestrictionAndDo {
-            router.openNovaCard()
         }
     }
 

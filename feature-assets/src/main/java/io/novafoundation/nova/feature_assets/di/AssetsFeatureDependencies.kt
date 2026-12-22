@@ -31,7 +31,6 @@ import io.novafoundation.nova.common.utils.browser.permissions.WebViewPermission
 import io.novafoundation.nova.common.utils.permissions.PermissionsAskerFactory
 import io.novafoundation.nova.common.utils.sequrity.AutomaticInteractionGate
 import io.novafoundation.nova.common.utils.systemCall.SystemCallExecutor
-import io.novafoundation.nova.common.utils.webView.InterceptingWebViewClientFactory
 import io.novafoundation.nova.common.validation.ValidationExecutor
 import io.novafoundation.nova.common.view.bottomSheet.action.ActionBottomSheetLauncher
 import io.novafoundation.nova.common.view.bottomSheet.action.ActionBottomSheetLauncherFactory
@@ -58,7 +57,6 @@ import io.novafoundation.nova.feature_banners_api.presentation.PromotionBannersM
 import io.novafoundation.nova.feature_banners_api.presentation.source.BannersSourceFactory
 import io.novafoundation.nova.feature_buy_api.presentation.mixin.TradeMixin
 import io.novafoundation.nova.feature_buy_api.presentation.trade.TradeTokenRegistry
-import io.novafoundation.nova.feature_buy_api.presentation.trade.interceptors.mercuryo.MercuryoSellRequestInterceptorFactory
 import io.novafoundation.nova.feature_crowdloan_api.data.repository.ContributionsRepository
 import io.novafoundation.nova.feature_crowdloan_api.domain.contributions.ContributionsInteractor
 import io.novafoundation.nova.feature_currency_api.domain.CurrencyInteractor
@@ -256,10 +254,6 @@ interface AssetsFeatureDependencies {
     val webViewFileChooserFactory: WebViewFileChooserFactory
 
     val tradeTokenRegistry: TradeTokenRegistry
-
-    val interceptingWebViewClientFactory: InterceptingWebViewClientFactory
-
-    val mercuryoSellRequestInterceptorFactory: MercuryoSellRequestInterceptorFactory
 
     val multisigPendingOperationsService: MultisigPendingOperationsService
 

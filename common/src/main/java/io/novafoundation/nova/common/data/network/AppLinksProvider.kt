@@ -27,7 +27,6 @@ class AppLinksProvider(
 
     val ledgerMigrationArticle: String,
 
-    val novaCardWidgetUrl: String,
     val unifiedAddressArticle: String,
     val multisigsWikiUrl: String,
 
