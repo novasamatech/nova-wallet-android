@@ -14,11 +14,15 @@ import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChoose
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.BaseAmountChooserProvider
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.DefaultFiatFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.maxAction.MaxActionProvider
+import io.novafoundation.nova.feature_wallet_api.presentation.mixin.amountChooser.maxAction.MaxAvailableBalance
+import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 class SwapAmountInputMixinFactory(
@@ -79,6 +83,21 @@ private class RealSwapAmountInputMixin(
             formatInputAsset(chainAsset)
         } else {
             defaultInputModel()
+        }
+    }
+
+    // The provider keeps the previous token's balance after a flip or a token switch until the next one loads, so Max
+    // follows only a balance of this side's token. Until there is one, the Max view is hidden and "Swap max" from a
+    // validation dialog becomes the base delayed click: it applies the max of this token once it loads, never another's.
+    override fun maxAvailableBalanceSource(
+        tokenFlow: Flow<Token?>,
+        maxActionProvider: MaxActionProvider?
+    ): Flow<MaxAvailableBalance?> {
+        return combine(
+            tokenFlow.map { it?.configuration?.fullId }.distinctUntilChanged(),
+            super.maxAvailableBalanceSource(tokenFlow, maxActionProvider)
+        ) { tokenAssetId, maxBalance ->
+            maxBalance?.takeIf { it.chainAsset.fullId == tokenAssetId }
         }
     }
 
