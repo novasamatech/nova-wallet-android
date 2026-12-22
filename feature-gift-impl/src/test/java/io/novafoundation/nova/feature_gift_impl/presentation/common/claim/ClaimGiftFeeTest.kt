@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.common.claim
 
+import io.novafoundation.nova.feature_gift_impl.domain.GiftSubmission
+import io.novafoundation.nova.common.validation.validationError
 import io.novafoundation.nova.feature_wallet_api.domain.model.PendingEvmSubmission
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmSubmissionException
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
@@ -67,7 +69,7 @@ class ClaimGiftFeeTest {
     @Test
     fun `total gift fee displays expected creation gas and the actual claim funding`() {
         val funding = fee.withGiftClaimBuffer()
-        val giftFee = GiftFee(createGiftFee = fee, claimGiftFee = funding)
+        val giftFee = GiftFee(createGiftFee = fee, claimGiftFee = funding, fundingRecipient = "address")
 
         assertEquals(fee.displayAmount + funding.amount, giftFee.displayAmount)
         assertEquals(fee.amount + funding.amount, giftFee.amount)
@@ -109,6 +111,19 @@ class ClaimGiftFeeTest {
     }
 
     @Test
+    fun `claim can be retried after reviewing an expired quote`() = runBlocking {
+        val amount = GiftAmountWithFee(amount = BigDecimal.ONE, fee = fee)
+        val prepared = PreparedGiftClaim.Quoted(amountWithFee = amount, giftMetaAccount = giftMetaAccount)
+        `when`(claimInteractor.claimGift(gift, prepared, giftRecipient, this))
+            .thenReturn(Result.success(GiftSubmission.ReviewRequired(validationError(GiftSubmission.Reason.FEE_CHANGED))))
+            .thenReturn(Result.success(GiftSubmission.Completed(Unit)))
+        val mixin = claimMixin()
+
+        assertTrue(mixin.claimGift(gift, prepared, giftRecipient).getOrThrow() is GiftSubmission.ReviewRequired)
+        assertTrue(mixin.claimGift(gift, prepared, giftRecipient).getOrThrow() is GiftSubmission.Completed)
+    }
+
+    @Test
     fun `does not misclassify unknown errors as insufficient fee balance`() = runBlocking {
         val amountWithFee = GiftAmountWithFee(amount = BigDecimal.ONE, fee = fee)
         val prepared = PreparedGiftClaim.Quoted(amountWithFee = amountWithFee, giftMetaAccount = giftMetaAccount)
@@ -128,7 +143,7 @@ class ClaimGiftFeeTest {
         `when`(claimInteractor.claimGift(gift, prepared, giftRecipient, this))
             .thenReturn(Result.failure(EvmSubmissionException.Reverted("0x1234")))
             .thenReturn(Result.failure(EvmSubmissionException.Dropped("0x5678")))
-            .thenReturn(Result.success(Unit))
+            .thenReturn(Result.success(GiftSubmission.Completed(Unit)))
         val mixin = claimMixin()
 
         repeat(2) {
@@ -136,7 +151,7 @@ class ClaimGiftFeeTest {
             assertFalse(mixin.pendingSubmission.value)
             assertFalse(mixin.claimingInProgressFlow.value)
         }
-        assertTrue(mixin.claimGift(gift, prepared, giftRecipient).isSuccess)
+        assertTrue(mixin.claimGift(gift, prepared, giftRecipient).getOrThrow() is GiftSubmission.Completed)
     }
 
     @Test
@@ -164,7 +179,7 @@ class ClaimGiftFeeTest {
     @Test
     fun `checking a completed claim cannot submit it again`() = runBlocking<Unit> {
         val pending = PreparedGiftClaim.Pending(PendingEvmSubmission(hash = "0x1234", recipient = "0xabcd"))
-        `when`(claimInteractor.claimGift(gift, pending, giftRecipient, this)).thenReturn(Result.success(Unit))
+        `when`(claimInteractor.claimGift(gift, pending, giftRecipient, this)).thenReturn(Result.success(GiftSubmission.Completed(Unit)))
         val mixin = claimMixin()
 
         assertTrue(mixin.claimGift(gift, pending, giftRecipient).isSuccess)
@@ -177,12 +192,12 @@ class ClaimGiftFeeTest {
         val prepared = PreparedGiftClaim.Quoted(amountWithFee = GiftAmountWithFee(amount = BigDecimal.ONE, fee = fee), giftMetaAccount = giftMetaAccount)
         `when`(claimInteractor.claimGift(gift, prepared, giftRecipient, this))
             .thenThrow(IllegalStateException("storage unavailable"))
-            .thenReturn(Result.success(Unit))
+            .thenReturn(Result.success(GiftSubmission.Completed(Unit)))
         val mixin = claimMixin()
 
         assertTrue(mixin.claimGift(gift, prepared, giftRecipient).exceptionOrNull() is ClaimGiftException.UnknownError)
         assertFalse(mixin.claimingInProgressFlow.value)
-        assertTrue(mixin.claimGift(gift, prepared, giftRecipient).isSuccess)
+        assertTrue(mixin.claimGift(gift, prepared, giftRecipient).getOrThrow() is GiftSubmission.Completed)
     }
 
     @Test

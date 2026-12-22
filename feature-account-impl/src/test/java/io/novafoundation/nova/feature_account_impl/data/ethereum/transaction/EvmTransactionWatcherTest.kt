@@ -1,7 +1,10 @@
 package io.novafoundation.nova.feature_account_impl.data.ethereum.transaction
 
+import io.novafoundation.nova.core.ethereum.OpStackReceipt
+import org.web3j.protocol.ObjectMapperFactory
 import io.novafoundation.nova.core.ethereum.Web3Api
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
+import io.novafoundation.nova.runtime.ext.ChainIds
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain.Node.ConnectionType
@@ -255,6 +258,25 @@ class EvmTransactionWatcherTest {
             trackTransfer(null, Duration.ZERO)
         )
         assertEquals(2, reads)
+    }
+
+    @Test
+    fun `Base receipt includes publication cost for both success and revert`() = runTest {
+        `when`(chain.id).thenReturn(ChainIds.BASE)
+        stubTransferConnection()
+        for (status in listOf("0x1", "0x0")) {
+            val response = ObjectMapperFactory.getObjectMapper().readValue(
+                """{"result":{"transactionHash":"$hash","blockHash":"0xa1","gasUsed":"0x5208","effectiveGasPrice":"0x2","l1Fee":"0x10","status":"$status"}}""",
+                OpStackReceipt.RpcResponse::class.java
+            )
+            val request = mockRequest<OpStackReceipt.RpcResponse>()
+            doReturn(request).`when`(api).opStackReceipt(hash)
+            `when`(request.sendAsync()).thenReturn(CompletableFuture.completedFuture(response))
+
+            val outcome = trackTransfer(null, Duration.ZERO) as EvmTransferOutcome.Included
+            assertEquals(status == "0x1", outcome.successful)
+            assertEquals(42_016.toBigInteger(), outcome.fee)
+        }
     }
 
     private suspend fun stubTransferConnection() {

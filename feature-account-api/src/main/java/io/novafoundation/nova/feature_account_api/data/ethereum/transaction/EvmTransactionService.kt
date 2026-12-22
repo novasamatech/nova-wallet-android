@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_account_api.data.ethereum.transaction
 
+import io.novasama.substrate_sdk_android.runtime.AccountId
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import java.net.SocketTimeoutException
 import io.novafoundation.nova.runtime.ethereum.EvmRpcException
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
@@ -36,6 +38,9 @@ interface EvmTransactionService {
         fallbackGasLimit: BigInteger = DefaultGasProvider.GAS_LIMIT,
         building: EvmTransactionBuilding,
     ): Result<SignedEvmTransaction>
+
+    @Throws(SocketTimeoutException::class, EvmRpcException::class)
+    suspend fun estimateNativeSweep(chain: Chain, sender: AccountId, balance: BigInteger): EvmFee
 
     suspend fun confirmedNonce(chainId: ChainId, sender: String): BigInteger
 

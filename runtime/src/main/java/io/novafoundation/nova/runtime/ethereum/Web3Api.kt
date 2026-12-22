@@ -1,5 +1,6 @@
 package io.novafoundation.nova.runtime.ethereum
 
+import io.novafoundation.nova.core.ethereum.OpStackReceipt
 import io.novafoundation.nova.core.ethereum.Web3Api
 import io.novafoundation.nova.core.ethereum.log.Topic
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
@@ -67,6 +68,10 @@ internal class RealWeb3Api(
     private val delegate: Web3j
 ) : Web3Api, Web3j by delegate {
     private val sharedNewHeads = Flowable.defer { delegate.newHeadsNotifications() }.share().asFlow()
+
+    override fun opStackReceipt(hash: String): Request<String, OpStackReceipt.RpcResponse> {
+        return Request("eth_getTransactionReceipt", listOf(hash), web3jService, OpStackReceipt.RpcResponse::class.java)
+    }
 
     override fun newHeadsFlow(): Flow<NewHeadsNotification> = sharedNewHeads
 

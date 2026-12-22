@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.common.claim
 
+import io.novafoundation.nova.feature_gift_impl.domain.GiftSubmission
 import io.novafoundation.nova.common.utils.mapFailure
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_gift_impl.domain.ClaimGiftInteractor
@@ -41,7 +42,7 @@ class RealClaimGiftMixin(
         gift: ClaimableGift,
         prepared: PreparedGiftClaim,
         giftRecipient: MetaAccount
-    ): Result<Unit> {
+    ): Result<GiftSubmission<Unit>> {
         if (pending.value) return Result.failure(ClaimGiftException.PendingSubmission())
 
         if (completed || !claimingInProgressFlow.compareAndSet(expect = false, update = true)) {
@@ -54,7 +55,12 @@ class RealClaimGiftMixin(
                 prepared = prepared,
                 giftRecipient = giftRecipient,
                 coroutineScope = coroutineScope
-            ).onSuccess { completed = true }
+            ).onSuccess {
+                when (it) {
+                    is GiftSubmission.Completed -> completed = true
+                    is GiftSubmission.ReviewRequired -> Unit
+                }
+            }
                 .mapFailure(::mapFailure)
         } catch (cancelled: CancellationException) {
             throw cancelled

@@ -1,5 +1,10 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.claim
 
+import io.novafoundation.nova.common.validation.ValidationExecutor
+import io.novafoundation.nova.common.mixin.api.Validatable
+import io.novafoundation.nova.feature_gift_impl.domain.GiftSubmission
+import io.novafoundation.nova.feature_gift_impl.presentation.common.showGiftReview
+import kotlinx.coroutines.flow.collectLatest
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import io.novafoundation.nova.common.address.AddressIconGenerator
@@ -46,6 +51,7 @@ import kotlinx.coroutines.launch
 
 class ClaimGiftViewModel(
     private val router: GiftRouter,
+    private val validationExecutor: ValidationExecutor,
     private val payload: ClaimGiftPayload,
     private val claimGiftInteractor: ClaimGiftInteractor,
     private val chainRegistry: ChainRegistry,
@@ -57,7 +63,7 @@ class ClaimGiftViewModel(
     private val claimGiftMixinFactory: ClaimGiftMixinFactory,
     private val accountInteractor: AccountInteractor,
     selectSingleWalletMixin: SelectSingleWalletMixin.Factory,
-) : BaseViewModel() {
+) : BaseViewModel(), Validatable by validationExecutor {
 
     private val claimableGift = MutableStateFlow<ClaimableGift?>(null)
 
@@ -156,7 +162,7 @@ class ClaimGiftViewModel(
         }
     }
 
-    private val claimGiftMixin = claimGiftMixinFactory.create(coroutineScope = this)
+    private val claimGiftMixin = claimGiftMixinFactory.create(this)
 
     val confirmButtonStateFlow = combine(
         claimGiftMixin.claimingInProgressFlow,
@@ -188,7 +194,7 @@ class ClaimGiftViewModel(
     }
 
     init {
-        launch { loadClaim() }
+        launch { metaAccountToClaimGiftFlow.collectLatest { loadClaim(it) } }
         launch {
             val metaAccount = claimGiftInteractor.getMetaAccountToClaimGift()
             metaIdToClaimGiftFlow.value = metaAccount.id
@@ -199,12 +205,12 @@ class ClaimGiftViewModel(
         router.back()
     }
 
-    private suspend fun loadClaim() {
+    private suspend fun loadClaim(recipient: MetaAccount) {
         preparation.value = null
         try {
             val gift = claimGiftInteractor.getClaimableGift(payload.secret, payload.chainId, payload.assetId)
             claimableGift.value = gift
-            preparation.value = Result.success(claimGiftInteractor.prepareClaim(gift, coroutineScope))
+            preparation.value = Result.success(claimGiftInteractor.prepareClaim(gift, recipient, coroutineScope))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -217,17 +223,27 @@ class ClaimGiftViewModel(
         if (claimGiftMixin.pendingSubmission.value || claimGiftMixin.claimingInProgressFlow.value) return@launchUnit
 
         val result = preparation.value ?: return@launchUnit
-        val prepared = result.getOrNull() ?: return@launchUnit loadClaim()
-        val gift = giftFlow.first()
         val metaAccountToClaimGift = metaAccountToClaimGiftFlow.first()
+        if (metaAccountToClaimGift.id != metaIdToClaimGiftFlow.value) return@launchUnit
+        val prepared = result.getOrNull() ?: return@launchUnit loadClaim(metaAccountToClaimGift)
+        val gift = giftFlow.first()
 
         claimGiftMixin.claimGift(gift = gift, prepared = prepared, giftRecipient = metaAccountToClaimGift)
             .onSuccess {
-                accountInteractor.selectMetaAccount(metaAccountToClaimGift.id)
-                _giftClaimedEvent.value = Unit.event()
+                when (it) {
+                    is GiftSubmission.ReviewRequired -> {
+                        validationExecutor.showGiftReview(it, resourceManager)
+                        loadClaim(metaAccountToClaimGift)
+                    }
+
+                    is GiftSubmission.Completed -> {
+                        accountInteractor.selectMetaAccount(metaAccountToClaimGift.id)
+                        _giftClaimedEvent.value = Unit.event()
+                    }
+                }
             }
             .onFailure {
-                if (prepared is PreparedGiftClaim.Pending && it is ClaimGiftException.UnknownError) loadClaim()
+                if (prepared is PreparedGiftClaim.Pending && it is ClaimGiftException.UnknownError) loadClaim(metaAccountToClaimGift)
                 when (it as ClaimGiftException) {
                     is ClaimGiftException.GiftAlreadyClaimed -> showError(
                         resourceManager.getString(R.string.claim_gift_already_claimed_title),
@@ -268,6 +284,8 @@ class ClaimGiftViewModel(
     }
 
     private fun onWalletSelect(metaId: Long) {
+        if (metaId == metaIdToClaimGiftFlow.value) return
+        preparation.value = null
         metaIdToClaimGiftFlow.value = metaId
     }
 

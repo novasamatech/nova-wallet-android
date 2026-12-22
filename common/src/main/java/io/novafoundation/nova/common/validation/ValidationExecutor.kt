@@ -82,16 +82,7 @@ class ValidationExecutor : Validatable {
                     val eventPayload = when (val transformedFailure = validationFailureTransformerCustom(it, validationFlowActions)) {
                         is TransformedFailure.Custom -> ValidationFailureUi.Custom(transformedFailure.dialogPayload)
 
-                        is TransformedFailure.Default -> {
-                            val (title, message) = transformedFailure.titleAndMessage
-
-                            ValidationFailureUi.Default(
-                                level = it.level,
-                                title = title,
-                                message = message,
-                                confirmWarning = validationFlowActions::resumeFlow
-                            )
-                        }
+                        is TransformedFailure.Default -> defaultFailure(it, transformedFailure.titleAndMessage, validationFlowActions::resumeFlow)
 
                         TransformedFailure.Handled, null -> null
                     }
@@ -101,6 +92,30 @@ class ValidationExecutor : Validatable {
                     }
                 }
             )
+    }
+
+    fun <S> presentError(status: ValidationStatus.NotValid<S>, transform: (S) -> TitleAndMessage) {
+        require(status.isError())
+        val failure = defaultFailure(
+            status = status,
+            titleAndMessage = transform(status.reason),
+            confirmWarning = {}
+        )
+        validationFailureEvent.value = Event(failure)
+    }
+
+    private fun defaultFailure(
+        status: ValidationStatus.NotValid<*>,
+        titleAndMessage: TitleAndMessage,
+        confirmWarning: () -> Unit
+    ): ValidationFailureUi.Default {
+        val (title, message) = titleAndMessage
+        return ValidationFailureUi.Default(
+            level = status.level,
+            title = title,
+            message = message,
+            confirmWarning = confirmWarning
+        )
     }
 
     private fun <P, S> createFlowActions(

@@ -1,5 +1,8 @@
 package io.novafoundation.nova.feature_gift_impl.domain
 
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionService
+import io.novafoundation.nova.feature_account_api.data.model.EvmFee
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.AssetHistory
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_gift_impl.data.GiftsRepository
@@ -7,6 +10,7 @@ import io.novafoundation.nova.feature_gift_impl.data.GiftSecretsRepository
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
+import io.novafoundation.nova.runtime.ext.ChainIds
 import io.novafoundation.nova.runtime.ext.addressOf
 import io.novafoundation.nova.feature_gift_impl.domain.models.Gift
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSource
@@ -45,6 +49,8 @@ class RecoverEvmGiftTest {
 
     private val asset = mock(Chain.Asset::class.java)
 
+    private val evmTransactionService = mock(EvmTransactionService::class.java)
+
     private val chain = mock(Chain::class.java).apply {
         `when`(id).thenReturn(gift.chainId)
         `when`(isEthereumBased).thenReturn(true)
@@ -71,7 +77,14 @@ class RecoverEvmGiftTest {
 
     private val address = chain.addressOf(gift.giftAccountId)
 
+    private val isGiftSpentUseCase = IsGiftSpentUseCase(
+        evmTransactionService = evmTransactionService,
+        walletRepository = wallet,
+        assetSourceRegistry = sources
+    )
+
     private val interactor = RealGiftsInteractor(
+        isGiftSpentUseCase = isGiftSpentUseCase,
         giftsRepository = repository,
         assetSourceRegistry = sources,
         chainRegistry = chainRegistry,
@@ -192,6 +205,43 @@ class RecoverEvmGiftTest {
         interactor.syncGiftsState()
 
         verify(repository).updateGiftState(gift.id, Gift.Status.PENDING, Gift.Status.RECLAIMED)
+    }
+
+    @Test
+    fun `Base reclaim with confirmed payout and unspendable L1 refund is complete`() = runTest {
+        val creatorId = ByteArray(20) { 2 }
+        val creator = mock(MetaAccount::class.java)
+        `when`(creator.accountIdIn(chain)).thenReturn(creatorId)
+        `when`(accounts.getMetaAccount(gift.creatorMetaId)).thenReturn(creator)
+        stubPendingSpend(22_000.toBigInteger(), chain.addressOf(creatorId))
+        `when`(chain.id).thenReturn(ChainIds.BASE)
+        val confirmed = flowOf(chain.addressOf(creatorId))
+        `when`(wallet.observeSuccessfulGiftSpend(chain.id, address)).thenReturn(confirmed)
+        val cost = mock(EvmFee::class.java)
+        `when`(cost.displayAmount).thenReturn(25_000.toBigInteger())
+        `when`(evmTransactionService.estimateNativeSweep(chain, gift.giftAccountId, 22_000.toBigInteger())).thenReturn(cost)
+
+        interactor.syncGiftsState()
+
+        verify(repository).updateGiftState(gift.id, Gift.Status.PENDING, Gift.Status.RECLAIMED)
+    }
+
+    @Test
+    fun `Base gift spent on another device needs successful history and a balance below full transfer cost`() = runTest {
+        stubPendingSpend(22_000.toBigInteger(), recipient = null)
+        `when`(chain.id).thenReturn(ChainIds.BASE)
+        `when`(wallet.observeSuccessfulGiftSpend(chain.id, address)).thenReturn(flowOf(null))
+        `when`(wallet.confirmedEvmNonce(chain.id, address)).thenReturn(BigInteger.ONE)
+        val history = mock(AssetHistory::class.java)
+        `when`(source.history).thenReturn(history)
+        `when`(history.hasSuccessfulOutgoingTransfer(chain, gift.giftAccountId)).thenReturn(true)
+        val cost = mock(EvmFee::class.java)
+        `when`(cost.displayAmount).thenReturn(25_000.toBigInteger())
+        `when`(evmTransactionService.estimateNativeSweep(chain, gift.giftAccountId, 22_000.toBigInteger())).thenReturn(cost)
+
+        interactor.syncGiftsState()
+
+        verify(repository).updateGiftState(gift.id, Gift.Status.PENDING, Gift.Status.CLAIMED)
     }
 
     @Test

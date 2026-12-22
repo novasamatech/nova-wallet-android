@@ -87,6 +87,8 @@ claimed</string>
 
     <string name="evm_send_pending_message">Submission unconfirmed. Check your history before sending again.</string>
     <string name="gift_transaction_pending_title">Taking longer than usual</string>
+    <string name="gift_fee_changed_title">Network fee changed</string>
+    <string name="gift_fee_changed">The network fee or available balance changed. Review the updated gift before confirming again.</string>
     <string name="gift_create_pending_message">Your gift will appear in Gifts once the transfer is confirmed.</string>
     <string name="gift_claim_pending_message">The transaction is still pending. Check its status before trying again.</string>
     <string name="gift_funding_failed_title">Transaction failed</string>
@@ -1403,6 +1405,7 @@ claimed</string>
     <string name="start_staking_editing_selection_validators_subtitle">Selected: %d (max %d)</string>
     <string name="common_recommended">Recommended</string>
 
+    <string name="evm_max_fee_changed">The network fee changed. Review the updated amount and fee before confirming again.</string>
     <string name="common_fee_changed_title">Network fee is too high</string>
     <string name="common_fee_changed_message">The estimated network fee %s is much higher than the default network fee (%s). This might be due to temporary network congestion. You can refresh to wait for a lower network fee.</string>
     <string name="common_max_fee_changed_message">The maximum network fee has increased to %1$s from %2$s. You can refresh to wait for a lower maximum.</string>

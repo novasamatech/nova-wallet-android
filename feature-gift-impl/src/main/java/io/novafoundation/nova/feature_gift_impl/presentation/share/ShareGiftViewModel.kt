@@ -1,5 +1,9 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.share
 
+import io.novafoundation.nova.common.validation.ValidationExecutor
+import io.novafoundation.nova.common.mixin.api.Validatable
+import io.novafoundation.nova.feature_gift_impl.domain.GiftSubmission
+import io.novafoundation.nova.feature_gift_impl.presentation.common.showGiftReview
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.usesEvmTransfers
 import android.net.Uri
 import androidx.core.graphics.drawable.toBitmap
@@ -46,6 +50,7 @@ private const val GIFT_FILE_NAME = "share-gift.png"
 
 class ShareGiftViewModel(
     private val router: GiftRouter,
+    private val validationExecutor: ValidationExecutor,
     private val payload: ShareGiftPayload,
     private val shareGiftInteractor: ShareGiftInteractor,
     private val chainRegistry: ChainRegistry,
@@ -58,7 +63,7 @@ class ShareGiftViewModel(
     private val claimGiftInteractor: ClaimGiftInteractor,
     private val actionAwaitableMixinFactory: ActionAwaitableMixin.Factory,
     private val resourceManager: ResourceManager
-) : BaseViewModel() {
+) : BaseViewModel(), Validatable by validationExecutor {
 
     private val giftFlow = shareGiftInteractor.observeGift(payload.giftId)
         .shareInBackground()
@@ -88,7 +93,7 @@ class ShareGiftViewModel(
     private val _shareEvent = MutableLiveData<Event<ImageWithTextSharing>>()
     val shareEvent: LiveData<Event<ImageWithTextSharing>> = _shareEvent
 
-    private val claimGiftMixin = claimGiftMixinFactory.create(coroutineScope = this)
+    private val claimGiftMixin = claimGiftMixinFactory.create(this)
 
     private val _isReclaimInProgress = MutableStateFlow(false)
     val isReclaimInProgress: Flow<Boolean> = _isReclaimInProgress
@@ -144,17 +149,25 @@ class ShareGiftViewModel(
         val giftModel = giftFlow.first()
         val giftSeed = shareGiftInteractor.getGiftSeed(payload.giftId)
         val claimableGift = claimGiftInteractor.getClaimableGift(giftSeed.fromHex(), giftModel.chainId, giftModel.assetId)
-        val prepared = claimGiftInteractor.prepareClaim(claimableGift, coroutineScope)
         val recipient = claimGiftInteractor.getMetaAccount(giftModel.creatorMetaId)
+        val prepared = claimGiftInteractor.prepareClaim(claimableGift, recipient, coroutineScope)
         if (prepared is PreparedGiftClaim.Quoted) {
             confirmReclaimGiftAction.awaitAction(amountModel.first())
         }
 
         claimGiftMixin.claimGift(gift = claimableGift, prepared = prepared, giftRecipient = recipient)
             .onSuccess {
-                if (!claimableGift.chainAsset.usesEvmTransfers()) shareGiftInteractor.setGiftStateAsReclaimed(giftModel.id)
-                showToast(resourceManager.getString(R.string.reclaim_gift_success))
-                router.back()
+                when (it) {
+                    is GiftSubmission.ReviewRequired -> {
+                        validationExecutor.showGiftReview(it, resourceManager)
+                    }
+
+                    is GiftSubmission.Completed -> {
+                        if (!claimableGift.chainAsset.usesEvmTransfers()) shareGiftInteractor.setGiftStateAsReclaimed(giftModel.id)
+                        showToast(resourceManager.getString(R.string.reclaim_gift_success))
+                        router.back()
+                    }
+                }
             }
             .onFailure {
                 when (it as ClaimGiftException) {

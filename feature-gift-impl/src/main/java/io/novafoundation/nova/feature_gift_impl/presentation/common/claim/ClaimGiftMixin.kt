@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.common.claim
 
+import io.novafoundation.nova.feature_gift_impl.domain.GiftSubmission
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_gift_impl.domain.models.ClaimableGift
 import io.novafoundation.nova.feature_gift_impl.domain.PreparedGiftClaim
@@ -15,7 +16,7 @@ interface ClaimGiftMixin {
         gift: ClaimableGift,
         prepared: PreparedGiftClaim,
         giftRecipient: MetaAccount
-    ): Result<Unit>
+    ): Result<GiftSubmission<Unit>>
 }
 
 sealed class ClaimGiftException(cause: Throwable? = null) : Exception(cause) {

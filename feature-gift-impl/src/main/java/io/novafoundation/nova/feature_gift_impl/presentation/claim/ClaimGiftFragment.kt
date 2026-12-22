@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.claim
 
+import io.novafoundation.nova.common.mixin.impl.observeValidations
 import android.animation.Animator
 import android.view.View
 import androidx.core.view.isVisible
@@ -59,6 +60,7 @@ class ClaimGiftFragment : BaseFragment<ClaimGiftViewModel, FragmentClaimGiftBind
     }
 
     override fun subscribe(viewModel: ClaimGiftViewModel) {
+        observeValidations(viewModel)
         bindSelectWallet(viewModel.selectWalletMixin) { isAvailableToSelect ->
             binder.claimGiftAccount.setSelectable(isAvailableToSelect) {
                 viewModel.selectWalletToClaim()

@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.share.di
 
+import io.novafoundation.nova.common.validation.ValidationExecutor
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -36,6 +37,7 @@ class ShareGiftModule {
     @ViewModelKey(ShareGiftViewModel::class)
     fun provideViewModel(
         router: GiftRouter,
+        validationExecutor: ValidationExecutor,
         payload: ShareGiftPayload,
         shareGiftInteractor: ShareGiftInteractor,
         chainRegistry: ChainRegistry,
@@ -51,6 +53,7 @@ class ShareGiftModule {
     ): ViewModel {
         return ShareGiftViewModel(
             router = router,
+            validationExecutor = validationExecutor,
             payload = payload,
             shareGiftInteractor = shareGiftInteractor,
             chainRegistry = chainRegistry,
