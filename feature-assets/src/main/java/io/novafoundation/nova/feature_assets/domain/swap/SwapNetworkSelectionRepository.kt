@@ -5,5 +5,6 @@ import kotlinx.coroutines.flow.Flow
 
 interface SwapNetworkSelectionRepository {
     fun savedNetworks(): Flow<Set<ChainId>>
-    fun saveNetworks(networks: Set<ChainId>)
+
+    fun updateNetworks(added: Set<ChainId>, removed: Set<ChainId>)
 }

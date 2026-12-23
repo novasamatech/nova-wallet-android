@@ -8,6 +8,12 @@ import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.take
+import io.novafoundation.nova.analytics.AnalyticsEvent
+import io.novafoundation.nova.analytics.AnalyticsService
+import io.novafoundation.nova.analytics.SwapNetworkFilterSource
+import io.novafoundation.nova.analytics.SwapNetworkFilterMode
+import io.novafoundation.nova.analytics.SwapTokenPickerSide
+import io.novafoundation.nova.analytics.SwapLoadFailureReason
 import androidx.lifecycle.MutableLiveData
 import io.novafoundation.nova.common.utils.Event
 import io.novafoundation.nova.common.utils.event
@@ -39,6 +45,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 
@@ -51,6 +58,7 @@ class AssetSwapFlowViewModel(
     private val accountRepository: AccountRepository,
     addAccountLauncherFactory: AddAccountLauncherPresentationFactory,
     private val communicator: SwapTokenSelectionCommunicator,
+    private val analyticsService: AnalyticsService,
     private val request: SwapTokenSelectionCommunicator.Request
 ) : BaseViewModel() {
 
@@ -92,6 +100,14 @@ class AssetSwapFlowViewModel(
             .onError { error ->
                 if (error is CancellationException) throw error
                 error.printStackTrace()
+                if (selectedWallet.first().id == request.metaAccountId) {
+                    analyticsService.track(
+                        AnalyticsEvent.SwapTokenPickerLoadFailed(
+                            side = if (request.selectingPay) SwapTokenPickerSide.PAY else SwapTokenPickerSide.RECEIVE,
+                            reason = SwapLoadFailureReason.from(error)
+                        )
+                    )
+                }
             }
     }.shareInBackground()
 
@@ -140,6 +156,7 @@ class AssetSwapFlowViewModel(
     }
 
     internal fun chipClicked(chip: SwapNetworkChip) {
+        val previousNetworks = selectedNetworks.value
         when (chip) {
             is SwapNetworkChip.All -> selectedNetworks.value = emptySet()
             is SwapNetworkChip.Network -> {
@@ -148,11 +165,28 @@ class AssetSwapFlowViewModel(
             }
             is SwapNetworkChip.More -> Unit // The Fragment presents the network selection sheet.
         }
+        trackNetworkFilterChange(previousNetworks, SwapNetworkFilterSource.CHIP)
     }
 
-    fun saveNetworks(networks: Set<ChainId>) {
-        networkSelectionRepository.saveNetworks(networks)
-        selectedNetworks.value = networks
+    internal fun saveNetworks(changes: SwapNetworkSelectionState.Changes) {
+        if (changes.added.isEmpty() && changes.removed.isEmpty()) return
+
+        val previousNetworks = selectedNetworks.value
+        networkSelectionRepository.updateNetworks(added = changes.added, removed = changes.removed)
+        selectedNetworks.value = (previousNetworks + changes.added) - changes.removed
+        trackNetworkFilterChange(previousNetworks, SwapNetworkFilterSource.NETWORKS_SHEET)
+    }
+
+    private fun trackNetworkFilterChange(previousNetworks: Set<ChainId>, source: SwapNetworkFilterSource) {
+        val networks = selectedNetworks.value
+        if (networks == previousNetworks) return
+
+        analyticsService.track(
+            AnalyticsEvent.SwapNetworkFilterChanged(
+                source = source,
+                mode = if (networks.isEmpty()) SwapNetworkFilterMode.ALL else SwapNetworkFilterMode.FILTERED
+            )
+        )
     }
 
     private fun loadedScreen(
@@ -176,7 +210,7 @@ class AssetSwapFlowViewModel(
                 request.selectedAsset?.fullChainAssetId,
                 wallet
             ),
-            networks = networks.map { formatter.network(it, it.id in networkSelection.savedNetworkIds) },
+            networks = networks.map { formatter.network(it, it.id in selected) },
             chips = buildList {
                 add(SwapNetworkChip.All(resourceManager.getString(R.string.common_all), selected.isEmpty()))
                 addAll(chips.map { SwapNetworkChip.Network(formatter.network(it, it.id in selected)) })
