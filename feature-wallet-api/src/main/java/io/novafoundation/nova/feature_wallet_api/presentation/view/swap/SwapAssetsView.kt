@@ -5,6 +5,7 @@ import android.util.AttributeSet
 import androidx.annotation.ColorRes
 import androidx.annotation.DrawableRes
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.view.setPadding
 import io.novafoundation.nova.common.utils.inflater
 import io.novafoundation.nova.common.utils.letOrHide
 import io.novafoundation.nova.common.utils.setVisible
@@ -26,6 +27,15 @@ class SwapAssetsView @JvmOverloads constructor(
 
     fun setArrowBackgroundTint(@ColorRes colorRes: Int) {
         binder.viewSwapAssetsArrow.setBackgroundTintRes(colorRes)
+    }
+
+    fun setArrowResource(@DrawableRes arrow: Int) {
+        binder.viewSwapAssetsArrow.apply {
+            background = null
+            imageTintList = null
+            setPadding(0)
+            setImageResource(arrow)
+        }
     }
 
     fun setModel(model: Model) {

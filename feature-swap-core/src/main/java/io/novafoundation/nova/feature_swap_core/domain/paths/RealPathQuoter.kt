@@ -2,11 +2,12 @@ package io.novafoundation.nova.feature_swap_core.domain.paths
 
 import android.util.Log
 import io.novafoundation.nova.common.data.memory.ComputationalCache
+import io.novafoundation.nova.common.data.memory.LazyAsyncCache
+import io.novafoundation.nova.common.utils.MultiMapList
 import io.novafoundation.nova.common.utils.graph.EdgeVisitFilter
 import io.novafoundation.nova.common.utils.graph.Graph
 import io.novafoundation.nova.common.utils.graph.Path
 import io.novafoundation.nova.common.utils.graph.findDijkstraPathsBetween
-import io.novafoundation.nova.common.utils.graph.numberOfEdges
 import io.novafoundation.nova.common.utils.mapAsync
 import io.novafoundation.nova.common.utils.measureExecution
 import io.novafoundation.nova.feature_swap_core_api.data.paths.PathFeeEstimator
@@ -103,11 +104,15 @@ private class RealPathQuoter<E : QuotableEdge>(
     ): List<Path<E>> {
         val graph = graphFlow.first()
 
-        val cacheKey = "$QUOTES_CACHE:$cacheNamespace:${pathsCacheKey(from, to)}:${graph.numberOfEdges()}"
-
-        return computationalCache.useCache(cacheKey, scope) {
-            computation(graph)
+        val cacheKey = "$QUOTES_CACHE:$cacheNamespace:${pathsCacheKey(from, to)}"
+        val pathsCache = computationalCache.useCache(cacheKey, scope) {
+            LazyAsyncCache<MultiMapList<FullChainAssetId, E>, List<Path<E>>>(this) { adjacency ->
+                computation(Graph(adjacency))
+            }
         }
+        // Equal edge counts can describe different pools after a catalogue update.
+        val adjacency = graph.adjacencyList.mapValues { (_, edges) -> edges.toList() }
+        return pathsCache.getOrCompute(adjacency)
     }
 
     private fun pathsCacheKey(from: FullChainAssetId, to: FullChainAssetId): String {

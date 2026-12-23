@@ -63,6 +63,7 @@ import java.io.IOException
 import java.math.BigInteger
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
@@ -257,6 +258,30 @@ class SwapQuoteErrorsTest {
                 SwapQuoteException.NotEnoughLiquidity,
                 runCatching { noLiquidity.findBestPath(input, output, BigInteger.TEN, SwapDirection.SPECIFIED_IN) }.exceptionOrNull()
             )
+        }
+    }
+
+    @Test
+    fun `a replacement pool with the same graph size supplies the next quote`() = runBlocking<Unit> {
+        val first = edge { 20.toBigInteger() }
+        val replacement = edge { 30.toBigInteger() }
+        val graphs = MutableStateFlow(Graph.create(listOf(first)))
+        val quoter = factory.create(graphs, this, null, null)
+
+        mockStatic(Log::class.java).use {
+            val initial = quoter.findBestPath(input, output, BigInteger.TEN, SwapDirection.SPECIFIED_IN).bestPath
+            assertSame(first, initial.path.single().edge)
+            assertEquals(20.toBigInteger(), initial.netAmountOut)
+
+            graphs.value = Graph.create(listOf(replacement))
+            val updated = quoter.findBestPath(input, output, BigInteger.TEN, SwapDirection.SPECIFIED_IN).bestPath
+            assertSame(replacement, updated.path.single().edge)
+            assertEquals(30.toBigInteger(), updated.netAmountOut)
+
+            graphs.value = Graph.create(listOf(first))
+            val restored = quoter.findBestPath(input, output, BigInteger.TEN, SwapDirection.SPECIFIED_IN).bestPath
+            assertSame(first, restored.path.single().edge)
+            assertEquals(20.toBigInteger(), restored.netAmountOut)
         }
     }
 

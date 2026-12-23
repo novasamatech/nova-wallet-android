@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_assets.presentation.swap.asset.di
 
 import io.novafoundation.nova.feature_account_api.presenatation.mixin.addAccountChooser.AddAccountLauncherPresentationFactory
+import io.novafoundation.nova.analytics.AnalyticsService
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -66,6 +67,7 @@ class AssetSwapFlowModule {
         accountRepository: AccountRepository,
         addAccountLauncherFactory: AddAccountLauncherPresentationFactory,
         communicator: SwapTokenSelectionCommunicator,
+        analyticsService: AnalyticsService,
         request: SwapTokenSelectionCommunicator.Request
     ): ViewModel = AssetSwapFlowViewModel(
         interactor = interactor,
@@ -76,6 +78,7 @@ class AssetSwapFlowModule {
         accountRepository = accountRepository,
         addAccountLauncherFactory = addAccountLauncherFactory,
         communicator = communicator,
+        analyticsService = analyticsService,
         request = request
     )
 }

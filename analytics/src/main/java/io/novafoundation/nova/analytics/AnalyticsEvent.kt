@@ -81,6 +81,29 @@ sealed class AnalyticsEvent(
         )
     )
 
+    class SwapNetworkFilterChanged(source: SwapNetworkFilterSource, mode: SwapNetworkFilterMode) : AnalyticsEvent(
+        name = "swap_network_filter_changed",
+        properties = mapOf(
+            "source" to source.value,
+            "mode" to mode.value
+        )
+    )
+
+    class SwapTokenPickerLoadFailed(side: SwapTokenPickerSide, reason: SwapLoadFailureReason) : AnalyticsEvent(
+        name = "swap_token_picker_load_failed",
+        properties = mapOf(
+            "side" to side.value,
+            "reason" to reason.value
+        )
+    )
+
+    class SwapQuoteFailed(reason: SwapLoadFailureReason) : AnalyticsEvent(
+        name = "swap_quote_failed",
+        properties = mapOf(
+            "reason" to reason.value
+        )
+    )
+
     class SwapInitiated(
         source: SwapSource,
         assetInCategory: AssetCategory,

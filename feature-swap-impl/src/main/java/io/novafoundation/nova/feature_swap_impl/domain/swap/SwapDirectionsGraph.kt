@@ -20,6 +20,7 @@ import io.novafoundation.nova.common.utils.graph.Graph
 import io.novafoundation.nova.common.utils.graph.allEdges
 import io.novafoundation.nova.common.utils.graph.create
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraph
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapRouteEdgeId
 import io.novafoundation.nova.feature_swap_api.domain.model.routeId
@@ -28,23 +29,23 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.combine
 import io.novafoundation.nova.common.domain.ExtendedLoadingState
 import io.novafoundation.nova.common.domain.dataOrNull
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.flow
+import io.novafoundation.nova.common.domain.asLoaded
+import io.novafoundation.nova.common.domain.filterLoaded
+import io.novafoundation.nova.common.domain.map
+import io.novafoundation.nova.common.domain.onError
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.emptyFlow
 
 internal class SwapRouteCatalogue(
     val graph: SwapGraph,
     private val restricted: List<SwapGraphEdge>,
-    val external: ExtendedLoadingState<List<SwapGraphEdge>>
+    val readiness: ExtendedLoadingState<Unit>
 ) {
     fun resolveRouteOrNull(route: List<SwapRouteEdgeId>): List<SwapGraphEdge>? {
         // A saved route can still be displayed after a regional restriction takes effect.
         val edgesById = (graph.allEdges() + restricted).groupBy { it.routeId() }
         return route.map { id ->
-            edgesById[id]?.single() ?: when (val state = external) {
+            edgesById[id]?.single() ?: when (val state = readiness) {
                 ExtendedLoadingState.Loading -> return null
                 is ExtendedLoadingState.Error -> throw state.exception
                 is ExtendedLoadingState.Loaded -> error("Saved swap step is unavailable: $id")
@@ -58,14 +59,20 @@ internal class SwapRouteCatalogue(
         return Graph.create(edges)
     }
 
-    suspend fun graphForPair(pay: FullChainAssetId, receive: FullChainAssetId, filter: EdgeVisitFilter<SwapGraphEdge>): SwapGraph {
-        if (restricted.any { it.to == receive }) {
-            val reachable = graph.findAllPossibleDestinations(pay, filter)
-            if (receive !in reachable && restricted.any { it.to == receive && (it.from == pay || it.from in reachable) }) {
-                throw SwapRegionUnavailableException()
-            }
+    suspend fun graphForPair(
+        pay: FullChainAssetId,
+        receive: FullChainAssetId,
+        filter: EdgeVisitFilter<SwapGraphEdge>
+    ): ExtendedLoadingState<SwapGraph> {
+        if (readiness is ExtendedLoadingState.Loaded && restricted.none { it.to == receive }) return graph.asLoaded()
+
+        val reachable = graph.findAllPossibleDestinations(pay, filter)
+        if (receive in reachable) return graph.asLoaded()
+        if (restricted.any { it.to == receive && (it.from == pay || it.from in reachable) }) {
+            return ExtendedLoadingState.Error(SwapRegionUnavailableException())
         }
-        return graph
+
+        return readiness.map { graph }
     }
 
     suspend fun selectionAvailability(
@@ -73,6 +80,10 @@ internal class SwapRouteCatalogue(
         selectingPay: Boolean,
         filter: suspend () -> EdgeVisitFilter<SwapGraphEdge>
     ): SwapSelectionAvailability {
+        if (graph.adjacencyList.isEmpty() && restricted.isEmpty() && readiness is ExtendedLoadingState.Error) {
+            throw readiness.exception
+        }
+
         val role = if (selectingPay) SwapAssetRole.PAY else SwapAssetRole.RECEIVE
         val available = graph.assetsForRole(role)
         val compatible = opposite?.let { graph.assetsForSelection(it, selectingPay, filter()) }.orEmpty()
@@ -104,60 +115,56 @@ internal fun EdgeVisitFilter<SwapGraphEdge>.forRoutes(scope: RouteScope): EdgeVi
     }
 }
 
-internal fun Flow<SwapRouteCatalogue>.readyForPair(
+internal fun Flow<SwapRouteCatalogue>.graphsForPair(
     pay: FullChainAssetId,
     receive: FullChainAssetId,
     filter: EdgeVisitFilter<SwapGraphEdge>
-): Flow<SwapRouteCatalogue> = filter { catalogue ->
-    when (val external = catalogue.external) {
-        is ExtendedLoadingState.Loaded -> true
-        ExtendedLoadingState.Loading -> receive in catalogue.graph.findAllPossibleDestinations(pay, filter)
-        is ExtendedLoadingState.Error -> {
-            if (receive !in catalogue.graph.findAllPossibleDestinations(pay, filter)) throw external.exception
-            true
-        }
-    }
-}
-
-internal fun loadExternalDirections(load: suspend () -> List<SwapGraphEdge>): Flow<ExtendedLoadingState<List<SwapGraphEdge>>> = flow {
-    coroutineScope {
-        // A cache hit contributes its edges to the first graph. A slow provider can join later.
-        val request = async(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                ExtendedLoadingState.Loaded(load())
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                ExtendedLoadingState.Error(failure)
-            }
-        }
-        if (!request.isCompleted) emit(ExtendedLoadingState.Loading)
-        emit(request.await())
-    }
-}
+): Flow<SwapGraph> = map { it.graphForPair(pay, receive, filter) }
+    .onError { throw it }
+    .filterLoaded()
 
 internal fun combineSwapDirections(
-    directionsByExchange: List<Flow<List<SwapGraphEdge>>>,
-    externalDirections: Flow<ExtendedLoadingState<List<SwapGraphEdge>>> = flowOf(ExtendedLoadingState.Loaded(emptyList()))
+    directionsByExchange: List<Flow<SwapExchangeDirections>>
 ): Flow<SwapRouteCatalogue> {
-    val onChain = if (directionsByExchange.isEmpty()) flowOf(emptyList()) else directionsByExchange.combine()
-    return combine(onChain, externalDirections) { directions, external -> directions.flatten() + external.dataOrNull.orEmpty() to external }
-        .flatMapLatest { (edges, external) ->
-            val groups = edges.groupBy { it.restrictionKind }
-            if (groups.isEmpty()) return@flatMapLatest flowOf(SwapRouteCatalogue(Graph.create(emptyList<SwapGraphEdge>()), emptyList(), external))
+    val directions = if (directionsByExchange.isEmpty()) flowOf(emptyList()) else directionsByExchange.combine()
+    return directions.flatMapLatest { exchanges ->
+        val readiness = exchanges.readiness()
+        val edges = exchanges.availableEdges()
+        if (edges.isEmpty()) {
+            if (readiness is ExtendedLoadingState.Loading) return@flatMapLatest emptyFlow()
 
-            combine(groups.keys) { kinds ->
-                val available = mutableListOf<SwapGraphEdge>()
-                val restricted = mutableListOf<SwapGraphEdge>()
-                groups.values.forEachIndexed { index, edges ->
-                    when (kinds[index]) {
-                        SwapRestrictionKind.NONE -> available.addAll(edges)
-                        SwapRestrictionKind.REGION -> restricted.addAll(edges)
-                    }
-                }
-                SwapRouteCatalogue(Graph.create(available), restricted, external)
-            }
+            val graph = Graph.create(emptyList<SwapGraphEdge>())
+            return@flatMapLatest flowOf(SwapRouteCatalogue(graph = graph, restricted = emptyList(), readiness = readiness))
         }
+
+        val groups = edges.groupBy { it.restrictionKind }
+        combine(groups.keys) { kinds ->
+            val available = mutableListOf<SwapGraphEdge>()
+            val restricted = mutableListOf<SwapGraphEdge>()
+            groups.values.forEachIndexed { index, edges ->
+                when (kinds[index]) {
+                    SwapRestrictionKind.NONE -> available.addAll(edges)
+                    SwapRestrictionKind.REGION -> restricted.addAll(edges)
+                }
+            }
+            SwapRouteCatalogue(graph = Graph.create(available), restricted = restricted, readiness = readiness)
+        }
+    }
+}
+
+private fun List<SwapExchangeDirections>.readiness(): ExtendedLoadingState<Unit> {
+    if (any { it.state is ExtendedLoadingState.Loading }) return ExtendedLoadingState.Loading
+
+    val failure = firstNotNullOfOrNull { it.state as? ExtendedLoadingState.Error }
+    return failure ?: ExtendedLoadingState.Loaded(Unit)
+}
+
+private fun List<SwapExchangeDirections>.availableEdges(): List<SwapGraphEdge> {
+    // XCM config can arrive before a chain's pools. Traversing its transfer edges would still await that chain's runtime.
+    val unavailableChains = mapNotNull { exchange -> exchange.chainId?.takeUnless { exchange.state is ExtendedLoadingState.Loaded } }
+    return flatMap { it.state.dataOrNull.orEmpty() }.filterNot { edge ->
+        edge.exchangeType == SwapExchangeType.CROSS_CHAIN && (edge.from.chainId in unavailableChains || edge.to.chainId in unavailableChains)
+    }
 }
 
 internal suspend fun AssetExchange.External.inputConstraintsForPair(
