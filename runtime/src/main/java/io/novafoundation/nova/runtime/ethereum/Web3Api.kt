@@ -38,20 +38,32 @@ class Web3ApiFactory(
     }
 
     fun createHttps(chainNode: Chain.Node): Pair<Web3Api, UpdatableNodes> {
-        val nodes = Chain.Nodes(
-            autoBalanceStrategy = Chain.Nodes.AutoBalanceStrategy.ROUND_ROBIN,
-            wssNodeSelectionStrategy = Chain.Nodes.NodeSelectionStrategy.AutoBalance,
-            nodes = listOf(chainNode)
-        )
-
-        return createHttps(nodes)
+        return createHttps(chainNode.asSingleNode())
     }
 
-    fun createHttps(chainNodes: Chain.Nodes): Pair<Web3Api, UpdatableNodes> {
+    /**
+     * Api bound to the first node of the chain config, for answers that must not come from any other node.
+     * A response without an explicit result is an error there, so an empty result means that the node found nothing.
+     *
+     * @return null if the chain has no configured nodes (e.g. the user added this network),
+     * the first configured node is not HTTPS or its url requires an unknown secret
+     */
+    fun createHttpsForFirstNode(chain: Chain): Web3Api? {
+        val firstNode = chain.nodes.nodes.firstOrNull { !it.isCustom } ?: return null
+        val firstNodeOnly = firstNode.asSingleNode()
+        // BalancingHttpWeb3jService never completes a request without a usable url
+        val hasUsableUrl = strategyProvider.createHttp(firstNodeOnly).generateNodeSequence().any()
+        if (!hasUsableUrl) return null
+
+        return createHttps(firstNodeOnly, requireExplicitResult = true).first
+    }
+
+    fun createHttps(chainNodes: Chain.Nodes, requireExplicitResult: Boolean = false): Pair<Web3Api, UpdatableNodes> {
         val service = BalancingHttpWeb3jService(
             initialNodes = chainNodes,
             httpClient = httpClient,
             strategyProvider = strategyProvider,
+            requireExplicitResult = requireExplicitResult,
         )
 
         val api = RealWeb3Api(
@@ -61,6 +73,12 @@ class Web3ApiFactory(
 
         return api to service
     }
+
+    private fun Chain.Node.asSingleNode() = Chain.Nodes(
+        autoBalanceStrategy = Chain.Nodes.AutoBalanceStrategy.ROUND_ROBIN,
+        wssNodeSelectionStrategy = Chain.Nodes.NodeSelectionStrategy.AutoBalance,
+        nodes = listOf(this)
+    )
 }
 
 internal class RealWeb3Api(

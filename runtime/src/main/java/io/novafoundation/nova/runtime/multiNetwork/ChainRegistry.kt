@@ -11,6 +11,7 @@ import io.novafoundation.nova.common.utils.mapList
 import io.novafoundation.nova.common.utils.mapNotNullToSet
 import io.novafoundation.nova.common.utils.provideContext
 import io.novafoundation.nova.common.utils.removeHexPrefix
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.core.ethereum.Web3Api
 import io.novafoundation.nova.core_db.dao.ChainDao
 import io.novafoundation.nova.core_db.model.chain.NodeSelectionPreferencesLocal
@@ -121,6 +122,19 @@ class ChainRegistry(
             requireConnectionStateAtLeast(chainId, ConnectionState.LIGHT_SYNC)
 
             web3ApiPool.getWeb3Api(chainId, connectionType)
+        }.getOrNull()
+    }
+
+    /**
+     * Api bound to the first configured node of the chain. Unlike [getEthereumApi], it never switches to another node.
+     *
+     * @return null if the chain is disabled or its first configured node cannot be used
+     */
+    suspend fun getFirstNodeEthereumApi(chainId: String): Web3Api? {
+        return runCatchingCancellable {
+            requireConnectionStateAtLeast(chainId, ConnectionState.LIGHT_SYNC)
+
+            web3ApiPool.createFirstNodeApi(getChain(chainId))
         }.getOrNull()
     }
 

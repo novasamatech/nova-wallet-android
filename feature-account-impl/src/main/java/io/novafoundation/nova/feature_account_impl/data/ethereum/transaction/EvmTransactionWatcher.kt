@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_account_impl.data.ethereum.transaction
 
+import android.util.Log
+import io.novafoundation.nova.common.utils.LOG_TAG
 import io.novafoundation.nova.runtime.ext.usesOpStackFees
 import io.novafoundation.nova.core.ethereum.OpStackReceipt
 import io.novafoundation.nova.core.ethereum.Web3Api
@@ -58,7 +60,11 @@ internal class EvmTransactionWatcher(
     ): EvmTransferOutcome? {
         val stale = age >= TRANSFER_WATCH_LIMIT
         if (stale && (!recheckStaleNonce || nonce == null)) {
-            return readRpc { chainRegistry.getCallEthereumApi(chain.id)?.receipt(chain, hash) }?.getOrNull()?.toIncludedOutcome()
+            val receipt = readRpc { chainRegistry.getCallEthereumApi(chain.id)?.unverifiedReceipt(chain, hash) }?.getOrNull()
+            // A malformed receipt is not an empty answer, so it must not lead to a check for absence
+            if (receipt != null) return receipt.toIncludedOutcomeOrNull(hash) ?: keepPending(chain, "the regular receipt is malformed")
+
+            return if (nonce == null) checkFirstNode(chain, hash) else null
         }
 
         val startedAt = timeSource.markNow()
@@ -88,6 +94,33 @@ internal class EvmTransactionWatcher(
         }
     }
 
+    /**
+     * Without a nonce nothing on chain can prove that the transfer was dropped.
+     * Only the first node of the chain config is trusted to say that the transaction does not exist.
+     */
+    private suspend fun checkFirstNode(chain: Chain, hash: String): EvmTransferOutcome? {
+        val api = readRpc { chainRegistry.getFirstNodeEthereumApi(chain.id) }?.getOrNull()
+            ?: return keepPending(chain, "the first node is not available")
+
+        val receiptRead = readRpc { api.unverifiedReceipt(chain, hash) }
+        if (receiptRead == null || receiptRead.isFailure) return keepPending(chain, "the receipt request failed")
+
+        val receipt = receiptRead.getOrNull()
+        if (receipt != null) return receipt.toIncludedOutcomeOrNull(hash) ?: keepPending(chain, "the receipt is malformed")
+
+        val transactionRead = readRpc { api.ethGetTransactionByHash(hash).sendSuspend().requireRpcResult().result }
+        if (transactionRead == null || transactionRead.isFailure) return keepPending(chain, "the transaction request failed")
+        if (transactionRead.getOrNull() != null) return keepPending(chain, "the transaction has no receipt yet")
+
+        Log.w(LOG_TAG, "Old EVM transfer on ${chain.id} is dropped: the first node does not know the transaction")
+        return EvmTransferOutcome.Dropped
+    }
+
+    private fun keepPending(chain: Chain, reason: String): EvmTransferOutcome? {
+        Log.w(LOG_TAG, "Old EVM transfer on ${chain.id} stays pending: $reason")
+        return null
+    }
+
     private suspend fun checkReceipt(
         api: Web3Api,
         chain: Chain,
@@ -115,16 +148,27 @@ internal class EvmTransactionWatcher(
     }
 
     private suspend fun Web3Api.receipt(chain: Chain, hash: String): TransactionReceipt? {
-        val receipt = if (chain.usesOpStackFees) {
+        return unverifiedReceipt(chain, hash)?.requireValid(hash)
+    }
+
+    private suspend fun Web3Api.unverifiedReceipt(chain: Chain, hash: String): TransactionReceipt? {
+        return if (chain.usesOpStackFees) {
             opStackReceipt(hash).sendSuspend().requireRpcResult().result
         } else {
-            ethGetTransactionReceipt(hash).sendSuspend().requireRpcResult().transactionReceipt.orElse(null)
-        } ?: return null
-        check(receipt.transactionHash.equals(hash, ignoreCase = true) && !receipt.blockHash.isNullOrEmpty())
+            ethGetTransactionReceipt(hash).sendSuspend().requireRpcResult().result
+        }
+    }
+
+    private fun TransactionReceipt.requireValid(hash: String): TransactionReceipt {
+        check(transactionHash.equals(hash, ignoreCase = true) && !blockHash.isNullOrEmpty())
         // Web3j treats absent pre-Byzantium status as success. An incomplete modern receipt must be retried.
-        val status = Numeric.decodeQuantity(checkNotNull(receipt.status))
-        check(status == BigInteger.ZERO || status == BigInteger.ONE)
-        return receipt
+        val statusCode = Numeric.decodeQuantity(checkNotNull(status))
+        check(statusCode == BigInteger.ZERO || statusCode == BigInteger.ONE)
+        return this
+    }
+
+    private fun TransactionReceipt.toIncludedOutcomeOrNull(hash: String): EvmTransferOutcome.Included? {
+        return runCatching { requireValid(hash) }.getOrNull()?.toIncludedOutcome()
     }
 
     private fun TransactionReceipt.toIncludedOutcome(): EvmTransferOutcome.Included {

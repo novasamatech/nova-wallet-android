@@ -37,15 +37,22 @@ internal const val SEND_RAW_TRANSACTION = "eth_sendRawTransaction"
 
 private const val RETRY_DELAY_MILLIS = 1_000L
 
+private const val MISSING_RESULT_ERROR_CODE = 0
+
 private val retryScheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
     Thread(runnable, "web3j-retry").apply { isDaemon = true }
 }
 
+/**
+ * @param requireExplicitResult fail a single response that has no "result" field instead of reading it as an empty result.
+ * Regular reads keep the lenient Web3j parsing, so nonce tracking behaves as before.
+ */
 class BalancingHttpWeb3jService(
     initialNodes: Chain.Nodes,
     private val httpClient: OkHttpClient,
     private val strategyProvider: NodeSelectionStrategyProvider,
     private val objectMapper: ObjectMapper = ObjectMapperFactory.getObjectMapper(),
+    private val requireExplicitResult: Boolean = false,
 ) : Web3jService, UpdatableNodes {
 
     private val nodeSwitcher = NodeSwitcher(
@@ -264,7 +271,11 @@ class BalancingHttpWeb3jService(
     private fun <T : Response<*>> okhttp3.Response.parseSingleResponse(responseType: Class<T>): T {
         val parsedResponse = runCatching {
             body?.let {
-                objectMapper.readValue(it.bytes(), responseType)
+                val content = it.bytes()
+                val response = objectMapper.readValue(content, responseType)
+                if (requireExplicitResult) response.failWithoutExplicitResult(content)
+
+                response
             }
         }.getOrNull()
 
@@ -273,6 +284,14 @@ class BalancingHttpWeb3jService(
         }
 
         return parsedResponse
+    }
+
+    // Web3j parses any JSON object without a result, such as a gateway message, the same way as "result": null
+    private fun Response<*>.failWithoutExplicitResult(content: ByteArray) {
+        val hasExplicitResult = jsonrpc != null && objectMapper.readTree(content).has("result")
+        if (hasError() || hasExplicitResult) return
+
+        error = Response.Error(MISSING_RESULT_ERROR_CODE, "Response has no explicit result")
     }
 
     private fun okhttp3.Response.parseBatchResponse(origin: BatchRequest): BatchResponse {
