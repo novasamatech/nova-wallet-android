@@ -9,6 +9,7 @@ import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmS
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.evmWatchTiming
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmWatchTiming
+import io.novafoundation.nova.runtime.ethereum.EvmRpcException
 import io.novafoundation.nova.runtime.ethereum.requireRpcResult
 import io.novafoundation.nova.runtime.ethereum.sendSuspend
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
@@ -103,13 +104,13 @@ internal class EvmTransactionWatcher(
             ?: return keepPending(chain, "the first node is not available")
 
         val receiptRead = readRpc { api.unverifiedReceipt(chain, hash) }
-        if (receiptRead == null || receiptRead.isFailure) return keepPending(chain, "the receipt request failed")
+        if (receiptRead == null || receiptRead.isFailure) return keepPending(chain, "the receipt request failed, ${receiptRead.failureCause()}")
 
         val receipt = receiptRead.getOrNull()
         if (receipt != null) return receipt.toIncludedOutcomeOrNull(hash) ?: keepPending(chain, "the receipt is malformed")
 
         val transactionRead = readRpc { api.ethGetTransactionByHash(hash).sendSuspend().requireRpcResult().result }
-        if (transactionRead == null || transactionRead.isFailure) return keepPending(chain, "the transaction request failed")
+        if (transactionRead == null || transactionRead.isFailure) return keepPending(chain, "the transaction request failed, ${transactionRead.failureCause()}")
         if (transactionRead.getOrNull() != null) return keepPending(chain, "the transaction has no receipt yet")
 
         Log.w(LOG_TAG, "Old EVM transfer on ${chain.id} is dropped: the first node does not know the transaction")
@@ -119,6 +120,14 @@ internal class EvmTransactionWatcher(
     private fun keepPending(chain: Chain, reason: String): EvmTransferOutcome? {
         Log.w(LOG_TAG, "Old EVM transfer on ${chain.id} stays pending: $reason")
         return null
+    }
+
+    // The error message is left out: it comes from the node and may contain the url or the hash
+    private fun Result<*>?.failureCause(): String {
+        if (this == null) return "timeout"
+        val failure = exceptionOrNull()
+
+        return if (failure is EvmRpcException) "RPC error ${failure.type}" else "${failure?.javaClass?.simpleName}"
     }
 
     private suspend fun checkReceipt(
