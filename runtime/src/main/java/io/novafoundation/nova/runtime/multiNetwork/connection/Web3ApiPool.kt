@@ -42,6 +42,11 @@ class Web3ApiPool(private val web3ApiFactory: Web3ApiFactory) {
         return web3Api
     }
 
+    /**
+     * The api is not pooled: it is only needed for rare checks and holds no connection between them.
+     */
+    fun createFirstNodeApi(chain: Chain): Web3Api? = web3ApiFactory.createHttpsForFirstNode(chain)
+
     fun removeApis(chainId: String) {
         ConnectionType.values().forEach { connectionType ->
             removeApi(chainId, connectionType)

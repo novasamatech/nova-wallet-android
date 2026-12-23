@@ -8,6 +8,11 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
+    // Lets unit tests exercise code that logs, instead of hitting the unmocked android.util.Log
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+
     namespace 'io.novafoundation.nova.feature_account_impl'
 
     buildFeatures {

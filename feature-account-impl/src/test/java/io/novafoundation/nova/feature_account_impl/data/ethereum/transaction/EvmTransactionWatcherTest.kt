@@ -8,6 +8,7 @@ import io.novafoundation.nova.runtime.ext.ChainIds
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain.Node.ConnectionType
+import io.novafoundation.nova.test_shared.whenever
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -24,18 +25,21 @@ import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import org.web3j.protocol.core.DefaultBlockParameterName
 import org.web3j.protocol.core.Request
 import org.web3j.protocol.core.Response
 import org.web3j.protocol.core.methods.response.EthGetTransactionCount
 import org.web3j.protocol.core.methods.response.EthGetTransactionReceipt
+import org.web3j.protocol.core.methods.response.EthTransaction
 import org.web3j.protocol.core.methods.response.TransactionReceipt
 import org.web3j.protocol.websocket.events.NewHeadsNotification
 import java.math.BigInteger
 import java.util.concurrent.CompletableFuture
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -46,6 +50,8 @@ class EvmTransactionWatcherTest {
     private val chain = mock(Chain::class.java).apply { `when`(id).thenReturn("ethereum") }
 
     private val api = mock(Web3Api::class.java)
+
+    private val firstNodeApi = mock(Web3Api::class.java)
 
     private val hash = "0x1234"
 
@@ -277,6 +283,223 @@ class EvmTransactionWatcherTest {
             assertEquals(status == "0x1", outcome.successful)
             assertEquals(42_016.toBigInteger(), outcome.fee)
         }
+    }
+
+    @Test
+    fun `an old transfer without a nonce is dropped once the first node knows neither its receipt nor the transaction`() = runTest {
+        stubTransferConnection()
+        stubReceipt { EthGetTransactionReceipt() }
+        stubFirstNode()
+
+        assertEquals(EvmTransferOutcome.Dropped, trackTransfer(nonce = null, age = 25.hours))
+    }
+
+    @Test
+    fun `the first node confirms absence even when the regular read fails or has no API`() = runTest {
+        stubFirstNode()
+        assertEquals(EvmTransferOutcome.Dropped, trackTransfer(nonce = null, age = 25.hours))
+
+        stubTransferConnection()
+        stubReceipt { EthGetTransactionReceipt().apply { error = Response.Error(-32000, "unavailable") } }
+        assertEquals(EvmTransferOutcome.Dropped, trackTransfer(nonce = null, age = 25.hours))
+    }
+
+    @Test
+    fun `a failed read from the first node never confirms absence`() = runTest {
+        stubTransferConnection()
+        stubReceipt { EthGetTransactionReceipt() }
+        val failure = """{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"Archive requests require a personal token"}}"""
+
+        stubFirstNode(receipt = failure)
+        assertNull(trackTransfer(nonce = null, age = 25.hours))
+
+        stubFirstNode(transaction = failure)
+        assertNull(trackTransfer(nonce = null, age = 25.hours))
+    }
+
+    @Test
+    fun `a malformed receipt from the first node leaves the transfer pending`() = runTest {
+        stubTransferConnection()
+        stubReceipt { EthGetTransactionReceipt() }
+        val malformedReceipts = listOf(
+            """{"transactionHash":"$hash","blockHash":"0xa1"}""",
+            """{"transactionHash":"$hash","status":"0x1"}""",
+            """{"transactionHash":"0x9999","blockHash":"0xa1","status":"0x1"}"""
+        )
+
+        for (malformed in malformedReceipts) {
+            stubFirstNode(receipt = rpcResult(malformed))
+            assertNull(trackTransfer(nonce = null, age = 25.hours))
+        }
+    }
+
+    @Test
+    fun `a silent first node leaves the transfer pending and its request is cancelled`() = runTest {
+        stubTransferConnection()
+        stubReceipt { EthGetTransactionReceipt() }
+
+        stubFirstNode()
+        val receiptRequest = CompletableFuture<EthGetTransactionReceipt>()
+        doReturn(requestOf(receiptRequest)).`when`(firstNodeApi).ethGetTransactionReceipt(hash)
+        assertNull(trackTransfer(nonce = null, age = 25.hours))
+        assertEquals(5_000L, testScheduler.currentTime)
+        assertTrue(receiptRequest.isCancelled)
+
+        stubFirstNode()
+        val transactionRequest = CompletableFuture<EthTransaction>()
+        doReturn(requestOf(transactionRequest)).`when`(firstNodeApi).ethGetTransactionByHash(hash)
+        assertNull(trackTransfer(nonce = null, age = 25.hours))
+        assertEquals(10_000L, testScheduler.currentTime)
+        assertTrue(transactionRequest.isCancelled)
+    }
+
+    @Test
+    fun `an old transfer stays pending when the first node cannot be used`() = runTest {
+        stubTransferConnection()
+        stubReceipt { EthGetTransactionReceipt() }
+        whenever(chainRegistry.getFirstNodeEthereumApi(chain.id)).thenReturn(null)
+
+        assertNull(trackTransfer(nonce = null, age = 25.hours))
+    }
+
+    @Test
+    fun `a transaction still in the mempool stays pending`() = runTest {
+        stubTransferConnection()
+        stubReceipt { EthGetTransactionReceipt() }
+        stubFirstNode(transaction = rpcResult("""{"hash":"$hash","blockHash":null}"""))
+
+        assertNull(trackTransfer(nonce = null, age = 25.hours))
+    }
+
+    @Test
+    fun `a receipt known only to the first node resolves both success and revert`() = runTest {
+        stubTransferConnection()
+        stubReceipt { EthGetTransactionReceipt() }
+
+        for (status in listOf("0x1", "0x0")) {
+            stubFirstNode(receipt = rpcResult("""{"transactionHash":"$hash","blockHash":"0xa1","status":"$status"}"""))
+
+            assertEquals(
+                EvmTransferOutcome.Included(successful = status == "0x1", fee = null, blockHash = "0xa1", blockNumber = null),
+                trackTransfer(nonce = null, age = 25.hours)
+            )
+        }
+    }
+
+    @Test
+    fun `a receipt from the regular read resolves an old transfer without asking the first node`() = runTest {
+        stubTransferConnection()
+
+        for (status in listOf("0x1", "0x0")) {
+            val mined = receipt(status)
+            stubReceipt { EthGetTransactionReceipt().apply { result = mined } }
+
+            assertEquals(
+                EvmTransferOutcome.Included(successful = status == "0x1", fee = null, blockHash = "0xa1", blockNumber = null),
+                trackTransfer(nonce = null, age = 25.hours)
+            )
+        }
+        verify(chainRegistry, never()).getFirstNodeEthereumApi(chain.id)
+    }
+
+    @Test
+    fun `a malformed receipt from the regular read leaves the transfer pending without asking the first node`() = runTest {
+        stubTransferConnection()
+        stubFirstNode()
+        val malformedReceipts = listOf(
+            receipt("0x1").apply { status = null },
+            receipt("0x1").apply { blockHash = null },
+            receipt("0x1").apply { transactionHash = "0x9999" }
+        )
+
+        for (malformed in malformedReceipts) {
+            stubReceipt { EthGetTransactionReceipt().apply { result = malformed } }
+            assertNull(trackTransfer(nonce = null, age = 25.hours))
+        }
+        verify(chainRegistry, never()).getFirstNodeEthereumApi(chain.id)
+    }
+
+    @Test
+    fun `the first node is asked from exactly 24 hours and not earlier`() = runTest {
+        stubTransferConnection()
+        stubReceipt { EthGetTransactionReceipt() }
+        stubFirstNode()
+
+        assertNull(trackTransfer(nonce = null, age = 24.hours - 1.milliseconds))
+        verifyNoInteractions(firstNodeApi)
+
+        assertEquals(EvmTransferOutcome.Dropped, trackTransfer(nonce = null, age = 24.hours))
+    }
+
+    @Test
+    fun `transfers with a nonce never ask the first node`() = runTest {
+        stubTransferConnection()
+        stubReceipt { EthGetTransactionReceipt() }
+        stubNonce(latestNonce = "0x4")
+        stubFirstNode()
+
+        assertNull(trackTransfer(nonce = 4.toBigInteger(), age = 25.hours))
+        assertNull(trackTransfer(nonce = 4.toBigInteger(), age = 25.hours, recheckStaleNonce = true))
+
+        verifyNoInteractions(firstNodeApi)
+    }
+
+    @Test
+    fun `Base reads the first node through the OP Stack receipt`() = runTest {
+        whenever(chain.id).thenReturn(ChainIds.BASE)
+        stubTransferConnection()
+        doReturn(completedRequest<OpStackReceipt.RpcResponse>(rpcResult("null"))).`when`(api).opStackReceipt(hash)
+
+        stubFirstNode()
+        doReturn(completedRequest<OpStackReceipt.RpcResponse>(rpcResult("null"))).`when`(firstNodeApi).opStackReceipt(hash)
+        assertEquals(EvmTransferOutcome.Dropped, trackTransfer(nonce = null, age = 25.hours))
+
+        val mined = """{"transactionHash":"$hash","blockHash":"0xa1","gasUsed":"0x5208","effectiveGasPrice":"0x2","l1Fee":"0x10","status":"0x0"}"""
+        doReturn(completedRequest<OpStackReceipt.RpcResponse>(rpcResult(mined))).`when`(firstNodeApi).opStackReceipt(hash)
+        assertEquals(
+            EvmTransferOutcome.Included(successful = false, fee = 42_016.toBigInteger(), blockHash = "0xa1", blockNumber = null),
+            trackTransfer(nonce = null, age = 25.hours)
+        )
+        verify(firstNodeApi, never()).ethGetTransactionReceipt(hash)
+    }
+
+    @Test
+    fun `cancelling the check cancels the first node request without an outcome`() = runTest {
+        stubTransferConnection()
+        stubReceipt { EthGetTransactionReceipt() }
+        stubFirstNode()
+        val transactionRequest = CompletableFuture<EthTransaction>()
+        doReturn(requestOf(transactionRequest)).`when`(firstNodeApi).ethGetTransactionByHash(hash)
+
+        val check = backgroundScope.async { trackTransfer(nonce = null, age = 25.hours) }
+        runCurrent()
+        assertTrue(check.isActive)
+
+        check.cancel()
+        runCurrent()
+
+        assertTrue(transactionRequest.isCancelled)
+        assertTrue(check.isCancelled)
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
+    private suspend fun stubFirstNode(receipt: String = rpcResult("null"), transaction: String = rpcResult("null")) {
+        whenever(chainRegistry.getFirstNodeEthereumApi(chain.id)).thenReturn(firstNodeApi)
+        doReturn(completedRequest<EthGetTransactionReceipt>(receipt)).`when`(firstNodeApi).ethGetTransactionReceipt(hash)
+        doReturn(completedRequest<EthTransaction>(transaction)).`when`(firstNodeApi).ethGetTransactionByHash(hash)
+    }
+
+    private fun rpcResult(result: String) = """{"jsonrpc":"2.0","id":1,"result":$result}"""
+
+    private inline fun <reified T : Response<*>> completedRequest(body: String): Request<*, T> {
+        val response = ObjectMapperFactory.getObjectMapper().readValue(body, T::class.java)
+        return requestOf(CompletableFuture.completedFuture(response))
+    }
+
+    private fun <T : Response<*>> requestOf(response: CompletableFuture<T>): Request<*, T> {
+        val request = mockRequest<T>()
+        whenever(request.sendAsync()).thenReturn(response)
+        return request
     }
 
     private suspend fun stubTransferConnection() {
