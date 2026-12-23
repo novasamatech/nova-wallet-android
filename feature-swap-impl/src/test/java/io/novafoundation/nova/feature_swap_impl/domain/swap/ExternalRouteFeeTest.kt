@@ -108,6 +108,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -208,6 +210,59 @@ class ExternalRouteFeeTest {
 
             addEthereumAddress(chainSpecific = !selectingPay)
             assertTrue(service.isSelectionCompatible(eth.fullId, dot.fullId, selectingPay, 7, this))
+        }
+    }
+
+    @Test
+    fun `stalled Hydration does not block Asset Hub selection route restoration or an on-chain quote`() = runBlocking {
+        val hub = mock(Chain::class.java)
+        val hydration = mock(Chain::class.java)
+        whenever(hub.id).thenReturn("hub")
+        whenever(hub.swap).thenReturn(listOf(Chain.Swap.ASSET_CONVERSION))
+        whenever(hub.assetsById).thenReturn(mapOf(0 to dot, 1 to usdt))
+        whenever(hydration.id).thenReturn("hydration")
+        whenever(hydration.swap).thenReturn(listOf(Chain.Swap.HYDRA_DX))
+        whenever(chainRegistry.currentChains).thenReturn(MutableStateFlow(listOf(hub, hydration)))
+        whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(mapOf("hub" to hub, "hydration" to hydration)))
+
+        val wallet = mock(MetaAccount::class.java)
+        whenever(wallet.id).thenReturn(7L)
+        whenever(wallet.hasAccountIn(hub)).thenReturn(true)
+        whenever(accountRepository.getMetaAccount(7)).thenReturn(wallet)
+
+        val hubExchange = mock(AssetExchange::class.java)
+        val transfers = mock(AssetExchange::class.java)
+        val stalledExchange = object : AssetExchange by transfers {
+            override suspend fun availableDirectSwapConnections(): List<SwapGraphEdge> = awaitCancellation()
+        }
+        val hubEdge = nativeAlternative()
+        whenever(hubExchange.availableDirectSwapConnections()).thenReturn(listOf(hubEdge))
+        whenever(transfers.availableDirectSwapConnections()).thenReturn(emptyList())
+        whenever(catalogue.availablePairs()).thenReturn(emptyList())
+        whenever(hydraDxExchangeFactory.create(any(), any())).thenReturn(stalledExchange)
+        whenever(assetConversionFactory.create(any(), any())).thenReturn(hubExchange)
+        whenever(crossChainTransferFactory.create(any())).thenAnswer {
+            swapHost = it.getArgument(0)
+            transfers
+        }
+
+        mockStatic(Log::class.java).use {
+            withTimeout(5_000) {
+                val picker = service.selectionAvailability(dot.fullId, selectingPay = false, metaAccountId = 7, computationScope = this).first()
+                assertEquals(setOf(usdt.fullId), picker.compatible)
+                assertTrue(service.isSelectionCompatible(usdt.fullId, dot.fullId, selectingPay = false, metaAccountId = 7, scope = this))
+                assertFalse(service.isSelectionCompatible(usdt.fullId, hydraDot.fullId, selectingPay = false, metaAccountId = 7, scope = this))
+                assertFalse(service.isSelectionCompatible(dot.fullId, hydraUsdt.fullId, selectingPay = true, metaAccountId = 7, scope = this))
+                assertEquals(listOf(hubEdge), service.resolveRoute(listOf(hubEdge.routeId()), this))
+                val args = ParentQuoterArgs(
+                    chainAssetIn = dot,
+                    chainAssetOut = usdt,
+                    amount = 200.toBigInteger(),
+                    swapDirection = SwapDirection.SPECIFIED_IN,
+                    metaAccountId = 7
+                )
+                assertEquals(99.toBigInteger(), swapHost.quote(args))
+            }
         }
     }
 

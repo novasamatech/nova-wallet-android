@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
+import io.novafoundation.nova.feature_swap_core_api.data.primitive.errors.SwapQuoteException
 import io.novafoundation.nova.feature_swap_impl.domain.swap.QuoteProviderException
 import io.novafoundation.nova.common.domain.ExtendedLoadingState
 import io.novafoundation.nova.common.utils.Fraction
@@ -20,7 +22,13 @@ sealed class QuotingState {
 
     object Loading : QuotingState()
 
-    data class Error(val error: Throwable) : QuotingState()
+    data class Error(val error: Throwable) : QuotingState() {
+
+        val retryable: Boolean = when (error) {
+            is SwapQuoteException, is QuoteProviderException.AmountPrecisionExceeded, is SwapRegionUnavailableException -> false
+            else -> true
+        }
+    }
 
     class PayLimit(
         val limit: QuoteProviderException.DepositLimit,

@@ -41,6 +41,7 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.PriceImpactF
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatToken
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.toAnalyticsSource
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.trackQuoteFailure
 import io.novafoundation.nova.analytics.SwapStage
 import io.novafoundation.nova.analytics.AmountBucket
 import io.novafoundation.nova.analytics.AnalyticsEvent
@@ -302,15 +303,7 @@ class SwapMainSettingsViewModel internal constructor(
         .map { it.toExecutionEstimate() }
         .shareInBackground()
 
-    val quoteFailed = quotingState.map { state ->
-        when (state) {
-            is QuotingState.Error -> when (state.error) {
-                is SwapQuoteException, is QuoteProviderException.AmountPrecisionExceeded, is SwapRegionUnavailableException -> false
-                else -> true
-            }
-            QuotingState.Default, QuotingState.Loading, is QuotingState.Loaded, is QuotingState.PayLimit -> false
-        }
-    }
+    val quoteFailed = quotingState.map { it is QuotingState.Error && it.retryable }
 
     val quoteProblem = quotingState.map { state ->
         when (state) {
@@ -1028,6 +1021,7 @@ class SwapMainSettingsViewModel internal constructor(
             if (swapQuoteArgs.metaAccountId != selectedMetaAccountId || selectedMetaAccountId != initializedMetaAccountId) return@launch
 
             quotingState.value = state
+            analyticsService.trackQuoteFailure(state, origin)
             when (state) {
                 is QuotingState.Loaded -> updateQuotedInput(settings, state.quote.amountIn, state.quote.amountOut, exact = state.quote.hasExternalStep)
                 QuotingState.Default, QuotingState.Loading, is QuotingState.Error, is QuotingState.PayLimit -> {
