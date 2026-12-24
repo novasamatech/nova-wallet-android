@@ -79,7 +79,7 @@ class ExternalSwapDetailsFormatterTest {
         )
 
         val model = formatter.format(simulated, chains)
-        assertTrue(model.rows.all { it.action is Action.Info })
+        assertTrue(model.rows.drop(1).all { it.action is Action.Info })
         assertEquals(null, model.support)
         val completed = formatter.format(simulated.copy(status = Status.COMPLETED), chains)
         assertTrue(completed.rows.single { it.title == R.string.swap_history_payout_transaction }.action is Action.Info)
@@ -108,12 +108,17 @@ class ExternalSwapDetailsFormatterTest {
         val model = formatter.format(pending, emptyMap())
 
         assertEquals(
-            listOf(R.string.swap_history_deposit_address, R.string.common_transaction_id, R.string.swap_execution_provider_deposit_hash),
+            listOf(
+                R.string.swap_external_exchange_id,
+                R.string.swap_history_deposit_address,
+                R.string.common_transaction_id,
+                R.string.swap_execution_provider_deposit_hash,
+            ),
             model.rows.map { it.title },
         )
-        assertEquals("depo...ress", model.rows[0].value.toString())
-        assertEquals("deposit-address", (model.rows[0].action as Action.Info).value)
-        assertEquals("signed-hash", (model.rows[1].action as Action.Info).value)
+        assertEquals("depo...ress", model.rows[1].value.toString())
+        assertEquals("deposit-address", (model.rows[1].action as Action.Info).value)
+        assertEquals("signed-hash", (model.rows[2].action as Action.Info).value)
         assertEquals(null, model.support)
     }
 
@@ -122,7 +127,7 @@ class ExternalSwapDetailsFormatterTest {
         val completed = execution.copy(status = Status.COMPLETED, signedHash = null, payoutTxHash = null)
         val model = formatter.format(completed, emptyMap())
 
-        assertEquals(2, model.rows.size)
+        assertEquals(3, model.rows.size)
         assertEquals("provider-deposit-hash", (model.rows.last().action as Action.Info).value)
     }
 
@@ -136,6 +141,7 @@ class ExternalSwapDetailsFormatterTest {
 
         assertEquals(
             listOf(
+                R.string.swap_external_exchange_id,
                 R.string.swap_history_deposit_address,
                 R.string.common_transaction_id,
                 R.string.swap_execution_provider_deposit_hash,
@@ -152,11 +158,21 @@ class ExternalSwapDetailsFormatterTest {
     }
 
     @Test
-    fun `provider failure and hold retain support without displaying exchange identity`() = runTest {
+    fun `history shows the complete copyable order id first for every provider state`() = runTest {
+        Status.entries.forEach { status ->
+            val model = formatter.format(execution.copy(status = status), emptyMap())
+            val row = model.rows.first()
+            assertEquals(R.string.swap_external_exchange_id, row.title)
+            assertEquals(execution.orderId, row.value)
+            assertEquals(execution.orderId, (row.action as Action.CopyExchangeId).value)
+            assertEquals(1, model.rows.count { it.action is Action.CopyExchangeId })
+        }
+    }
+
+    @Test
+    fun `provider failure and hold retain support`() = runTest {
         listOf(Status.FAILED, Status.ON_HOLD).forEach { status ->
             val model = formatter.format(execution.copy(status = status), emptyMap())
-            assertTrue(model.rows.none { it.title == R.string.swap_external_exchange_id })
-
             assertEquals("https://support.changenow.io/hc/en-us/requests/new", model.support?.url)
         }
     }

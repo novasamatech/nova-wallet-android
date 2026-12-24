@@ -71,22 +71,14 @@ class SwapHistoryRepository @Inject constructor(
         .combine(viewedIds(activeKey(metaAccountId))) { steps, viewed -> steps.hasActiveSwap(excluding = viewed) }
         .distinctUntilChanged()
 
-    fun observeViewedContinuations(metaAccountId: Long): Flow<Set<String>> = viewedIds(continuationKey(metaAccountId))
-
-    fun markHistoryViewed(metaAccountId: Long, active: Set<String>, resumable: Set<String>) {
-        updateViewedIds(activeKey(metaAccountId), active)
-        updateViewedIds(continuationKey(metaAccountId), resumable)
-    }
-
-    private fun updateViewedIds(key: String, ids: Set<String>) {
-        if (preferences.getStringSet(key) != ids) preferences.putStringSet(key, ids)
+    fun markHistoryViewed(metaAccountId: Long, active: Set<String>) {
+        val key = activeKey(metaAccountId)
+        if (preferences.getStringSet(key) != active) preferences.putStringSet(key, active)
     }
 
     private fun viewedIds(key: String): Flow<Set<String>> = preferences.keyFlow(key).map { preferences.getStringSet(key) }
 
     private fun activeKey(metaAccountId: Long) = "swap.history.viewed.active.$metaAccountId"
-
-    private fun continuationKey(metaAccountId: Long) = "swap.history.viewed.continuations.$metaAccountId"
 
     fun observeActiveExchanges(metaAccountId: Long): Flow<List<SwapHistoryRecord>> = swapSource.observeStepStatuses(metaAccountId)
         .map { it.activeExchangeIds() }

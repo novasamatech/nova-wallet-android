@@ -130,7 +130,12 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
             ),
             recipient = recipient,
             executionTime = executionTime,
-            parts = partsFormatter.format(record, chains, externalDetailsFormatter.format(execution, chains)),
+            exchangeId = execution.orderId,
+            parts = partsFormatter.format(
+                record = record,
+                chains = chains,
+                external = externalDetailsFormatter.format(execution, chains, includeExchangeId = content is Content.Running),
+            ),
             content = content,
             depositTransaction = if (execution.isSimulated) null else execution.signedHash ?: execution.depositTxHash,
             providerDepositTransaction = execution.depositTxHash?.takeIf {

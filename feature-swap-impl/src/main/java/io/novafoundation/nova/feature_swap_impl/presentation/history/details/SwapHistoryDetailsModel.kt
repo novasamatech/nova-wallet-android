@@ -48,6 +48,7 @@ class SwapHistoryDetailsModel(
         val title: String,
         val subtitle: String,
         val firstStep: Int,
+        val exchangeId: String?,
         val route: SwapRouteModel,
         val fee: FeeDisplay?,
     )
@@ -83,6 +84,8 @@ class SwapHistoryDetailsModel(
     )
 
     sealed interface Action {
+
+        class CopyExchangeId(val value: String) : Action
 
         class Info(@StringRes val title: Int, val value: String) : Action
 

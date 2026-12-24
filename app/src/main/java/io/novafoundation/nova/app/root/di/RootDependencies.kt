@@ -1,6 +1,6 @@
 package io.novafoundation.nova.app.root.di
 
-import io.novafoundation.nova.feature_swap_api.domain.swap.SwapContinuationIndicator
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapOnChainTracking
 import android.content.Context
 import coil.ImageLoader
 import io.novafoundation.nova.common.data.legal.LegalConsentRepository
@@ -95,7 +95,7 @@ interface RootDependencies {
 
     val contextManager: ContextManager
 
-    val swapContinuationIndicator: SwapContinuationIndicator
+    val swapOnChainTracking: SwapOnChainTracking
 
     val swapExecutionTracking: SwapExecutionTracking
 

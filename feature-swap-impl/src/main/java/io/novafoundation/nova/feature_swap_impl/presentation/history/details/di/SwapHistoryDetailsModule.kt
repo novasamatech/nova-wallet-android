@@ -10,6 +10,7 @@ import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
 import io.novafoundation.nova.common.mixin.retry.RetryMixin
 import io.novafoundation.nova.common.resources.ResourceManager
+import io.novafoundation.nova.common.utils.CopyValueMixin
 import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
@@ -28,6 +29,7 @@ class SwapHistoryDetailsModule {
     internal fun provideViewModel(
         router: SwapRouter,
         externalActions: ExternalActions.Presentation,
+        copyValueMixin: CopyValueMixin,
         payload: SwapHistoryDetailsPayload,
         selectedAccountUseCase: SelectedAccountUseCase,
         detailsProvider: SwapHistoryDetailsProvider,
@@ -39,6 +41,7 @@ class SwapHistoryDetailsModule {
         return SwapHistoryDetailsViewModel(
             router = router,
             externalActions = externalActions,
+            copyValueMixin = copyValueMixin,
             payload = payload,
             selectedAccountUseCase = selectedAccountUseCase,
             detailsProvider = detailsProvider,

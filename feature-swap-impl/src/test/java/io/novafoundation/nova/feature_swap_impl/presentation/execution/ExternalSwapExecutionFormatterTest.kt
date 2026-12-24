@@ -191,6 +191,7 @@ class ExternalSwapExecutionFormatterTest {
         val model = formatter.format(progress, operation(), depositMillisRemaining = null)
         val provider = model.parts.last()
         assertEquals(SwapStageStatus.ACTIVE, provider.stages[1].status)
+        assertEquals(execution.orderId, provider.rows.first().value)
         assertEquals("deposit", provider.rows.single { it.title == R.string.common_transaction_id }.value)
         assertTrue(provider.rows.none { it.title == R.string.swap_execution_provider_deposit_hash })
     }
@@ -210,6 +211,8 @@ class ExternalSwapExecutionFormatterTest {
                 assertEquals(if (mixed) List(3) { SwapStageStatus.COMPLETED } else emptyList(), content.stages.map { it.status })
                 assertEquals(if (mixed) 2 else 1, model.parts.size)
                 assertTrue(model.parts.last().stages.isEmpty())
+                assertEquals(order.orderId, model.exchangeId)
+                assertTrue(model.parts.last().rows.none { it.title == R.string.swap_external_exchange_id })
                 assertEquals(SwapStageStatus.COMPLETED, model.parts.last().header.status)
                 assertTrue(content.action is Action.ViewToken)
                 assertNull(content.transaction)

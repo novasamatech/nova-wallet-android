@@ -261,6 +261,14 @@
                         app:dividerVisible="false"
                         app:titleIcon="@drawable/ic_info" />
 
+                    <io.novafoundation.nova.common.view.TableCellView
+                        android:id="@+id/swapRemainingExchangeId"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:visibility="gone"
+                        app:dividerVisible="false"
+                        app:title="@string/swap_external_exchange_id" />
+
                     <io.novafoundation.nova.feature_wallet_api.presentation.view.FeeView
                         android:id="@+id/swapRemainingFee"
                         android:layout_width="match_parent"

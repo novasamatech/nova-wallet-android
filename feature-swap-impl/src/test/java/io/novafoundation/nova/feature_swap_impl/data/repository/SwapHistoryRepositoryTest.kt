@@ -113,7 +113,7 @@ class SwapHistoryRepositoryTest {
 
         statuses.value = listOf(projection.copy(executionState = SwapStepExecutionLocal.State.AWAITING_EXECUTION))
         runCurrent()
-        repository.markHistoryViewed(metaAccountId = 7, active = setOf("swap"), resumable = emptySet())
+        repository.markHistoryViewed(metaAccountId = 7, active = setOf("swap"))
         verify(preferences).putStringSet(key, setOf("swap"))
         whenever(preferences.getStringSet(key)).thenReturn(setOf("swap"))
         changes.value = "updated"

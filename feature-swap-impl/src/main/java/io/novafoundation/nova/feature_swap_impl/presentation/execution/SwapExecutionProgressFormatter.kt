@@ -306,6 +306,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
             warning = result.historyAction?.let { resourceManager.getString(R.string.swap_tracking_unavailable) },
             parts = model.parts,
             stages = result.stages,
+            exchangeId = model.exchangeId,
             transaction = result.transaction ?: model.depositTransaction.takeIf { action.action is Action.ShowHistory },
             primaryButton = if (success) button(R.string.common_done, Action.Close) else action,
             secondaryButton = if (success) action else result.historyAction?.let { externalAction(model, it) },

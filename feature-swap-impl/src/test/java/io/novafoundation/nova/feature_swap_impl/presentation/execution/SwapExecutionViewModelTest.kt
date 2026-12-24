@@ -243,6 +243,10 @@ class SwapExecutionViewModelTest {
 
         withViewModel(status = Status.RUNNING) { viewModel ->
             viewModel.progress.first { it === missing }
+            viewModel.partRowClicked(SwapHistoryDetailsModel.Action.CopyExchangeId("order-id"))
+            runCurrent()
+            verify(copyValueMixin).copyValue("order-id")
+
             viewModel.partRowClicked(SwapHistoryDetailsModel.Action.External(type = type, chain = chain))
             runCurrent()
             verifyNoInteractions(descriptionBottomSheetLauncher, executionAnalytics)
