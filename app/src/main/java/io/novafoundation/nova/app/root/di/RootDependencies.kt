@@ -5,6 +5,7 @@ import android.content.Context
 import coil.ImageLoader
 import io.novafoundation.nova.common.data.legal.LegalConsentRepository
 import io.novafoundation.nova.common.data.network.AppLinksProvider
+import io.novafoundation.nova.common.data.repository.AssetsViewModeRepository
 import io.novafoundation.nova.common.mixin.actionAwaitable.ActionAwaitableMixin
 import io.novafoundation.nova.common.mixin.api.NetworkStateMixin
 import io.novafoundation.nova.common.resources.ContextManager
@@ -30,10 +31,8 @@ import io.novafoundation.nova.feature_account_api.domain.account.common.Encrypti
 import io.novafoundation.nova.feature_account_api.domain.cloudBackup.ApplyLocalSnapshotToCloudBackupUseCase
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_account_migration.di.deeplinks.AccountMigrationDeepLinks
-import io.novafoundation.nova.feature_ahm_api.data.repository.ChainMigrationRepository
 import io.novafoundation.nova.feature_ahm_api.data.repository.MigrationInfoRepository
 import io.novafoundation.nova.feature_ahm_api.di.deeplinks.ChainMigrationDeepLinks
-import io.novafoundation.nova.feature_ahm_api.domain.ChainMigrationDetailsSelectToShowUseCase
 import io.novafoundation.nova.feature_assets.data.network.BalancesUpdateSystem
 import io.novafoundation.nova.feature_assets.di.modules.deeplinks.AssetDeepLinks
 import io.novafoundation.nova.feature_buy_api.di.deeplinks.BuyDeepLinks
@@ -145,8 +144,6 @@ interface RootDependencies {
 
     val multisigPushNotificationsAlertMixinFactory: MultisigPushNotificationsAlertMixinFactory
 
-    val chainMigrationDetailsSelectToShowUseCase: ChainMigrationDetailsSelectToShowUseCase
-
     val deviceNetworkStateObserver: DeviceNetworkStateObserver
 
     fun updateNotificationsInteractor(): UpdateNotificationsInteractor
@@ -199,11 +196,11 @@ interface RootDependencies {
 
     fun dialogMessageManager(): DialogMessageManager
 
-    fun chainMigrationRepository(): ChainMigrationRepository
-
     fun migrationInfoRepository(): MigrationInfoRepository
 
     fun analyticsService(): AnalyticsService
 
     fun analyticsOptOutManager(): AnalyticsOptOutManager
+
+    fun assetsViewModeRepository(): AssetsViewModeRepository
 }

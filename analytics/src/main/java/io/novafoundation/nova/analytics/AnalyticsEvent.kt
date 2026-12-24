@@ -16,10 +16,11 @@ sealed class AnalyticsEvent(
     )
 
     // App lifecycle
-    class AppOpened(isFirstLaunch: Boolean) : AnalyticsEvent(
+    class AppOpened(isFirstLaunch: Boolean, assetListStyle: AssetListStyle) : AnalyticsEvent(
         name = "app_opened",
         properties = mapOf(
-            "is_first_launch" to isFirstLaunch
+            "is_first_launch" to isFirstLaunch,
+            "asset_list_style" to assetListStyle.value
         )
     )
 
@@ -444,13 +445,6 @@ sealed class AnalyticsEvent(
         )
     )
 
-    // Nova Card
-
-    object NovaCardOpened : AnalyticsEvent(
-        name = "nova_card_opened",
-        properties = mapOf()
-    )
-
     // NFT
 
     class NftSectionOpened(nftCountBucket: NftCountBucket) : AnalyticsEvent(
@@ -519,6 +513,11 @@ enum class WalletCreationMethod(val value: String) {
     IMPORT_POLKADOT_VAULT("import_polkadot_vault"),
     IMPORT_WATCH_ONLY("import_watch_only"),
     CLOUD_BACKUP("cloud_backup")
+}
+
+enum class AssetListStyle(val value: String) {
+    TOKENS("tokens"),
+    NETWORKS("networks")
 }
 
 enum class SwapSource(val value: String) {

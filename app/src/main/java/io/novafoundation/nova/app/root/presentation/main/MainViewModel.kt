@@ -9,7 +9,6 @@ import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.common.data.legal.LegalConsentRepository
 import io.novafoundation.nova.common.utils.sequrity.AutomaticInteractionGate
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
-import io.novafoundation.nova.feature_ahm_api.domain.ChainMigrationDetailsSelectToShowUseCase
 import io.novafoundation.nova.feature_push_notifications.domain.interactor.WelcomePushNotificationsInteractor
 import io.novafoundation.nova.feature_versions_api.domain.UpdateNotificationsInteractor
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +23,6 @@ class MainViewModel(
     private val legalConsentRepository: LegalConsentRepository,
     private val accountRepository: AccountRepository,
     private val rootRouter: RootRouter,
-    private val chainMigrationDetailsSelectToShowUseCase: ChainMigrationDetailsSelectToShowUseCase,
     private val analyticsService: AnalyticsService
 ) : BaseViewModel() {
 
@@ -38,13 +36,6 @@ class MainViewModel(
 
         if (welcomePushNotificationsInteractor.needToShowWelcomeScreen()) {
             rootRouter.openPushWelcome()
-        }
-
-        launch {
-            val chainIdsToShowMigrationDetails = chainMigrationDetailsSelectToShowUseCase.getChainIdsToShowMigrationDetails()
-            chainIdsToShowMigrationDetails.forEach {
-                rootRouter.openChainMigrationDetails(it)
-            }
         }
     }
 
