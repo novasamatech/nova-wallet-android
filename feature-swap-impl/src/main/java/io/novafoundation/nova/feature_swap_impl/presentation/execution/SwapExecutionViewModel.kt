@@ -251,6 +251,7 @@ class SwapExecutionViewModel internal constructor(
     fun partRowClicked(action: SwapHistoryDetailsModel.Action) = launchUnit {
         if (closing) return@launchUnit
         when (action) {
+            is SwapHistoryDetailsModel.Action.CopyExchangeId -> copyValueMixin.copyValue(action.value)
             is SwapHistoryDetailsModel.Action.Info -> {
                 launchDescriptionBottomSheet(resourceManager.getString(action.title), action.value)
             }

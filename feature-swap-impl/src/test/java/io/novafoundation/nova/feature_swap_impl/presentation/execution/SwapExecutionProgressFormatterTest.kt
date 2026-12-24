@@ -166,6 +166,7 @@ class SwapExecutionProgressFormatterTest {
     @Test
     fun `a simulated retry without usable amounts closes instead of opening support`() {
         val model = ExternalSwapExecutionModel(
+            exchangeId = "order-id",
             assets = assets,
             rate = "1",
             executedRate = null,
@@ -382,6 +383,25 @@ class SwapExecutionProgressFormatterTest {
         assertNull(model.message)
         assertNull(model.timer)
         assertEquals(R.string.swap_execution_unknown_title.toString(), model.title)
+    }
+
+    @Test
+    fun `only failed and held provider results show the exchange id above the details`() {
+        SwapExecutionOutcome.entries.forEach { outcome ->
+            val result = Content.Result(
+                outcome = outcome,
+                date = null,
+                message = null,
+                action = ExternalSwapExecutionModel.Action.Close,
+                transaction = null,
+            )
+
+            val model = formatter.external(externalModel(result))
+
+            val needsSupport = outcome in setOf(SwapExecutionOutcome.FAILED, SwapExecutionOutcome.ON_HOLD)
+            assertEquals(if (needsSupport) "order-id" else null, model.supportExchangeId)
+            assertEquals(if (needsSupport) null else "order-id", model.detailsExchangeId)
+        }
     }
 
     @Test
@@ -672,6 +692,7 @@ class SwapExecutionProgressFormatterTest {
         parts: List<SwapPartModel> = emptyList(),
         executedRate: String? = "actual rate",
     ): ExternalSwapExecutionModel = ExternalSwapExecutionModel(
+        exchangeId = "order-id",
         assets = assets,
         rate = "estimated rate",
         executedRate = executedRate,

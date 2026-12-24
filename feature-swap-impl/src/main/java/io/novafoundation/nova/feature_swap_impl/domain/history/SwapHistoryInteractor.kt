@@ -9,6 +9,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -25,30 +26,23 @@ class SwapHistoryInteractor @Inject constructor(
 
     fun hasActiveSwapFlow(metaAccountId: Long): Flow<Boolean> = historyRepository.observeHasActiveSwap(metaAccountId)
 
-    fun observeActiveExchanges(metaAccountId: Long): Flow<List<SwapHistoryRecord>> = historyRepository.observeActiveExchanges(metaAccountId)
-
     fun markHistoryViewed(metaAccountId: Long, records: List<SwapHistoryRecord>) {
         val active = records.filter { it.id.metaAccountId == metaAccountId && it.isActive }
-        val resumable = active.filter { it.continuation is SwapContinuation.Available }
-        historyRepository.markHistoryViewed(
-            metaAccountId = metaAccountId,
-            active = active.mapTo(mutableSetOf()) { it.id.swapId },
-            resumable = resumable.mapTo(mutableSetOf()) { it.id.swapId },
-        )
+        historyRepository.markHistoryViewed(metaAccountId, active.mapTo(mutableSetOf()) { it.id.swapId })
     }
 
-    fun trackUnseenActiveExchanges(metaAccountId: Long): Flow<List<SwapHistoryRecord>> = observeActiveExchanges(metaAccountId)
-        .trackOnChain { records -> records.filter { it.needsRecovery() }.map { it.id } }
-        .combine(historyRepository.observeViewedContinuations(metaAccountId)) { records, viewed ->
-            records.filterNot { it.id.swapId in viewed }
-        }
+    suspend fun trackActiveSwaps(metaAccountId: Long) {
+        historyRepository.observeActiveExchanges(metaAccountId)
+            .trackOnChain { records -> records.recoveryIds() }
+            .collect()
+    }
 
     fun observeHistory(metaAccountId: Long): Flow<List<SwapHistoryRecord>> =
         executionTracker.trackWhileVisible(historyRepository.observeHistory(metaAccountId)) { snapshot ->
             snapshot.orderKeys
         }
             .map { it.records }
-            .trackOnChain { records -> records.filter { it.needsRecovery() }.map { it.id } }
+            .trackOnChain { records -> records.recoveryIds() }
 
     fun observeHistoryDetails(metaAccountId: Long, swapId: String): Flow<SwapHistoryRecord?> = channelFlow {
         // One lookup per detail visit, independent of Room invalidations and foreground polling.
@@ -103,6 +97,8 @@ class SwapHistoryInteractor @Inject constructor(
             order?.signedHash != null && !order.isSimulated && (order.hasProviderDeposit || order.isFinished)
         }
     }
+
+    private fun List<SwapHistoryRecord>.recoveryIds(): List<SwapHistoryItemId> = filter { it.needsRecovery() }.map { it.id }
 
     private fun SwapHistoryRecord.needsRecovery(): Boolean {
         return steps.any { it is SwapHistoryStep.OnChain && it.execution?.needsRecovery == true }

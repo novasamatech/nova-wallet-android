@@ -192,6 +192,19 @@
                 android:background="@drawable/bg_block_16"
                 app:layout_constraintTop_toBottomOf="@id/swapExecutionTimeline" />
 
+            <io.novafoundation.nova.common.view.TableCellView
+                android:id="@+id/swapExecutionSupportId"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="12dp"
+                android:foreground="@drawable/bg_primary_list_item"
+                android:paddingHorizontal="12dp"
+                android:visibility="gone"
+                app:dividerVisible="false"
+                app:layout_constraintTop_toBottomOf="@id/swapExecutionSteps"
+                app:title="@string/swap_external_exchange_id" />
+
             <FrameLayout
                 android:id="@+id/swapExecutionDetails"
                 android:layout_width="match_parent"
@@ -200,7 +213,7 @@
                 android:layout_marginTop="12dp"
                 android:background="@drawable/bg_swap_timeline_card"
                 android:visibility="gone"
-                app:layout_constraintTop_toBottomOf="@id/swapExecutionSteps">
+                app:layout_constraintTop_toBottomOf="@id/swapExecutionSupportId">
 
                 <io.novafoundation.nova.common.view.TableView
                     android:id="@+id/swapExecutionDetailsRows"
@@ -221,6 +234,13 @@
                         android:layout_height="wrap_content"
                         app:title="@string/swap_route"
                         app:titleIcon="@drawable/ic_info" />
+
+                    <io.novafoundation.nova.common.view.TableCellView
+                        android:id="@+id/swapExecutionExchangeId"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:visibility="gone"
+                        app:title="@string/swap_external_exchange_id" />
 
                     <io.novafoundation.nova.common.view.TableCellView
                         android:id="@+id/swapExecutionTime"

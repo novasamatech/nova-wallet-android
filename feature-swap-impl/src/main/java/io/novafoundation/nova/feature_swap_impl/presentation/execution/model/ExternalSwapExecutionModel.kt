@@ -17,6 +17,7 @@ internal class ExternalSwapExecutionModel(
     val fee: FeeDisplay,
     val recipient: SwapExecutionRecipient?,
     val executionTime: String?,
+    val exchangeId: String,
     val parts: List<SwapPartModel> = emptyList(),
     val content: Content,
     val depositTransaction: String? = null,

@@ -16,13 +16,14 @@ import io.novafoundation.nova.test_shared.whenever
 import java.math.BigDecimal
 import java.math.BigInteger
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.produceIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 
 class SwapContinuationTest {
@@ -34,36 +35,49 @@ class SwapContinuationTest {
     private val key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("attempt"))
 
     @Test
-    fun `indicator clears on wallet switch and follows recovered receipts when returning`() = runTest {
+    fun `switching wallets cancels recovery for the old wallet until selected again`() = runTest {
         val selectedAccountUseCase = mock(SelectedAccountUseCase::class.java)
-        val historyInteractor = mock(SwapHistoryInteractor::class.java)
+        val historyRepository = mock(SwapHistoryRepository::class.java)
+        val executionTracker = mock(ExternalSwapExecutionTracker::class.java)
+        val recoveryInteractor = mock(SwapOnChainRecoveryInteractor::class.java)
+        val historyInteractor = SwapHistoryInteractor(
+            historyRepository = historyRepository,
+            executionTracker = executionTracker,
+            recoveryInteractor = recoveryInteractor,
+        )
+        val firstRecords = MutableStateFlow(emptyList<SwapHistoryRecord>())
+        val secondRecords = MutableStateFlow(emptyList<SwapHistoryRecord>())
+        whenever(historyRepository.observeActiveExchanges(7)).thenReturn(firstRecords)
+        whenever(historyRepository.observeActiveExchanges(8)).thenReturn(secondRecords)
         val first = mock(MetaAccount::class.java)
         val second = mock(MetaAccount::class.java)
         whenever(first.id).thenReturn(7L)
         whenever(second.id).thenReturn(8L)
         val account = MutableStateFlow(first)
-        val pending = record(onChain(index = 0, state = SwapStepExecution.State.SubmissionUnknown), external(index = 1))
-        val ready = record(onChain(index = 0, state = SwapStepExecution.State.Completed(BigInteger.TEN)), external(index = 1))
-        val records = MutableStateFlow(listOf(pending))
         whenever(selectedAccountUseCase.selectedMetaAccountFlow()).thenReturn(account)
-        whenever(historyInteractor.trackUnseenActiveExchanges(7L)).thenReturn(records)
-        whenever(historyInteractor.trackUnseenActiveExchanges(8L)).thenReturn(flowOf(emptyList()))
-        val observer = SwapContinuationObserver(selectedAccountUseCase = selectedAccountUseCase, historyInteractor = historyInteractor)
-        val indicator = observer.hasResumableSwap().produceIn(backgroundScope)
+        val tracking = RealSwapOnChainTracking(selectedAccountUseCase = selectedAccountUseCase, historyInteractor = historyInteractor)
 
-        assertEquals(false, indicator.receive())
-        records.value = listOf(ready)
-        assertEquals(true, indicator.receive())
+        val job = backgroundScope.launch { tracking.trackActiveSwaps() }
+        runCurrent()
+        assertEquals(1, firstRecords.subscriptionCount.value)
+
         account.value = second
-        assertEquals(false, indicator.receive())
+        runCurrent()
+        assertEquals(0, firstRecords.subscriptionCount.value)
+        assertEquals(1, secondRecords.subscriptionCount.value)
+
         account.value = first
-        assertEquals(true, indicator.receive())
-        records.value = emptyList()
-        assertEquals(false, indicator.receive())
+        runCurrent()
+        assertEquals(1, firstRecords.subscriptionCount.value)
+        assertEquals(0, secondRecords.subscriptionCount.value)
+
+        job.cancel()
+        runCurrent()
+        assertEquals(0, firstRecords.subscriptionCount.value)
     }
 
     @Test
-    fun `viewing history clears the continuation indicator without hiding the banner or a new swap`() = runTest {
+    fun `active swaps recover while history is closed even after viewing history and stop after completion`() = runTest {
         val historyRepository = mock(SwapHistoryRepository::class.java)
         val executionTracker = mock(ExternalSwapExecutionTracker::class.java)
         val recoveryInteractor = mock(SwapOnChainRecoveryInteractor::class.java)
@@ -72,37 +86,24 @@ class SwapContinuationTest {
             executionTracker = executionTracker,
             recoveryInteractor = recoveryInteractor,
         )
-        val ready = record(onChain(index = 0, state = SwapStepExecution.State.Completed(BigInteger.TEN)), external(index = 1))
-        val other = ready.copy(id = SwapHistoryItemId(metaAccountId = 8, swapId = "other"))
-        val records = MutableStateFlow(listOf(ready))
-        val viewed = MutableStateFlow(emptySet<String>())
+        val pending = record(onChain(index = 0, state = SwapStepExecution.State.SubmissionUnknown), external(index = 1))
+        val other = pending.copy(id = SwapHistoryItemId(metaAccountId = 8, swapId = "other"))
+        val records = MutableStateFlow(listOf(pending))
         whenever(historyRepository.observeActiveExchanges(7)).thenReturn(records)
-        whenever(historyRepository.observeViewedContinuations(7)).thenReturn(viewed)
-        val notifications = history.trackUnseenActiveExchanges(7).produceIn(backgroundScope)
-        assertEquals(listOf(ready), notifications.receive())
+        whenever(recoveryInteractor.reconcile(7, "swap")).thenReturn(Result.success(Unit))
 
-        history.markHistoryViewed(7, listOf(ready, other))
-        verify(historyRepository).markHistoryViewed(7, setOf("swap"), setOf("swap"))
-        viewed.value = setOf("swap")
-        assertEquals(emptyList<SwapHistoryRecord>(), notifications.receive())
-        assertEquals(ready, history.observeActiveExchanges(7).first().latestResumableSwap())
+        backgroundScope.launch { history.trackActiveSwaps(7) }
+        runCurrent()
+        verify(recoveryInteractor).reconcile(7, "swap")
 
-        val next = ready.copy(id = SwapHistoryItemId(metaAccountId = 7, swapId = "new"))
-        records.value = listOf(ready, next)
-        assertEquals(listOf(next), notifications.receive())
-    }
+        history.markHistoryViewed(7, listOf(pending, other))
+        verify(historyRepository).markHistoryViewed(7, setOf("swap"))
+        advanceTimeBy(12_001)
+        verify(recoveryInteractor, times(2)).reconcile(7, "swap")
 
-    @Test
-    fun `banner selects the newest resumable swap and ignores uncertain submissions`() {
-        val completed = onChain(index = 0, state = SwapStepExecution.State.Completed(BigInteger.TEN))
-        val unknown = onChain(index = 0, state = SwapStepExecution.State.SubmissionUnknown)
-        val older = record(completed, external(index = 1))
-        val latest = older.copy(id = SwapHistoryItemId(metaAccountId = 7, swapId = "new"), createdAt = 2)
-        val pending = record(unknown, external(index = 1)).copy(createdAt = 3)
-
-        assertEquals(latest, listOf(latest, pending, older).latestResumableSwap())
-        assertEquals(older, listOf(pending, older).latestResumableSwap())
-        assertEquals(null, listOf(pending).latestResumableSwap())
+        records.value = listOf(record(onChain(index = 0, state = SwapStepExecution.State.Completed(BigInteger.TEN)), external(index = 1)))
+        advanceTimeBy(24_000)
+        verify(recoveryInteractor, times(2)).reconcile(7, "swap")
     }
 
     @Test

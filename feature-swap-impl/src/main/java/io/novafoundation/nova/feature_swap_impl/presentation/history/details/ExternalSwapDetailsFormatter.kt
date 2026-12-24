@@ -28,12 +28,19 @@ internal class ExternalSwapDetailsFormatter @Inject constructor(
     private val addressIconGenerator: AddressIconGenerator,
 ) {
 
-    suspend fun format(execution: ExternalSwapExecution, chains: Map<ChainId, Chain>): ExternalSwapDetails {
+    suspend fun format(
+        execution: ExternalSwapExecution,
+        chains: Map<ChainId, Chain>,
+        includeExchangeId: Boolean = true,
+    ): ExternalSwapDetails {
         val payChain = chains[execution.payAsset.chainId]
         val receiveChain = chains[execution.receiveAsset.chainId]
         val pay = formatAmount(execution.payAmount, execution.payAsset, payChain)
         val refund = execution.refundAmount?.let { formatAmount(it, execution.payAsset, payChain) }
         val rows = buildList {
+            if (includeExchangeId) {
+                add(Row(title = R.string.swap_external_exchange_id, value = execution.orderId, action = Action.CopyExchangeId(execution.orderId)))
+            }
             execution.depositAddress?.let { address ->
                 add(
                     Row(

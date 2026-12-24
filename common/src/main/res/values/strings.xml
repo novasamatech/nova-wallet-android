@@ -1297,8 +1297,6 @@ claimed</string>
     <string name="swap_receive_on_network">Receive on %1$s</string>
     <string name="swap_changenow_terms_agreement">I agree to the %1$s</string>
     <string name="swap_review_wallet_changed">The selected wallet has changed. Go back and review the swap again.</string>
-    <string name="swap_tab_ready_description">Swaps, ready to continue</string>
-    <string name="swap_ready_to_continue">Your swap is ready to continue</string>
     <string name="swap_ready_to_sign">Ready to sign</string>
     <string name="swap_part_done">Part %1$d of %2$d is done</string>
     <string name="swap_completed_pair">%1$s on %2$s</string>

@@ -1,6 +1,6 @@
 package io.novafoundation.nova.app.root.presentation.main
 
-import io.novafoundation.nova.feature_swap_api.domain.swap.SwapContinuationIndicator
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapOnChainTracking
 import io.novafoundation.nova.app.R
 import io.novafoundation.nova.app.root.presentation.RootRouter
 import io.novafoundation.nova.common.base.BaseViewModel
@@ -12,10 +12,12 @@ import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepos
 import io.novafoundation.nova.feature_ahm_api.domain.ChainMigrationDetailsSelectToShowUseCase
 import io.novafoundation.nova.feature_push_notifications.domain.interactor.WelcomePushNotificationsInteractor
 import io.novafoundation.nova.feature_versions_api.domain.UpdateNotificationsInteractor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainViewModel(
-    swapContinuationIndicator: SwapContinuationIndicator,
+    private val swapOnChainTracking: SwapOnChainTracking,
     updateNotificationsInteractor: UpdateNotificationsInteractor,
     private val automaticInteractionGate: AutomaticInteractionGate,
     private val welcomePushNotificationsInteractor: WelcomePushNotificationsInteractor,
@@ -25,8 +27,6 @@ class MainViewModel(
     private val chainMigrationDetailsSelectToShowUseCase: ChainMigrationDetailsSelectToShowUseCase,
     private val analyticsService: AnalyticsService
 ) : BaseViewModel() {
-
-    val hasResumableSwap = swapContinuationIndicator.hasResumableSwap()
 
     private var currentTab: String? = null
 
@@ -46,6 +46,10 @@ class MainViewModel(
                 rootRouter.openChainMigrationDetails(it)
             }
         }
+    }
+
+    suspend fun trackActiveSwaps() = withContext(Dispatchers.Default) {
+        swapOnChainTracking.trackActiveSwaps()
     }
 
     fun onDestinationChanged(destinationId: Int) {

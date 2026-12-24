@@ -107,6 +107,7 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
             title = title,
             subtitle = resourceManager.getString(subtitle),
             firstStep = continuation.firstStep,
+            exchangeId = (continuation.order as? SwapContinuation.Order.Unpaid)?.execution?.orderId,
             route = remaining.route().toRouteModel(chains),
             fee = amountsFormatter.fee(record.copy(steps = remaining), prices),
         )

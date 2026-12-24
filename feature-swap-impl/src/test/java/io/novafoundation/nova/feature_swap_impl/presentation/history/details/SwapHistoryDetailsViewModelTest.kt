@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.common.domain.ExtendedLoadingState
 import io.novafoundation.nova.common.mixin.retry.RealRetryMixinFactory
 import io.novafoundation.nova.common.resources.ResourceManager
+import io.novafoundation.nova.common.utils.CopyValueMixin
 import io.novafoundation.nova.common.view.bottomSheet.description.RealDescriptionBottomSheetLauncher
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
@@ -59,6 +60,8 @@ class SwapHistoryDetailsViewModelTest {
     private val router = mock(SwapRouter::class.java)
 
     private val externalActions = mock(ExternalActions.Presentation::class.java)
+
+    private val copyValueMixin = mock(CopyValueMixin::class.java)
 
     private val continuationLoader = mock(SwapContinuationLoader::class.java)
 
@@ -174,6 +177,9 @@ class SwapHistoryDetailsViewModelTest {
         val type = ExternalActions.Type.Extrinsic("private-hash")
         try {
             viewModel.supportClicked(support)
+            viewModel.rowClicked(SwapHistoryDetailsModel.Action.CopyExchangeId("order-id"))
+            runCurrent()
+            verify(copyValueMixin).copyValue("order-id")
             whenever(resourceManager.getString(R.string.common_transaction_id)).thenReturn("Transaction ID")
             viewModel.rowClicked(SwapHistoryDetailsModel.Action.External(type = type, chain = chain))
             runCurrent()
@@ -394,6 +400,7 @@ class SwapHistoryDetailsViewModelTest {
         val viewModel = viewModel()
         val breakdown = SwapBreakdownPayload.History(swapId = payload.swapId, firstStep = 1)
         val card = SwapHistoryDetailsModel.Continuation(
+            exchangeId = null,
             progress = "Part 1 of 2 is done",
             title = "Part 2",
             subtitle = "Ready to sign",
@@ -461,6 +468,7 @@ class SwapHistoryDetailsViewModelTest {
     private fun viewModel() = SwapHistoryDetailsViewModel(
         router = router,
         externalActions = externalActions,
+        copyValueMixin = copyValueMixin,
         payload = payload,
         selectedAccountUseCase = selectedAccountUseCase,
         detailsProvider = detailsProvider,

@@ -24,6 +24,7 @@ import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.databinding.FragmentSwapHistoryDetailsBinding
 import io.novafoundation.nova.feature_swap_impl.di.SwapFeatureComponent
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.applyHistoryTextAppearance
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.showExchangeId
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.showRows
 
 class SwapHistoryDetailsFragment : BaseFragment<SwapHistoryDetailsViewModel, FragmentSwapHistoryDetailsBinding>() {
@@ -135,6 +136,7 @@ class SwapHistoryDetailsFragment : BaseFragment<SwapHistoryDetailsViewModel, Fra
             binder.swapRemainingTitle.text = it.title
             binder.swapRemainingSubtitle.text = it.subtitle
             binder.swapRemainingRoute.setSwapRouteModel(it.route)
+            binder.swapRemainingExchangeId.showExchangeId(it.exchangeId, viewModel::rowClicked)
             binder.swapRemainingFee.letOrHide(it.fee, binder.swapRemainingFee::setFeeDisplay)
             binder.swapRemainingContinue.setOnClickListener { model.button?.let(viewModel::actionClicked) }
         }

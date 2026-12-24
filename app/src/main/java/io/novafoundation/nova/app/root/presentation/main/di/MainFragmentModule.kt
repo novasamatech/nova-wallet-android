@@ -1,6 +1,6 @@
 package io.novafoundation.nova.app.root.presentation.main.di
 
-import io.novafoundation.nova.feature_swap_api.domain.swap.SwapContinuationIndicator
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapOnChainTracking
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -30,7 +30,7 @@ class MainFragmentModule {
     @IntoMap
     @ViewModelKey(MainViewModel::class)
     fun provideViewModel(
-        swapContinuationIndicator: SwapContinuationIndicator,
+        swapOnChainTracking: SwapOnChainTracking,
         updateNotificationsInteractor: UpdateNotificationsInteractor,
         automaticInteractionGate: AutomaticInteractionGate,
         welcomePushNotificationsInteractor: WelcomePushNotificationsInteractor,
@@ -41,7 +41,7 @@ class MainFragmentModule {
         analyticsService: AnalyticsService
     ): ViewModel {
         return MainViewModel(
-            swapContinuationIndicator = swapContinuationIndicator,
+            swapOnChainTracking = swapOnChainTracking,
             updateNotificationsInteractor = updateNotificationsInteractor,
             automaticInteractionGate = automaticInteractionGate,
             welcomePushNotificationsInteractor = welcomePushNotificationsInteractor,

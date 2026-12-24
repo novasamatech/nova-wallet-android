@@ -159,6 +159,28 @@ class SwapHistoryDetailsFormatterTest {
     }
 
     @Test
+    fun `unpaid order displays its exchange id in the continuation card only`() = runTest {
+        val order = externalExecution(ExternalSwapExecution.Status.AWAITING_DEPOSIT).copy(
+            depositState = ExternalSwapExecution.DepositState.ReadyToSubmit,
+            refundAmount = null,
+        )
+        val attempt = SwapHistoryStep.ExchangerA.OrderAttempt(
+            attemptIndex = 0,
+            key = OrderAttemptKey(metaAccountId = 7, attemptId = OrderAttemptId.fromString("unpaid")),
+            state = ExternalSwapHistoryState.Created(order),
+        )
+        val step = SwapHistoryStep.ExchangerA(
+            route = listOf(edge("HDX", "USDT").copy(exchangeType = SwapExchangeType.EXCHANGER_A)),
+            attempts = listOf(attempt),
+        )
+
+        val model = format(record(step), chains)
+
+        assertEquals(order.orderId, requireNotNull(model.continuation).exchangeId)
+        assertTrue(model.parts.isEmpty())
+    }
+
+    @Test
     fun `interrupted creation never displays the previous expired deposit as active`() = runTest {
         val execution = externalExecution(ExternalSwapExecution.Status.EXPIRED)
         val external = SwapHistoryStep.ExchangerA(
@@ -183,6 +205,7 @@ class SwapHistoryDetailsFormatterTest {
         assertEquals(R.string.swap_order_creation_unknown.toString(), model.message)
         assertTrue(model.parts.isEmpty())
         assertEquals(null, model.continuation?.progress)
+        assertEquals(null, model.continuation?.exchangeId)
         assertEquals(R.string.swap_execution_unknown_title.toString(), model.continuation?.subtitle)
     }
 

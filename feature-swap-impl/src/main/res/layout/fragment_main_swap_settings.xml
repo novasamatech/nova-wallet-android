@@ -109,21 +109,6 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <io.novafoundation.nova.feature_swap_impl.presentation.main.SwapContinuationBannerView
-                android:id="@+id/swapContinuationBanner"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="12dp"
-                android:background="@drawable/bg_swap_continuation_banner"
-                android:focusable="true"
-                android:gravity="center_vertical"
-                android:minHeight="56dp"
-                android:orientation="horizontal"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="8dp"
-                android:visibility="gone"
-                tools:visibility="visible" />
-
             <include
                 android:id="@+id/swapChart"
                 layout="@layout/view_swap_chart"

@@ -5,6 +5,7 @@ import io.novafoundation.nova.common.domain.dataOrNull
 import io.novafoundation.nova.common.mixin.api.Retriable
 import io.novafoundation.nova.common.mixin.retry.RetryMixin
 import io.novafoundation.nova.common.resources.ResourceManager
+import io.novafoundation.nova.common.utils.CopyValueMixin
 import io.novafoundation.nova.common.utils.launchUnit
 import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.common.utils.withSafeLoading
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 class SwapHistoryDetailsViewModel internal constructor(
     private val router: SwapRouter,
     private val externalActions: ExternalActions.Presentation,
+    private val copyValueMixin: CopyValueMixin,
     private val payload: SwapHistoryDetailsPayload,
     private val selectedAccountUseCase: SelectedAccountUseCase,
     detailsProvider: SwapHistoryDetailsProvider,
@@ -143,6 +145,7 @@ class SwapHistoryDetailsViewModel internal constructor(
 
     fun rowClicked(action: SwapHistoryDetailsModel.Action) = launchUnit {
         when (action) {
+            is SwapHistoryDetailsModel.Action.CopyExchangeId -> copyValueMixin.copyValue(action.value)
             is SwapHistoryDetailsModel.Action.Info -> {
                 launchDescriptionBottomSheet(resourceManager.getString(action.title), action.value)
             }

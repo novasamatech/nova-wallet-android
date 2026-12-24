@@ -32,6 +32,7 @@ import io.novafoundation.nova.feature_swap_impl.databinding.FragmentSwapExecutio
 import io.novafoundation.nova.feature_swap_impl.databinding.ItemSwapExecutionStepBinding
 import io.novafoundation.nova.feature_swap_impl.di.SwapFeatureComponent
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapSession
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.showExchangeId
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.showSwapDetailValue
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.restoreSwapSession
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionButton
@@ -70,6 +71,7 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
     override fun initViews() {
         binder.swapExecutionSimulation.setMessageOrHide(viewModel.simulationMessage)
         binder.swapExecutionAssets.setArrowBackgroundTint(R.color.swap_pair_arrow_background)
+        binder.swapExecutionSupportId.setBackgroundResource(R.drawable.bg_swap_timeline_card)
         binder.swapExecutionAttention.background = requireContext().getRoundedCornerDrawable(R.color.warning_block_background, cornerSizeInDp = 36)
         binder.swapExecutionClose.setOnClickListener { viewModel.backClicked() }
         binder.swapExecutionRecipient.setOnClickListener { viewModel.recipientClicked() }
@@ -159,6 +161,8 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
     }
 
     private fun showDetails(model: SwapExecutionProgressModel) {
+        binder.swapExecutionSupportId.showExchangeId(model.supportExchangeId, viewModel::partRowClicked)
+        binder.swapExecutionExchangeId.showExchangeId(model.detailsExchangeId, viewModel::partRowClicked)
         binder.swapExecutionResultTransaction.showSwapDetailValue(
             primary = model.transaction.takeIf { model.parts.isEmpty() },
             onClick = model.transaction?.let { hash -> { viewModel.externalTransactionClicked(hash) } },

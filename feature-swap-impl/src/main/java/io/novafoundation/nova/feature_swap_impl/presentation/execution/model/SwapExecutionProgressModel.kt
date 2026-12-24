@@ -30,6 +30,7 @@ internal class SwapExecutionProgressModel(
     val message: String? = null,
     val transaction: String? = null,
     val providerTransaction: String? = null,
+    exchangeId: String? = null,
     val parts: List<SwapPartModel> = emptyList(),
     val primaryButton: SwapExecutionButton? = null,
     val secondaryButton: SwapExecutionButton? = null,
@@ -42,6 +43,10 @@ internal class SwapExecutionProgressModel(
         Header.Standard -> null
         is SwapExecutionOutcome -> header.icon
     }
+
+    val supportExchangeId = exchangeId.takeIf { header == SwapExecutionOutcome.FAILED || header == SwapExecutionOutcome.ON_HOLD }
+
+    val detailsExchangeId = exchangeId.takeIf { supportExchangeId == null }
 
     val showAttention = header == SwapExecutionOutcome.ON_HOLD
 
