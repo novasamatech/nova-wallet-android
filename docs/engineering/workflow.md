@@ -10,7 +10,7 @@ Sketch inputs, return type and side effects. Trace state producers, readers, wri
 
 **Before handoff.** Inspect the full diff, new files and callers: behavior, financial units/identity, state transitions, cancellation/retry, ownership, reuse, names and style. Correct affected callers within scope; check normal and failure paths. Follow [testing](testing.md#evidence-by-risk), distinguishing tests/build from device/live evidence. Apply these checks to delegated work before integration.
 
-**Analytics pass.** Check every changed user-facing behavior for event coverage. Missing coverage is a finding; add the event in the same change. Apply [analytics review](analytics.md#review) and report it separately.
+**Analytics pass.** Check all changed user flows against the [shared catalog](analytics.md#shared-event-catalog). Report [analytics review](analytics.md#review) separately.
 
 ## Independent review
 

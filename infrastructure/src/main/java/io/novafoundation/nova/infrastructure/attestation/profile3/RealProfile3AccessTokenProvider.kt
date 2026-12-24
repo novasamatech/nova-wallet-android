@@ -109,7 +109,7 @@ class RealProfile3AccessTokenProvider(
     override suspend fun recordResponse(record: Profile3TokenRecord, status: Int, code: String?, retryAfter: String?) = mutex.withLock {
         val state = states[record.scope] ?: return@withLock
         if (status == 429) state.networkCooldownUntil = retryDeadline(retryAfter)
-        if (status == 503) state.networkCooldownUntil = backoffDeadline(state)
+        if (status == 503 && code == "attestation_unavailable") state.networkCooldownUntil = backoffDeadline(state)
     }
 
     override suspend fun beforeNetwork(origin: HttpUrl) = mutex.withLock {

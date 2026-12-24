@@ -5,6 +5,16 @@ sealed class AnalyticsEvent(
     val properties: Map<String, Any>
 ) {
 
+    object NetworkNodeSelected : AnalyticsEvent(
+        name = "network_node_selected",
+        properties = mapOf()
+    )
+
+    class NetworkAutoBalanceChanged(enabled: Boolean) : AnalyticsEvent(
+        name = "network_auto_balance_changed",
+        properties = mapOf("enabled" to enabled)
+    )
+
     // App lifecycle
     class AppOpened(isFirstLaunch: Boolean) : AnalyticsEvent(
         name = "app_opened",

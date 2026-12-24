@@ -26,6 +26,7 @@ class Web3ApiFactory(
     private val requestExecutorService: ScheduledExecutorService = Async.defaultExecutorService(),
     private val httpClient: OkHttpClient,
     private val strategyProvider: NodeSelectionStrategyProvider,
+    private val evmRpcProxy: EvmRpcProxy,
 ) {
 
     fun createWss(socketService: SocketService): Web3Api {
@@ -44,14 +45,20 @@ class Web3ApiFactory(
             nodes = listOf(chainNode)
         )
 
-        return createHttps(nodes)
+        return createHttps(nodes, proxy = null)
     }
 
-    fun createHttps(chainNodes: Chain.Nodes): Pair<Web3Api, UpdatableNodes> {
+    fun createHttps(chain: Chain): Pair<Web3Api, UpdatableNodes> {
+        val proxy = evmRpcProxy.takeIf { chain.supportsRpcProxy() }
+        return createHttps(chain.nodes, proxy)
+    }
+
+    private fun createHttps(chainNodes: Chain.Nodes, proxy: EvmRpcProxy?): Pair<Web3Api, UpdatableNodes> {
         val service = BalancingHttpWeb3jService(
             initialNodes = chainNodes,
             httpClient = httpClient,
             strategyProvider = strategyProvider,
+            proxy = proxy
         )
 
         val api = RealWeb3Api(

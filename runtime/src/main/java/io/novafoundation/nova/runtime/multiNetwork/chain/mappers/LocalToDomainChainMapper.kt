@@ -29,7 +29,6 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain.ConnectionState
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain.ExternalApi
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain.Nodes.AutoBalanceStrategy
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain.Nodes.NodeSelectionStrategy
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.TradeProviderArguments
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.TradeProviderId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain.Asset.Type.Orml.SubType as OrmlSubType
@@ -177,18 +176,6 @@ private fun mapAutoBalanceStrategyFromLocal(local: AutoBalanceStrategyLocal): Au
     }
 }
 
-private fun mapNodeSelectionFromLocal(nodeSelectionPreferencesLocal: NodeSelectionPreferencesLocal?): NodeSelectionStrategy {
-    if (nodeSelectionPreferencesLocal == null) return NodeSelectionStrategy.AutoBalance
-
-    val selectedUnformattedWssUrl = nodeSelectionPreferencesLocal.selectedUnformattedWssNodeUrl
-
-    return if (selectedUnformattedWssUrl != null && !nodeSelectionPreferencesLocal.autoBalanceEnabled) {
-        NodeSelectionStrategy.SelectedNode(selectedUnformattedWssUrl)
-    } else {
-        NodeSelectionStrategy.AutoBalance
-    }
-}
-
 fun mapChainLocalToChain(chainLocal: JoinedChainInfo, gson: Gson): Chain {
     return mapChainLocalToChain(
         chainLocal.chain,
@@ -210,20 +197,13 @@ fun mapChainLocalToChain(
     externalApisLocal: List<ChainExternalApiLocal>,
     gson: Gson
 ): Chain {
-    val nodes = nodesLocal.sortedBy { it.orderId }.map {
-        Chain.Node(
-            unformattedUrl = it.url,
-            name = it.name,
-            chainId = it.chainId,
-            orderId = it.orderId,
-            isCustom = it.source == ChainNodeLocal.Source.CUSTOM,
-        )
-    }
-
-    val nodesConfig = Chain.Nodes(
+    val chainSource = mapSourceFromLocal(chainLocal.source)
+    val nodesConfig = mapChainNodesFromLocal(
+        chainId = chainLocal.id,
+        chainSource = chainSource,
+        nodesLocal = nodesLocal,
         autoBalanceStrategy = mapAutoBalanceStrategyFromLocal(chainLocal.autoBalanceStrategy),
-        wssNodeSelectionStrategy = mapNodeSelectionFromLocal(nodeSelectionPreferences),
-        nodes = nodes
+        nodeSelectionPreferences = nodeSelectionPreferences
     )
 
     val assets = assetsLocal.map { mapChainAssetLocalToAsset(it, gson) }
@@ -278,7 +258,7 @@ fun mapChainLocalToChain(
             customFee = mapCustomFeeFromLocal(customFee),
             connectionState = mapConnectionStateFromLocal(connectionState),
             additional = additional,
-            source = mapSourceFromLocal(source)
+            source = chainSource
         )
     }
 }
