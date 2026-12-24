@@ -1,10 +1,10 @@
 package io.novafoundation.nova.runtime.ethereum
 
-import android.util.Log
+import com.fasterxml.jackson.core.JsonProcessingException
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ArrayNode
 import com.fasterxml.jackson.databind.node.ObjectNode
-import io.novafoundation.nova.common.utils.requireException
+import io.novafoundation.nova.common.data.network.DebugHttpLoggingInterceptor
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.connection.NodeWithSaturatedUrl
 import io.novafoundation.nova.runtime.multiNetwork.connection.UpdatableNodes
@@ -13,6 +13,8 @@ import io.novafoundation.nova.runtime.multiNetwork.connection.autobalance.strate
 import io.novafoundation.nova.runtime.multiNetwork.connection.autobalance.strategy.generateNodeIterator
 import io.novasama.substrate_sdk_android.extensions.tryFindNonNull
 import io.reactivex.Flowable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -28,6 +30,7 @@ import org.web3j.protocol.exceptions.ClientConnectionException
 import org.web3j.protocol.http.HttpService
 import org.web3j.protocol.websocket.events.Notification
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -46,6 +49,7 @@ class BalancingHttpWeb3jService(
     private val httpClient: OkHttpClient,
     private val strategyProvider: NodeSelectionStrategyProvider,
     private val objectMapper: ObjectMapper = ObjectMapperFactory.getObjectMapper(),
+    private val proxy: EvmRpcProxy? = null,
 ) : Web3jService, UpdatableNodes {
 
     private val nodeSwitcher = NodeSwitcher(
@@ -54,15 +58,19 @@ class BalancingHttpWeb3jService(
 
     // Losing the response to a write must not turn a later node's rejection into a definitive outcome.
     private val submissionClient = httpClient.newBuilder()
+        .apply { interceptors().removeAll { it is DebugHttpLoggingInterceptor } }
         .retryOnConnectionFailure(false)
         .followRedirects(false)
         .build()
+
+    private val proxyClient = proxy?.createClient(submissionClient)
 
     override fun updateNodes(nodes: Chain.Nodes) {
         val strategy = strategyProvider.createHttp(nodes)
         nodeSwitcher.updateNodes(strategy)
     }
 
+    @Throws(IOException::class, ClientConnectionException::class, EvmRpcException::class)
     override fun <T : Response<*>> send(request: Request<*, out Response<*>>, responseType: Class<T>): T {
         val payload: String = objectMapper.writeValueAsString(request)
 
@@ -70,15 +78,14 @@ class BalancingHttpWeb3jService(
             return submissionCall(payload).execute().parseSingleResponse(responseType).throwOnRpcError()
         }
 
-        val result = nodeSwitcher.makeRetryingRequest { url ->
-            val call = createHttpCall(payload, url)
-
-            call.execute().parseSingleResponse(responseType)
-        }
+        val result = makeRetryingRequest(
+            payload
+        ) { it.parseSingleResponse(responseType) }
 
         return result.throwOnRpcError()
     }
 
+    @Throws(IOException::class)
     override fun <T : Response<*>> sendAsync(request: Request<*, out Response<*>>, responseType: Class<T>): CompletableFuture<T> {
         val payload: String = objectMapper.writeValueAsString(request)
 
@@ -106,8 +113,9 @@ class BalancingHttpWeb3jService(
         )
     }
 
+    @Throws(IOException::class)
     private fun submissionCall(payload: String): Call {
-        val url = nodeSwitcher.getCurrentNodeUrl() ?: throw IOException("No HTTP node available")
+        val node = nodeSwitcher.current() ?: throw IOException("No HTTP node available")
         val body = object : RequestBody() {
             override fun contentType() = HttpService.JSON_MEDIA_TYPE
 
@@ -118,10 +126,12 @@ class BalancingHttpWeb3jService(
             }
         }
 
-        val request = okhttp3.Request.Builder().url(url).post(body).build()
-        return submissionClient.newCall(request)
+        val request = okhttp3.Request.Builder().url(node.saturatedUrl).post(body).build()
+        val client = proxyClientFor(node) ?: submissionClient
+        return client.newCall(request)
     }
 
+    @Throws(IOException::class, ClientConnectionException::class, EvmRpcException::class, IllegalArgumentException::class)
     override fun sendBatch(batchRequest: BatchRequest): BatchResponse {
         if (batchRequest.requests.isEmpty()) {
             return BatchResponse(emptyList(), emptyList())
@@ -130,16 +140,18 @@ class BalancingHttpWeb3jService(
         require(batchRequest.requests.none { it.method == SEND_RAW_TRANSACTION }) { "Submit signed transactions individually" }
         val payload = objectMapper.writeValueAsString(batchRequest.requests)
 
-        val result = nodeSwitcher.makeRetryingRequest { url ->
-            val call = createHttpCall(payload, url)
-
-            call.execute().parseBatchResponse(batchRequest)
-        }
+        val result = makeRetryingRequest(
+            payload
+        ) { it.parseBatchResponse(batchRequest) }
 
         return result.throwOnRpcError()
     }
 
+    @Throws(IOException::class, IllegalArgumentException::class)
     override fun sendBatchAsync(batchRequest: BatchRequest): CompletableFuture<BatchResponse> {
+        if (batchRequest.requests.isEmpty()) return CompletableFuture.completedFuture(BatchResponse(emptyList(), emptyList()))
+
+        require(batchRequest.requests.none { it.method == SEND_RAW_TRANSACTION }) { "Submit signed transactions individually" }
         val payload: String = objectMapper.writeValueAsString(batchRequest.requests)
 
         return enqueueRetryingRequest(
@@ -161,6 +173,36 @@ class BalancingHttpWeb3jService(
         // nothing to close
     }
 
+    private fun proxyClientFor(node: NodeWithSaturatedUrl): OkHttpClient? {
+        return proxyClient?.takeIf { !node.node.isCustom && proxy?.available == true }
+    }
+
+    private fun readAttempts(payload: String): Iterator<Call> = iterator {
+        var node = nodeSwitcher.current() ?: return@iterator
+        val client = proxyClientFor(node)
+        if (client != null) yield(createHttpCall(payload, node.saturatedUrl, client))
+
+        val attempted = mutableSetOf<String>()
+        while (attempted.add(node.saturatedUrl)) {
+            yield(createHttpCall(payload, node.saturatedUrl, httpClient))
+            // The caller advances the iterator only after a failed read.
+            node = nodeSwitcher.markCurrentNodeNotAccessible(node) ?: break
+        }
+    }
+
+    @Throws(IOException::class, ClientConnectionException::class)
+    private fun <T> makeRetryingRequest(payload: String, parse: (okhttp3.Response) -> T): T {
+        val attempts = readAttempts(payload)
+        for (call in attempts) {
+            try {
+                return call.execute().use(parse)
+            } catch (failure: Exception) {
+                if (!call.canRetry(failure) || !attempts.hasNext()) throw failure
+            }
+        }
+        throw IOException("No HTTP node available")
+    }
+
     private fun <T> enqueueRetryingRequest(
         payload: String,
         retriableProcessResponse: (okhttp3.Response) -> T,
@@ -177,27 +219,41 @@ class BalancingHttpWeb3jService(
         future: CallCancellableFuture<T>,
         payload: String,
         retriableProcessResponse: (okhttp3.Response) -> T,
-        nonRetriableProcessResponse: (T) -> Unit
+        nonRetriableProcessResponse: (T) -> Unit,
+        attempts: Iterator<Call> = readAttempts(payload)
     ) {
-        val url = nodeSwitcher.getCurrentNodeUrl() ?: return
-
-        val call = createHttpCall(payload, url)
+        if (!attempts.hasNext()) {
+            future.completeExceptionally(IOException("No HTTP node available"))
+            return
+        }
+        val call = attempts.next()
         future.call = call
+        if (future.isCancelled) return
 
         call.enqueue(object : Callback {
 
-            override fun onFailure(call: Call, e: IOException) {
-                if (future.isCancelled) return
+            override fun onFailure(call: Call, e: IOException) = retry(e)
 
-                nodeSwitcher.markCurrentNodeNotAccessible()
-                scheduleRetry(future, payload, retriableProcessResponse, nonRetriableProcessResponse)
+            private fun retry(failure: Exception) {
+                if (future.isCancelled) return
+                if (!call.canRetry(failure)) {
+                    future.completeExceptionally(failure)
+                } else if (attempts.hasNext()) {
+                    enqueueRetryingRequest(future, payload, retriableProcessResponse, nonRetriableProcessResponse, attempts)
+                } else if (failure is IOException && failure !is JsonProcessingException) {
+                    // Keep pending balance reads alive across a network outage.
+                    scheduleRetry(future, payload, retriableProcessResponse, nonRetriableProcessResponse)
+                } else {
+                    future.completeExceptionally(failure)
+                }
             }
 
             override fun onResponse(call: Call, response: okhttp3.Response) {
-                if (future.isCancelled) return
-
                 try {
-                    val parsedResponse = retriableProcessResponse(response)
+                    val parsedResponse = response.use {
+                        if (future.isCancelled) return
+                        retriableProcessResponse(it)
+                    }
 
                     try {
                         nonRetriableProcessResponse(parsedResponse)
@@ -206,9 +262,8 @@ class BalancingHttpWeb3jService(
                     } catch (e: Throwable) {
                         future.completeExceptionally(e)
                     }
-                } catch (_: Exception) {
-                    nodeSwitcher.markCurrentNodeNotAccessible()
-                    scheduleRetry(future, payload, retriableProcessResponse, nonRetriableProcessResponse)
+                } catch (failure: Exception) {
+                    retry(failure)
                 }
             }
         })
@@ -231,7 +286,14 @@ class BalancingHttpWeb3jService(
         )
     }
 
-    private fun createHttpCall(request: String, url: String): Call {
+    private fun Call.canRetry(failure: Exception): Boolean {
+        if (failure is CancellationException || isCanceled() || Thread.currentThread().isInterrupted) return false
+        val cause = failure.cause
+        val cancelled = failure is InterruptedIOException && cause is CancellationException && cause !is TimeoutCancellationException
+        return !cancelled
+    }
+
+    private fun createHttpCall(request: String, url: String, client: OkHttpClient): Call {
         val mediaType = HttpService.JSON_MEDIA_TYPE
         val requestBody: RequestBody = request.toRequestBody(mediaType)
 
@@ -240,9 +302,10 @@ class BalancingHttpWeb3jService(
             .post(requestBody)
             .build()
 
-        return httpClient.newCall(httpRequest)
+        return client.newCall(httpRequest)
     }
 
+    @Throws(EvmRpcException::class)
     private fun <T : Response<*>> T.throwOnRpcError(): T {
         val rpcError = error
         if (rpcError != null) {
@@ -252,6 +315,7 @@ class BalancingHttpWeb3jService(
         return this
     }
 
+    @Throws(EvmRpcException::class)
     private fun BatchResponse.throwOnRpcError(): BatchResponse {
         val rpcError = responses.tryFindNonNull { it.error }
         if (rpcError != null) {
@@ -261,41 +325,24 @@ class BalancingHttpWeb3jService(
         return this
     }
 
-    private fun <T : Response<*>> okhttp3.Response.parseSingleResponse(responseType: Class<T>): T {
-        val parsedResponse = runCatching {
-            body?.let {
-                objectMapper.readValue(it.bytes(), responseType)
-            }
-        }.getOrNull()
-
-        if (!isSuccessful || parsedResponse == null) {
-            throw ClientConnectionException("Invalid response received: $code; ${body?.string()}")
-        }
-
-        return parsedResponse
+    @Throws(IOException::class, ClientConnectionException::class)
+    private fun <T : Response<*>> okhttp3.Response.parseSingleResponse(responseType: Class<T>): T = use {
+        if (!isSuccessful) throw ClientConnectionException("HTTP $code")
+        val bytes = body?.bytes() ?: throw ClientConnectionException("Missing RPC response")
+        val result = objectMapper.readValue(bytes, responseType) ?: throw ClientConnectionException("Invalid RPC response")
+        if (result.hasError()) request.tag(EvmRpcProxy::class.java)?.checkReadError(result.error.code)
+        result
     }
 
+    @Throws(IOException::class, ClientConnectionException::class)
     private fun okhttp3.Response.parseBatchResponse(origin: BatchRequest): BatchResponse {
-        val bodyContent = body?.string()
-
-        val parsedResponseResult = runCatching {
-            origin.parseResponse(bodyContent!!)
-        }
-
-        val parsedResponses = parsedResponseResult.getOrNull()
-
-        if (isSuccessful && parsedResponseResult.isFailure) {
-            throw parsedResponseResult.requireException()
-        }
-
-        if (!isSuccessful) {
-            throw ClientConnectionException("Invalid response received: $code; $bodyContent")
-        }
-
-        return BatchResponse(origin.requests, parsedResponses)
+        if (!isSuccessful) throw ClientConnectionException("HTTP $code")
+        val bodyContent = body?.string() ?: throw ClientConnectionException("Missing RPC response")
+        return BatchResponse(origin.requests, origin.parseResponse(bodyContent, request.tag(EvmRpcProxy::class.java)))
     }
 
-    private fun BatchRequest.parseResponse(response: String): List<Response<*>> {
+    @Throws(IOException::class, ClientConnectionException::class)
+    private fun BatchRequest.parseResponse(response: String, readProxy: EvmRpcProxy?): List<Response<*>> {
         val requestsById = requests.associateBy { it.id }
         val nodes = objectMapper.readTree(response) as ArrayNode
 
@@ -303,7 +350,9 @@ class BalancingHttpWeb3jService(
             val id = (node as ObjectNode).get("id").asLong()
             val request = requestsById.getValue(id)
 
-            objectMapper.treeToValue(node, request.responseType)
+            val result = objectMapper.treeToValue(node, request.responseType)
+            if (result.hasError()) readProxy?.checkReadError(result.error.code)
+            result
         }
     }
 }
@@ -312,70 +361,36 @@ private class NodeSwitcher(
     initialStrategy: NodeSequenceGenerator,
 ) {
 
-    @Volatile
-    private var balanceStrategy: NodeSequenceGenerator = initialStrategy
+    private var nodeIterator = initialStrategy.generateNodeIterator()
 
-    @Volatile
-    private var nodeIterator: Iterator<NodeWithSaturatedUrl>? = null
-
-    @Volatile
-    private var currentNodeUrl: String? = null
-
-    init {
-        updateNodes(initialStrategy)
-    }
+    private var currentNode = nodeIterator.nextOrNull()
 
     @Synchronized
     fun updateNodes(strategy: NodeSequenceGenerator) {
-        balanceStrategy = strategy
-
-        nodeIterator = balanceStrategy.generateNodeIterator()
-        selectNextNode()
+        nodeIterator = strategy.generateNodeIterator()
+        currentNode = nodeIterator.nextOrNull()
     }
 
     @Synchronized
-    fun getCurrentNodeUrl(): String? {
-        return currentNodeUrl
+    fun current(): NodeWithSaturatedUrl? = currentNode
+
+    @Synchronized
+    fun markCurrentNodeNotAccessible(node: NodeWithSaturatedUrl): NodeWithSaturatedUrl? {
+        if (currentNode === node) currentNode = nodeIterator.nextOrNull()
+        return currentNode
     }
 
-    @Suppress
-    fun markCurrentNodeNotAccessible() {
-        selectNextNode()
-    }
-
-    private fun selectNextNode() {
-        val iterator = nodeIterator ?: return
-        if (iterator.hasNext()) {
-            currentNodeUrl = iterator.next().saturatedUrl
-        }
-    }
-}
-
-private fun <T> NodeSwitcher.makeRetryingRequest(request: (url: String) -> T): T {
-    val url = getCurrentNodeUrl() ?: error("No url present to make a request")
-
-    while (true) {
-        try {
-            return request(url)
-        } catch (e: Throwable) {
-            Log.w("Failed to execute request for url $url", e)
-
-            markCurrentNodeNotAccessible()
-
-            Thread.sleep(RETRY_DELAY_MILLIS)
-
-            continue
-        }
-    }
+    private fun Iterator<NodeWithSaturatedUrl>.nextOrNull() = if (hasNext()) next() else null
 }
 
 private class CallCancellableFuture<T> : CompletableFuture<T>() {
 
+    @Volatile
     var call: Call? = null
 
     override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
-        call?.cancel()
-
-        return super.cancel(mayInterruptIfRunning)
+        val cancelled = super.cancel(mayInterruptIfRunning)
+        if (cancelled) call?.cancel()
+        return cancelled
     }
 }

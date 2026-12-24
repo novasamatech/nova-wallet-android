@@ -23,6 +23,7 @@ import io.novafoundation.nova.infrastructure.attestation.profile3.PreferencesPro
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3AccessTokenProvider
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3Api
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3IdentityStore
+import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3Authenticator
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3Interceptor
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3NetworkAdmission
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3RegistrationService
@@ -191,8 +192,13 @@ class AttestationModule {
 
     @Provides
     @ApplicationScope
-    fun provideProfile3Interceptor(provider: Profile3AccessTokenProvider, gson: Gson): Profile3Interceptor =
-        Profile3Interceptor(provider, gson)
+    fun provideProfile3Authenticator(provider: Profile3AccessTokenProvider, gson: Gson): Profile3Authenticator =
+        Profile3Authenticator(provider = provider, gson = gson)
+
+    @Provides
+    @ApplicationScope
+    fun provideProfile3Interceptor(authenticator: Profile3Authenticator): Profile3Interceptor =
+        Profile3Interceptor(authenticator)
 
     @Provides
     @ApplicationScope

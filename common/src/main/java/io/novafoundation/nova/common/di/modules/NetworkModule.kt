@@ -12,6 +12,7 @@ import io.novafoundation.nova.common.data.network.HttpExceptionHandler
 import io.novafoundation.nova.common.data.network.NetworkApiCreator
 import io.novafoundation.nova.common.data.network.TimeHeaderInterceptor
 import io.novafoundation.nova.common.data.network.rpc.SocketSingleRequestExecutor
+import io.novafoundation.nova.common.data.network.rpc.SocketServiceFactory
 import io.novafoundation.nova.common.di.scope.ApplicationScope
 import io.novafoundation.nova.common.mixin.api.NetworkStateMixin
 import io.novafoundation.nova.common.mixin.impl.NetworkStateProvider
@@ -129,13 +130,7 @@ class NetworkModule {
     fun provideRequestExecutor() = RequestExecutor()
 
     @Provides
-    fun provideSocketService(
-        mapper: Gson,
-        socketFactory: WebSocketFactory,
-        logger: Logger,
-        reconnector: Reconnector,
-        requestExecutor: RequestExecutor
-    ): SocketService = SocketService(mapper, logger, socketFactory, reconnector, requestExecutor)
+    fun provideSocketService(socketServiceFactory: SocketServiceFactory): SocketService = socketServiceFactory.create()
 
     @Provides
     @ApplicationScope
