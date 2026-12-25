@@ -9,6 +9,7 @@ import io.novasama.substrate_sdk_android.hash.isPositive
 import io.novafoundation.nova.feature_swap_core_api.data.paths.model.PathRoughFeeEstimation
 import io.novafoundation.nova.feature_swap_impl.domain.swap.calculatePriceImpact
 import io.novafoundation.nova.common.validation.ValidationStatus
+import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency.Asset.Companion.toFeePaymentCurrency
 import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
@@ -131,8 +132,12 @@ class SwapContinuationInteractor @Inject constructor(
         if (deposit.swapQuote.assetIn.fullId != expected.operation.assetIn || deposit.swapQuote.assetOut.fullId != expected.operation.assetOut) return false
         if (deposit.swapQuote.planksOut < original.reviewedSwapLimit().amountOutMin) return false
 
-        val status = swapInteractor.validationSystem(original.metaAccountId).validate(deposit).getOrThrow()
-        return status is ValidationStatus.Valid
+        return when (val status = swapInteractor.validationSystem(original.metaAccountId).validate(deposit).getOrThrow()) {
+            is ValidationStatus.Valid -> true
+            // The user has already reviewed this price floor, and rounding the deposit can leave dust on its own.
+            is ValidationStatus.NotValid -> status.reason is SwapValidationFailure.HighPriceImpact ||
+                status.reason is SwapValidationFailure.TooSmallRemainingBalance
+        }
     }
 
     @Throws(IOException::class, IllegalStateException::class, SwapRegionUnavailableException::class)

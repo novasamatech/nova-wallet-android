@@ -1,5 +1,13 @@
 package io.novafoundation.nova.feature_swap_impl.domain.history
 
+import io.novafoundation.nova.common.utils.Fraction.Companion.percents
+import io.novafoundation.nova.common.validation.Validation
+import io.novafoundation.nova.common.validation.ValidationSystem
+import io.novafoundation.nova.common.validation.valid
+import io.novafoundation.nova.common.validation.validationError
+import io.novafoundation.nova.common.validation.validationWarning
+import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
+import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.utils.Fraction
 import io.novafoundation.nova.common.utils.Fraction.Companion.fractions
@@ -285,6 +293,26 @@ class SwapContinuationInteractorTest {
         val repriced = fee.copy(gasLimit = 5.toBigInteger(), gasPricing = GasPricing.Legacy(gasPrice = 2.toBigInteger()))
         assertFalse(interactor.acceptsDeposit(payload(submission = fee), payload(submission = repriced)))
         verifyNoInteractions(swapInteractor)
+    }
+
+    @Test
+    fun `automatic deposit ignores warnings already covered by the reviewed price floor but not errors`() = runTest {
+        val validation = mock(Validation::class.java) as SwapValidation
+        whenever(swapInteractor.validationSystem(7)).thenReturn(ValidationSystem(validation))
+        val dust = SwapValidationFailure.TooSmallRemainingBalance(
+            assetIn = payAsset,
+            remainingBalance = BigInteger.ONE,
+            assetInExistentialDeposit = BigInteger.TEN,
+        )
+        whenever(validation.validate(any())).thenReturn(
+            valid(),
+            validationWarning(dust),
+            validationWarning(SwapValidationFailure.HighPriceImpact(25.percents)),
+            validationError(SwapValidationFailure.NonPositiveAmount),
+        )
+
+        repeat(3) { assertTrue(interactor.acceptsDeposit(payload(), payload())) }
+        assertFalse(interactor.acceptsDeposit(payload(), payload()))
     }
 
     @Test
