@@ -260,6 +260,21 @@ class SwapDaoTest {
         assertTrue(db.swapDao().observeStepStatuses(owner).first().isEmpty())
     }
 
+    @Test
+    fun walletUpdateKeepsItsSwapsAndOrders() = runBlocking {
+        val accountDao = db.metaAccountDao()
+        val owner = accountDao.insertMetaAccount(testMetaAccount())
+        val swap = swap(owner)
+        db.swapDao().saveSwap(swap, listOf(step()))
+        db.exchangerAOrderDao().insertIfAbsent(order(owner))
+
+        accountDao.updateMetaAccount(testMetaAccount(name = "Renamed").also { it.id = owner })
+
+        assertEquals("Renamed", accountDao.getMetaAccount(owner)?.name)
+        assertEquals(swap, db.swapDao().findSwap(swap.id)?.swap)
+        assertEquals(1, count("exchanger_a_orders"))
+    }
+
     private fun swap(owner: Long) = SwapLocal(
         metaId = owner,
         id = "swap",
