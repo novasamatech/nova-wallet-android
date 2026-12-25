@@ -89,6 +89,9 @@ class SwapFeeRefreshTest {
         runCurrent()
         advanceTimeBy(100)
         val deposit = mock(SwapGraphEdge::class.java)
+        `when`(deposit.from).thenReturn(FullChainAssetId("b", 0))
+        `when`(deposit.to).thenReturn(FullChainAssetId("c", 0))
+        `when`(deposit.exchangeType).thenReturn(SwapExchangeType.EXCHANGER_A)
         val mixed = loadedQuote(route = listOf(edge, deposit))
         quoteState.value = mixed
         advanceTimeBy(4_000)
@@ -343,6 +346,20 @@ class SwapFeeRefreshTest {
         assertEquals(BigInteger.valueOf(1_010), completedFees.last().quote.quote.planksOut)
         assertEquals(BigInteger.valueOf(1_011), (quoteState.value as QuotingState.Loaded).quote.planksOut)
         assertTrue(completedFees.last().matchesInputs(settings, metaAccountId = 1))
+    }
+
+    @Test
+    fun `a market update that changes the route loads its fee without waiting for the interval`() = runTest {
+        startFeeLoading()
+        quoteState.value = loadedQuote()
+        advanceTimeBy(1_000)
+        val other = mock(OnChainSwapEdge::class.java)
+        `when`(other.from).thenReturn(FullChainAssetId("a", 0))
+        `when`(other.to).thenReturn(FullChainAssetId("b", 0))
+        `when`(other.exchangeType).thenReturn(SwapExchangeType.ASSET_CONVERSION)
+        quoteState.value = loadedQuote(route = listOf(other))
+        advanceTimeBy(1_000)
+        assertEquals(listOf(300L, 1_300L), startedAt)
     }
 
     @Test

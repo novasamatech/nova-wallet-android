@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapRouteEdgeId
+import io.novafoundation.nova.feature_swap_api.domain.model.routeId
 import io.novafoundation.nova.feature_swap_impl.presentation.main.QuotingState.Loaded
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -25,7 +27,10 @@ internal fun Flow<QuotingState>.throttleFeeRefreshes(timeSource: TimeSource = Ti
             }
 
             delay(300.milliseconds)
-            val sameInputs = lastFeeQuote?.settings == state.settings && lastFeeQuote?.quoteArgs?.metaAccountId == state.quoteArgs.metaAccountId
+            // A fee for another route cannot be shown, so waiting would only keep the form disabled.
+            val sameInputs = lastFeeQuote?.settings == state.settings &&
+                lastFeeQuote?.quoteArgs?.metaAccountId == state.quoteArgs.metaAccountId &&
+                lastFeeQuote?.route() == state.route()
             // A market update may replace a user quote during debounce; changed inputs must still bypass the interval.
             val throttle = when (state.origin) {
                 QuoteRefreshOrigin.USER_INPUT -> false
@@ -42,3 +47,5 @@ internal fun Flow<QuotingState>.throttleFeeRefreshes(timeSource: TimeSource = Ti
         }
         .collect { emit(it) }
 }
+
+private fun Loaded.route(): List<SwapRouteEdgeId> = quote.quotedPath.path.map { it.edge.routeId() }
