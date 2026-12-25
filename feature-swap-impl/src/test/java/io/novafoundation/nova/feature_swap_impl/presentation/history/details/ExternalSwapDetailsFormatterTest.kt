@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
+import io.novafoundation.nova.common.data.network.AppLinksProvider
 import android.graphics.drawable.Drawable
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.resources.ResourceManager
@@ -38,8 +39,13 @@ class ExternalSwapDetailsFormatterTest {
 
     private val stagesFormatter = SwapStagesFormatter(resourceManager = resourceManager)
 
+    private val appLinksProvider = mock(AppLinksProvider::class.java).apply {
+        whenever(changeNowSupportUrl).thenReturn("https://support.test")
+    }
+
     private val formatter = ExternalSwapDetailsFormatter(
         addressIconGenerator = addressIconGenerator,
+        appLinksProvider = appLinksProvider,
         tokenFormatter = tokenFormatter,
         resourceManager = resourceManager,
         stagesFormatter = stagesFormatter,
@@ -173,7 +179,7 @@ class ExternalSwapDetailsFormatterTest {
     fun `provider failure and hold retain support`() = runTest {
         listOf(Status.FAILED, Status.ON_HOLD).forEach { status ->
             val model = formatter.format(execution.copy(status = status), emptyMap())
-            assertEquals("https://support.changenow.io/hc/en-us/requests/new", model.support?.url)
+            assertEquals("https://support.test", model.support?.url)
         }
     }
 

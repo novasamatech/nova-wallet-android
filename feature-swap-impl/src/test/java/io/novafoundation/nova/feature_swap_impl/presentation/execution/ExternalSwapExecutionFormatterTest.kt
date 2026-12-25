@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
+import io.novafoundation.nova.common.data.network.AppLinksProvider
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
@@ -77,8 +78,13 @@ class ExternalSwapExecutionFormatterTest {
 
     private val partsFormatter = SwapPartsFormatter(resourceManager = resources, tokenFormatter = tokenFormatter)
 
+    private val appLinksProvider = mock(AppLinksProvider::class.java).apply {
+        whenever(changeNowSupportUrl).thenReturn("https://support.test")
+    }
+
     private val externalDetailsFormatter = ExternalSwapDetailsFormatter(
         addressIconGenerator = addressIconGenerator,
+        appLinksProvider = appLinksProvider,
         tokenFormatter = tokenFormatter,
         resourceManager = resources,
         stagesFormatter = stagesFormatter,

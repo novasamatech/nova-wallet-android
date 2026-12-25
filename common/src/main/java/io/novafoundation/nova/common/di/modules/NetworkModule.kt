@@ -49,6 +49,7 @@ class NetworkModule {
         return AppLinksProvider(
             termsUrl = BuildConfig.TERMS_URL,
             changeNowTermsUrl = BuildConfig.CHANGE_NOW_TERMS_URL,
+            changeNowSupportUrl = BuildConfig.CHANGE_NOW_SUPPORT_URL,
             privacyUrl = BuildConfig.PRIVACY_URL,
             payoutsLearnMore = BuildConfig.PAYOUTS_LEARN_MORE,
             twitterAccountTemplate = BuildConfig.TWITTER_ACCOUNT_TEMPLATE,

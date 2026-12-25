@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
+import io.novafoundation.nova.common.data.network.AppLinksProvider
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.Fraction
 import io.novafoundation.nova.common.utils.TokenSymbol
@@ -100,6 +101,10 @@ class SwapExecutionProgressFormatterTest {
 
     private val planFormatter = mock(SwapExecutionPlanFormatter::class.java)
 
+    private val appLinksProvider = mock(AppLinksProvider::class.java).apply {
+        whenever(changeNowSupportUrl).thenReturn("https://support.test")
+    }
+
     private val formatter = SwapExecutionProgressFormatter(
         planFormatter = planFormatter,
         completedOperationsFormatter = completedOperationsFormatter,
@@ -109,6 +114,7 @@ class SwapExecutionProgressFormatterTest {
         assetsFormatter = assetsFormatter,
         onChainFormatter = onChainFormatter,
         tokenFormatter = tokenFormatter,
+        appLinksProvider = appLinksProvider,
     )
 
     private val assets = mock(SwapAssetsView.Model::class.java)

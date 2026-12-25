@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
+import io.novafoundation.nova.common.data.network.AppLinksProvider
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.TokenSymbol
@@ -50,6 +51,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
     private val planFormatter: SwapExecutionPlanFormatter,
     private val onChainFormatter: OnChainSwapExecutionFormatter,
     private val tokenFormatter: TokenFormatter,
+    private val appLinksProvider: AppLinksProvider,
 ) {
 
     fun simulationMessage(simulation: ChangeNowSimulation): String? {
@@ -329,7 +331,7 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
 
     private fun supportButton() = button(
         R.string.swap_external_contact_support,
-        Action.ContactSupport(url = "https://support.changenow.io/hc/en-us/requests/new")
+        Action.ContactSupport(url = appLinksProvider.changeNowSupportUrl)
     )
 
     private fun ExternalSwapExecutionModel.details(): Details {

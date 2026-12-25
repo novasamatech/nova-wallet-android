@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.history.details
 
+import io.novafoundation.nova.common.data.network.AppLinksProvider
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.TokenSymbol
@@ -26,6 +27,7 @@ internal class ExternalSwapDetailsFormatter @Inject constructor(
     private val resourceManager: ResourceManager,
     private val stagesFormatter: SwapStagesFormatter,
     private val addressIconGenerator: AddressIconGenerator,
+    private val appLinksProvider: AppLinksProvider,
 ) {
 
     suspend fun format(
@@ -121,7 +123,7 @@ internal class ExternalSwapDetailsFormatter @Inject constructor(
             support = if (needsSupport && !execution.isSimulated) {
                 SwapHistoryDetailsModel.Support(
                     label = R.string.swap_external_contact_support,
-                    url = "https://support.changenow.io/hc/en-us/requests/new",
+                    url = appLinksProvider.changeNowSupportUrl,
                 )
             } else {
                 null

@@ -8,6 +8,7 @@ android {
         buildConfigField "String", "PRIVACY_URL", "\"https://novawallet.io/privacy\""
         buildConfigField "String", "TERMS_URL", "\"https://novawallet.io/terms\""
         buildConfigField "String", "CHANGE_NOW_TERMS_URL", "\"https://changenow.io/terms-of-use/changenow-terms\""
+        buildConfigField "String", "CHANGE_NOW_SUPPORT_URL", "\"https://support.changenow.io/hc/en-us/requests/new\""
         buildConfigField "String", "GITHUB_URL", "\"https://github.com/novasamatech\""
         buildConfigField "String", "TELEGRAM_URL", "\"https://t.me/novawallet\""
         buildConfigField "String", "TWITTER_URL", "\"https://twitter.com/novawalletapp\""
