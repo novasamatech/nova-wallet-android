@@ -41,7 +41,7 @@ class SwapHistoryDetailsFragment : BaseFragment<SwapHistoryDetailsViewModel, Fra
     }
 
     override fun initViews() {
-        binder.swapHistoryDetailsAssets.setArrowBackgroundTint(R.color.swap_pair_arrow_background)
+        binder.swapHistoryDetailsAssets.applySwapArrowStyle()
         binder.swapHistoryDetailsAssets.setCardBackgroundResource(R.drawable.bg_swap_timeline_card)
         val cards = listOf(binder.swapHistoryDetailsSummary, binder.swapHistoryDetailsAccounts)
         cards.forEach { card ->

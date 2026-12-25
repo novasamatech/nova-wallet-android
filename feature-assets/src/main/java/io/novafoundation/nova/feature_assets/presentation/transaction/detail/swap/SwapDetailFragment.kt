@@ -29,6 +29,7 @@ class SwapDetailFragment : BaseFragment<SwapDetailViewModel, FragmentSwapDetails
     override fun createBinding() = FragmentSwapDetailsBinding.inflate(layoutInflater)
 
     override fun initViews() {
+        binder.swapDetailAssets.applySwapArrowStyle()
         binder.swapDetailToolbar.setHomeButtonListener { viewModel.backClicked() }
 
         binder.swapDetailHash.setOnClickListener {

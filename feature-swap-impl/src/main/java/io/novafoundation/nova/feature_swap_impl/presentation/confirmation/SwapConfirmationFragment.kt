@@ -50,7 +50,7 @@ class SwapConfirmationFragment : BaseFragment<SwapConfirmationViewModel, Fragmen
     override fun createBinding() = FragmentSwapConfirmationBinding.inflate(layoutInflater)
 
     override fun initViews() {
-        binder.swapConfirmationAssets.setArrowResource(R.drawable.ic_swap_confirmation_arrow)
+        binder.swapConfirmationAssets.applySwapArrowStyle()
         onBackPressed(viewModel::backClicked)
         binder.swapConfirmationToolbar.setHomeButtonListener { viewModel.backClicked() }
         binder.swapConfirmationButton.prepareForProgress(this)
