@@ -12,7 +12,6 @@ import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.t
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.test_shared.any
-import io.novafoundation.nova.test_shared.eq
 import io.novafoundation.nova.test_shared.whenever
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -49,6 +48,8 @@ class EvmTransferSubmissionTest {
 
     private val hash = "0x1234"
 
+    private val signedBytes = "0x01"
+
     private val transfer = mock(WeightedAssetTransfer::class.java).apply { `when`(originChain).thenReturn(ethereum) }
 
     private val submission = mock(ExtrinsicSubmission.Evm::class.java).apply {
@@ -57,7 +58,7 @@ class EvmTransferSubmissionTest {
     }
 
     private fun signedTransaction(broadcast: suspend () -> Unit): SignedEvmTransaction {
-        return SignedEvmTransaction(submission = submission, broadcast = broadcast)
+        return SignedEvmTransaction(submission = submission, signedBytes = signedBytes, broadcast = broadcast)
     }
 
     private fun subject(fresh: FreshEvmSubmissions, wallet: WalletRepository = repository): EvmTransferSubmission {
@@ -155,15 +156,17 @@ class EvmTransferSubmissionTest {
     }
 
     @Test
-    fun `a cancelled screen finishes the reserved broadcast exactly once`() = runTest {
+    fun `a cancelled screen finishes the reserved broadcast and a repeat resends the same hash`() = runTest {
         `when`(tracking.reserve(submission, transfer, TransferPurpose.STANDARD)).thenReturn(true, false)
         val fresh = FreshEvmSubmissions(testScheduler.timeSource)
         val release = CompletableDeferred<Unit>()
         var broadcasts = 0
         val subject = subject(fresh)
         val signed = signedTransaction {
-            verify(tracking).reserve(submission, transfer, TransferPurpose.STANDARD)
-            assertEquals(setOf(EvmTransferKey(chainId = ethereum.id, hash = hash)), fresh.backgroundKeys().first())
+            if (broadcasts == 0) {
+                verify(tracking).reserve(submission, transfer, TransferPurpose.STANDARD)
+                assertEquals(setOf(EvmTransferKey(chainId = ethereum.id, hash = hash)), fresh.backgroundKeys().first())
+            }
             broadcasts++
             release.await()
         }
@@ -174,9 +177,9 @@ class EvmTransferSubmissionTest {
 
         fresh.remove(EvmTransferKey(chainId = ethereum.id, hash = hash))
         val duplicate = subject.submit(signed, transfer, TransferPurpose.STANDARD)
-        assertTrue(duplicate.exceptionOrNull() is EvmSubmissionException.Pending)
+        assertTrue(duplicate.isSuccess)
         assertTrue(fresh.backgroundKeys().first().isEmpty())
-        assertEquals(1, broadcasts)
+        assertEquals(2, broadcasts)
     }
 
     @Test
@@ -229,13 +232,13 @@ class EvmTransferSubmissionTest {
         verifyNoInteractions(repository, tracking)
 
         val unavailable = IllegalStateException("storage offline")
-        `when`(tracking.reserve(submission, transfer, TransferPurpose.GIFT_SPEND)).thenThrow(unavailable)
+        `when`(tracking.reserve(submission, transfer, TransferPurpose.GIFT_SPEND, signedBytes = signedBytes)).thenThrow(unavailable)
         assertEquals(unavailable, subject.submit(signed, transfer, TransferPurpose.GIFT_SPEND).exceptionOrNull())
     }
 
     @Test
     fun `only definitive rejection releases the reserved hash for a retry`() = runTest {
-        `when`(tracking.reserve(submission, transfer, TransferPurpose.GIFT_SPEND)).thenReturn(true)
+        `when`(tracking.reserve(submission, transfer, TransferPurpose.GIFT_SPEND, signedBytes = signedBytes)).thenReturn(true)
         `when`(tracking.discardRejected(ethereum.id, hash)).thenReturn(true)
         val rejected = EvmSubmissionException.Rejected(hash, IllegalArgumentException("invalid sender"))
         val fresh = FreshEvmSubmissions(testScheduler.timeSource)
@@ -248,7 +251,7 @@ class EvmTransferSubmissionTest {
     }
 
     @Test
-    fun `a lost response preserves the reservation and a new session never broadcasts the same transfer again`() = runTest {
+    fun `a lost response preserves the reservation and a new session sends only the same hash again`() = runTest {
         `when`(tracking.reserve(submission, transfer, TransferPurpose.GIFT_FUNDING)).thenReturn(true, false)
         val fresh = FreshEvmSubmissions(testScheduler.timeSource)
         val initial = subject(fresh)
@@ -266,14 +269,24 @@ class EvmTransferSubmissionTest {
         val restarted = subject(nextSession)
         val duplicate = restarted.submit(signed, transfer, TransferPurpose.GIFT_FUNDING)
         assertTrue(duplicate.exceptionOrNull() is EvmSubmissionException.Pending)
-        assertEquals(1, broadcasts)
+        assertEquals(2, broadcasts)
         assertTrue(nextSession.backgroundKeys().first().isEmpty())
         verify(tracking, never()).discardRejected(ethereum.id, hash)
     }
 
     @Test
+    fun `a rejected resend keeps the reservation because the first broadcast can still be included`() = runTest {
+        whenever(tracking.reserve(submission, transfer, TransferPurpose.STANDARD)).thenReturn(false)
+        val subject = subject(FreshEvmSubmissions(testScheduler.timeSource))
+        val signed = signedTransaction { throw EvmSubmissionException.Rejected(hash, IllegalArgumentException("insufficient funds")) }
+
+        assertTrue(subject.submit(signed, transfer, TransferPurpose.STANDARD).exceptionOrNull() is EvmSubmissionException.Pending)
+        verify(tracking, never()).discardRejected(any(), any())
+    }
+
+    @Test
     fun `an existing reservation with an unreadable outcome is still pending`() = runTest {
-        `when`(tracking.reserve(submission, transfer, TransferPurpose.GIFT_SPEND)).thenReturn(false)
+        `when`(tracking.reserve(submission, transfer, TransferPurpose.GIFT_SPEND, signedBytes = signedBytes)).thenReturn(false)
         `when`(tracking.resolvedOutcome(ethereum.id, hash)).thenThrow(IllegalStateException("database busy"))
         val fresh = FreshEvmSubmissions(testScheduler.timeSource)
         val subject = subject(fresh)

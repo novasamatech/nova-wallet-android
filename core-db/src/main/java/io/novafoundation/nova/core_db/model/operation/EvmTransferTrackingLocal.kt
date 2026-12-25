@@ -22,7 +22,8 @@ data class EvmTransferTrackingLocal(
     val blockNumber: BigInteger? = null,
     val recipient: String? = null,
     @ColumnInfo(defaultValue = "'NORMAL'") val purpose: Purpose = Purpose.NORMAL,
-    @ColumnInfo(defaultValue = "0") val dropped: Boolean = false
+    @ColumnInfo(defaultValue = "0") val dropped: Boolean = false,
+    val signedBytes: String? = null
 ) {
 
     enum class Purpose { NORMAL, GIFT_FUNDING, GIFT_SPEND, SWAP_DEPOSIT }

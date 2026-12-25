@@ -17,10 +17,15 @@ typealias EvmTransactionBuilding = EvmTransactionBuilder.() -> Unit
 
 class SignedEvmTransaction(
     val submission: ExtrinsicSubmission.Evm,
+    val signedBytes: String,
     val broadcast: suspend () -> Unit
 )
 
 interface EvmTransactionService {
+
+    /** Sends the same signed bytes again, so the nonce and hash cannot change. */
+    @Throws(EvmSubmissionException::class, IllegalStateException::class)
+    suspend fun rebroadcast(chainId: ChainId, signedBytes: String, hash: String)
 
     /** A null fallback requires a successful estimate for the exact transaction. */
     @Throws(SocketTimeoutException::class, EvmRpcException::class)

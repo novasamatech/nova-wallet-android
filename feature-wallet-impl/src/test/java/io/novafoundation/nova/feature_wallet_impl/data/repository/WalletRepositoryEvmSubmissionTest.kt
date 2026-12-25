@@ -112,11 +112,12 @@ class WalletRepositoryEvmSubmissionTest {
         assertEquals(BigInteger.ONE, tracking.value.nonce)
         assertEquals(EvmTransferTrackingLocal.Purpose.GIFT_FUNDING, tracking.value.purpose)
 
-        trackingSource.reserve(submission("0xCAFE", BigInteger.TEN), transfer, TransferPurpose.GIFT_SPEND)
+        trackingSource.reserve(submission("0xCAFE", BigInteger.TEN), transfer, TransferPurpose.GIFT_SPEND, signedBytes = "0x01")
         val spend = ArgumentCaptor.forClass(EvmTransferTrackingLocal::class.java)
         verify(operationDao).reserveEvmTransfer(spend.capture() ?: row, isNull())
         assertEquals("0xcafe", spend.value.hash)
         assertEquals(BigInteger.TEN, spend.value.nonce)
+        assertEquals("0x01", spend.value.signedBytes)
         assertEquals("recipient", spend.value.recipient)
         assertEquals(EvmTransferTrackingLocal.Purpose.GIFT_SPEND, spend.value.purpose)
     }

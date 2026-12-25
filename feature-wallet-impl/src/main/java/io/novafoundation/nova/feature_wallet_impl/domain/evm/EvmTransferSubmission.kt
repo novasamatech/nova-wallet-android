@@ -83,10 +83,12 @@ class EvmTransferSubmission @Inject constructor(
         submissionCallbacks: ExtrinsicSubmissionCallbacks?,
     ): Result<Unit> {
         val reserved = runCatchingCancellable {
-            tracking.reserve(signed.submission, transfer, purpose, submissionCallbacks)
+            // A lost claim would block the gift forever, because nothing else can move the nonce of the gift account.
+            val signedBytes = signed.signedBytes.takeIf { purpose == TransferPurpose.GIFT_SPEND }
+            tracking.reserve(signed.submission, transfer, purpose, submissionCallbacks, signedBytes)
         }.getOrElse { return Result.failure(it) }
 
-        if (!reserved) return if (submissionCallbacks == null) storedResult(key) else duplicateDeposit()
+        if (!reserved) return if (submissionCallbacks == null) resumeReserved(key, signed) else duplicateDeposit()
         freshSubmissions.register(key, transfer.originChain.evmWatchTiming.waitBudget)
 
         val broadcast = try {
@@ -122,8 +124,16 @@ class EvmTransferSubmission @Inject constructor(
         return Result.failure(rejection)
     }
 
+    private suspend fun resumeReserved(key: EvmTransferKey, signed: SignedEvmTransaction): Result<Unit> {
+        val outcome = runCatchingCancellable { tracking.resolvedOutcome(key.chainId, key.hash) }
+        if (outcome.isFailure || outcome.getOrNull() != null) return storedResult(key)
+
+        // The same hash means the same bytes. The network accepts them once, however many times they are sent.
+        val failure = runCatchingCancellable { signed.broadcast() }.exceptionOrNull() ?: return Result.success(Unit)
+        return Result.failure(failure as? EvmSubmissionException.Pending ?: EvmSubmissionException.Pending(key.hash, failure))
+    }
+
     private suspend fun storedResult(key: EvmTransferKey): Result<Unit> {
-        // A pending reservation may already be in the network. Never send the duplicate.
         val outcome = try {
             tracking.resolvedOutcome(key.chainId, key.hash)
         } catch (cancelled: CancellationException) {

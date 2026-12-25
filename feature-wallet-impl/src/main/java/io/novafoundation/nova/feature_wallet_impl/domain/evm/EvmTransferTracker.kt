@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_wallet_impl.domain.evm
 
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
@@ -8,6 +9,7 @@ import io.novafoundation.nova.feature_wallet_impl.data.source.EvmTrackingSource
 import android.util.Log
 import io.novafoundation.nova.common.di.scope.FeatureScope
 import io.novafoundation.nova.common.utils.coroutines.RootScope
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.common.utils.sequrity.AutomaticInteractionGate
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransactionService
 import io.novafoundation.nova.runtime.ext.hasHttpNodes
@@ -33,6 +35,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.milliseconds
+
+// The first broadcast and its receipt normally take less.
+private val REBROADCAST_AGE = 1.minutes
 
 @FeatureScope
 internal class EvmTransferTracker @Inject constructor(
@@ -110,6 +115,7 @@ internal class EvmTransferTracker @Inject constructor(
     private suspend fun followTransfer(candidate: Candidate, windows: Flow<Window>): Unit = coroutineScope {
         val tracking = candidate.tracking
         val connection = launch { keepSocketDuringBackgroundChecks(candidate, windows) }
+        val rebroadcast = launch { rebroadcastLostTransfer(candidate) }
 
         try {
             val outcome = transactionService.trackTransfer(
@@ -129,7 +135,17 @@ internal class EvmTransferTracker @Inject constructor(
             Log.w("EvmTransferTracker", "Could not track an EVM transfer")
         } finally {
             connection.cancel()
+            rebroadcast.cancel()
         }
+    }
+
+    private suspend fun rebroadcastLostTransfer(candidate: Candidate) {
+        val tracking = candidate.tracking
+        val signedBytes = tracking.signedBytes ?: return
+        delay(REBROADCAST_AGE - candidate.age)
+        runCatchingCancellable { transactionService.rebroadcast(tracking.chainId, signedBytes, tracking.hash) }
+            // Only a receipt or a used nonce settles the transfer. A node can also reject bytes that are already included.
+            .onFailure { Log.w("EvmTransferTracker", "Could not rebroadcast an EVM transfer (${it.javaClass.simpleName})") }
     }
 
     private suspend fun persistOutcome(tracking: TrackedEvmTransfer, outcome: EvmTransferOutcome) {

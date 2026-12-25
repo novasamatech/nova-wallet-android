@@ -116,8 +116,13 @@ internal class RealEvmTransactionService(
         )
         SignedEvmTransaction(
             submission = submission,
+            signedBytes = signedBytes,
             broadcast = { api.broadcast(signedBytes, submission.hash) }
         )
+    }
+
+    override suspend fun rebroadcast(chainId: ChainId, signedBytes: String, hash: String) {
+        chainRegistry.getCallEthereumApiOrThrow(chainId).broadcast(signedBytes, hash)
     }
 
     override suspend fun estimateNativeSweep(chain: Chain, sender: AccountId, balance: BigInteger): EvmFee {

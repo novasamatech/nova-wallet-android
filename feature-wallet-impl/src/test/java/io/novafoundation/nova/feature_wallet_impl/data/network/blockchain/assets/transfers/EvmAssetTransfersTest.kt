@@ -40,7 +40,6 @@ import io.novafoundation.nova.runtime.ethereum.transaction.builder.RealEvmTransa
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.test_shared.any
-import io.novafoundation.nova.test_shared.eq
 import io.novafoundation.nova.test_shared.whenever
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
@@ -131,6 +130,7 @@ class EvmAssetTransfersTest(private val erc20: Boolean) {
 
     private val signed = SignedEvmTransaction(
         submission = submission,
+        signedBytes = "0x01",
         broadcast = { broadcastSigned() }
     )
 

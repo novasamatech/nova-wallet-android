@@ -37,7 +37,8 @@ internal class TrackedEvmTransfer(
     val sender: String,
     val nonce: BigInteger?,
     val submittedAt: Long,
-    val recheckStaleNonce: Boolean
+    val recheckStaleNonce: Boolean,
+    val signedBytes: String?
 )
 
 @FeatureScope
@@ -51,6 +52,7 @@ class EvmTrackingSource @Inject constructor(
         transfer: WeightedAssetTransfer,
         purpose: TransferPurpose,
         submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
+        signedBytes: String? = null,
     ): Boolean {
         require(submissionCallbacks == null || purpose == TransferPurpose.STANDARD)
         val chain = transfer.originChain
@@ -66,7 +68,8 @@ class EvmTrackingSource @Inject constructor(
                 TransferPurpose.STANDARD -> if (submissionCallbacks == null) Purpose.NORMAL else Purpose.SWAP_DEPOSIT
                 TransferPurpose.GIFT_FUNDING -> Purpose.GIFT_FUNDING
                 TransferPurpose.GIFT_SPEND -> Purpose.GIFT_SPEND
-            }
+            },
+            signedBytes = signedBytes
         )
 
         if (purpose == TransferPurpose.GIFT_SPEND) return operations.reserveEvmTransfer(tracking)
@@ -138,7 +141,8 @@ class EvmTrackingSource @Inject constructor(
                 recheckStaleNonce = when (row.purpose) {
                     Purpose.GIFT_SPEND, Purpose.SWAP_DEPOSIT -> row.nonce != null
                     Purpose.NORMAL, Purpose.GIFT_FUNDING -> false
-                }
+                },
+                signedBytes = row.signedBytes
             )
         }
     }

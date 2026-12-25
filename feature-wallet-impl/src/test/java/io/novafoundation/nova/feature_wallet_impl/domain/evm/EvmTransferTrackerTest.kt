@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_wallet_impl.domain.evm
 
 import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.verifyNoMoreInteractions
 import org.mockito.Mockito.times
 import io.novafoundation.nova.feature_wallet_impl.data.source.EvmTrackingSource
 import io.novafoundation.nova.common.utils.coroutines.RootScope
@@ -16,6 +17,7 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.connection.ChainConnection
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -270,6 +272,33 @@ class EvmTransferTrackerTest {
         assertEquals(listOf(row.hash, funding.hash, spend.hash, deposit.hash), watched)
         assertEquals(listOf(spend.hash, deposit.hash), service.staleNonceChecks)
         verifyNoInteractions(serviceDelegate)
+    }
+
+    @Test
+    fun `an unconfirmed gift claim is sent again with the same bytes and stops after its receipt`() = runTest {
+        val claim = row.copy(
+            hash = "spend",
+            purpose = EvmTransferTrackingLocal.Purpose.GIFT_SPEND,
+            signedBytes = "0x01",
+            submittedAt = System.currentTimeMillis(),
+        )
+        tracked.value = listOf(claim, row)
+        chains.value = mapOf(row.chainId to ethereum)
+        var receiptDelay = 30_000L
+        val service = RecordingTransactionService(serviceDelegate, onWatch = { delay(receiptDelay) })
+        val tracker = tracker(service, FreshEvmSubmissions(testScheduler.timeSource))
+        backgroundScope.launch { tracker.run() }
+        allowed.value = true
+        advanceTimeBy(70_000)
+        verifyNoInteractions(serviceDelegate)
+
+        receiptDelay = 120_000L
+        allowed.value = false
+        runCurrent()
+        allowed.value = true
+        advanceTimeBy(70_000)
+        verify(serviceDelegate).rebroadcast(row.chainId, "0x01", "spend")
+        verifyNoMoreInteractions(serviceDelegate)
     }
 
     private class RecordingTransactionService(
