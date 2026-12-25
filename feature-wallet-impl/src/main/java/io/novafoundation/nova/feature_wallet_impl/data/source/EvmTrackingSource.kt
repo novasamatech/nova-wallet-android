@@ -100,6 +100,10 @@ class EvmTrackingSource @Inject constructor(
         return operations.observeResolvedEvmSubmission(chainId, hash.lowercase()).first()?.outcome()
     }
 
+    internal suspend fun resolvedNonce(chainId: ChainId, hash: String): BigInteger? {
+        return operations.observeResolvedEvmSubmission(chainId, hash.lowercase()).first()?.nonce
+    }
+
     internal fun observeGiftFunding(chainId: ChainId, recipient: String): Flow<EvmTransferOutcome?> {
         return operations.observeGiftFunding(chainId, recipient).map { it?.outcome() }.distinctUntilChanged()
     }

@@ -71,8 +71,10 @@ class DepositTransferStatusSource @Inject constructor(
         if (order.signedHash != signedHash || !order.refundAddress.equals(order.signingAddress, ignoreCase = true)) return null
         val outcome = when (val resolved = walletRepository.resolvedEvmSubmission(asset.chainId, signedHash)) {
             is EvmTransferOutcome.Included -> resolved
-            // Another transaction used this nonce, so the deposit can no longer be included.
-            EvmTransferOutcome.Dropped -> return failedWhen(asset.chainId) { api -> api.depositReceipt(signedHash) == null }
+            EvmTransferOutcome.Dropped -> {
+                val nonce = walletRepository.resolvedEvmNonce(asset.chainId, signedHash) ?: return null
+                return failedWhen(asset.chainId) { api -> api.hasFinalizedReplacement(order.refundAddress, nonce, signedHash) }
+            }
             null -> return null
         }
         if (!outcome.successful) return failedWhen(asset.chainId) { api -> api.hasFinalizedRevert(signedHash) }
@@ -115,6 +117,12 @@ class DepositTransferStatusSource @Inject constructor(
         val finalized = ethGetBlockByNumber(DefaultBlockParameterName.FINALIZED, false).sendSuspend().requireRpcResult().block ?: return false
         val receipt = depositReceipt(hash) ?: return false
         return receipt.status != null && !receipt.isStatusOK && receipt.blockNumber <= finalized.number
+    }
+
+    // Until another transaction with this nonce is final, a reorganization can still include the deposit.
+    private suspend fun Web3Api.hasFinalizedReplacement(sender: String, nonce: BigInteger, hash: String): Boolean {
+        val finalized = ethGetTransactionCount(sender, DefaultBlockParameterName.FINALIZED).sendSuspend().requireRpcResult().transactionCount
+        return finalized > nonce && depositReceipt(hash) == null
     }
 
     private suspend fun Web3Api.depositReceipt(hash: String): TransactionReceipt? {

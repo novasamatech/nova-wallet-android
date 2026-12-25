@@ -40,6 +40,7 @@ import org.web3j.protocol.core.DefaultBlockParameterName
 import org.web3j.protocol.core.Request
 import org.web3j.protocol.core.Response
 import org.web3j.protocol.core.methods.response.EthBlock
+import org.web3j.protocol.core.methods.response.EthGetTransactionCount
 import org.web3j.protocol.core.methods.response.EthGetTransactionReceipt
 import org.web3j.protocol.core.methods.response.EthTransaction
 import org.web3j.protocol.core.methods.response.Log
@@ -154,9 +155,17 @@ class DepositTransferStatusSourceTest {
     }
 
     @Test
-    fun `a replaced nonce rejects the deposit only while the network has no receipt for it`() = runTest {
+    fun `a replaced nonce rejects the deposit only after its replacement is final`() = runTest {
         stubEvmOrder(Chain.Asset.Type.EvmNative)
         `when`(walletRepository.resolvedEvmSubmission("chain", signedHash)).thenReturn(EvmTransferOutcome.Dropped)
+        stubReceipt(null)
+        stubFinalizedNonce("0x5")
+        assertNull(subject.findStatus(order, signedHash))
+
+        `when`(walletRepository.resolvedEvmNonce("chain", signedHash)).thenReturn(4.toBigInteger())
+        stubFinalizedNonce("0x4")
+        assertNull(subject.findStatus(order, signedHash))
+        stubFinalizedNonce("0x5")
         stubReceipt(revertedReceipt())
         assertNull(subject.findStatus(order, signedHash))
         stubReceipt(null)
@@ -181,6 +190,11 @@ class DepositTransferStatusSourceTest {
     private fun stubReceipt(receipt: TransactionReceipt?) {
         val response = EthGetTransactionReceipt().apply { result = receipt }
         doReturn(request(CompletableFuture.completedFuture(response))).`when`(api).ethGetTransactionReceipt(signedHash)
+    }
+
+    private fun stubFinalizedNonce(count: String) {
+        val response = EthGetTransactionCount().apply { result = count }
+        doReturn(request(CompletableFuture.completedFuture(response))).`when`(api).ethGetTransactionCount(payer, DefaultBlockParameterName.FINALIZED)
     }
 
     private fun stubFinalizedBlock(height: String) {
