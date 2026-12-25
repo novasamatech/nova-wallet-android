@@ -78,13 +78,13 @@ class ExternalSwapExecutionTracker @Inject constructor(
             while (true) {
                 val interval = runCatchingCancellable {
                     val execution = orderRepository.getExecutionForTracking(key) ?: return
-                    if (execution.isFinished) return
+                    if (!execution.awaitsProviderResult) return
 
                     refreshStatus(key)
                     if (!execution.isSimulated) refreshSafely("deposit transaction") { depositReconciler.reconcile(key) }
 
                     val updated = orderRepository.getExecutionForTracking(key) ?: return
-                    if (updated.isFinished) return
+                    if (!updated.awaitsProviderResult) return
 
                     updated.pollAfterSeconds?.takeIf { it > 0 }?.seconds ?: DEFAULT_POLL_INTERVAL
                 }.getOrElse { failure ->

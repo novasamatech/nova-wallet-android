@@ -89,8 +89,8 @@ class EvmTrackingSource @Inject constructor(
         }
     }
 
-    internal suspend fun discardRejected(chainId: ChainId, hash: String, recordRejection: (suspend () -> Unit)? = null): Boolean {
-        return operations.discardRejectedEvmSubmission(chainId, hash.lowercase(), recordRejection)
+    internal suspend fun discardRejected(chainId: ChainId, hash: String): Boolean {
+        return operations.discardRejectedEvmSubmission(chainId, hash.lowercase())
     }
 
     internal suspend fun resolvedOutcome(chainId: ChainId, hash: String): EvmTransferOutcome? {

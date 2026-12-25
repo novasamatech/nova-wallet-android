@@ -90,7 +90,7 @@ class ExchangerAOrderRepository @Inject constructor(
         orderDao.unfinishedAttempts(finalProviderStates).map { OrderAttemptKey(it.metaId, OrderAttemptId.fromString(it.orderAttemptId)) }
 
     @Throws(IOException::class, IllegalArgumentException::class)
-    suspend fun refreshExecution(key: OrderAttemptKey) = refreshStatus(key) { !it.isFinished }
+    suspend fun refreshExecution(key: OrderAttemptKey) = refreshStatus(key, ExternalSwapExecution::awaitsProviderResult)
 
     @Throws(IOException::class, IllegalArgumentException::class)
     suspend fun refreshMissingResult(key: OrderAttemptKey) = refreshStatus(key, ExternalSwapExecution::hasIncompleteResult)
@@ -115,7 +115,7 @@ class ExchangerAOrderRepository @Inject constructor(
             if (status == current.status) return@runInTransaction
 
             orderDao.saveStatus(status)
-            if (!currentExecution.isFinished && status.state == State.COMPLETED && !currentExecution.isSimulated) {
+            if (currentExecution.awaitsProviderResult && status.state == State.COMPLETED && !currentExecution.isSimulated) {
                 showReceivedAssetUseCase.onOwnFundsReceivedByWallet(key.metaAccountId, currentExecution.receiveAsset)
             }
         }

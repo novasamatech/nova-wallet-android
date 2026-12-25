@@ -66,8 +66,12 @@ class DepositTransferStatusSource @Inject constructor(
 
     private suspend fun evmStatus(order: ExternalSwapExecution, asset: Chain.Asset, destination: String, signedHash: String): Operation.Status? {
         if (order.signedHash != signedHash || !order.refundAddress.equals(order.signingAddress, ignoreCase = true)) return null
-        val outcome = walletRepository.resolvedEvmSubmission(asset.chainId, signedHash)
-        if (outcome !is EvmTransferOutcome.Included) return null
+        val outcome = when (val resolved = walletRepository.resolvedEvmSubmission(asset.chainId, signedHash)) {
+            is EvmTransferOutcome.Included -> resolved
+            // Another transaction used this nonce, so the deposit can no longer be included.
+            EvmTransferOutcome.Dropped -> return Operation.Status.FAILED
+            null -> return null
+        }
         val blockHash = outcome.blockHash?.takeIf(String::isNotBlank) ?: return null
         if (!outcome.successful) return Operation.Status.FAILED
 

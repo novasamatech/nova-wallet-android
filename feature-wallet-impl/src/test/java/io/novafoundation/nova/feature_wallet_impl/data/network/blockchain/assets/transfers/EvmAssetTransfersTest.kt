@@ -25,7 +25,6 @@ import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.A
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.TransactionExecution
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.WeightedAssetTransfer
-import io.novafoundation.nova.feature_wallet_api.domain.EvmSubmissionCallbacks
 import io.novafoundation.nova.feature_wallet_api.domain.TransferSubmissionMode
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.feature_wallet_api.domain.model.OriginFee
@@ -52,6 +51,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.verifyNoMoreInteractions
@@ -244,35 +244,18 @@ class EvmAssetTransfersTest(private val erc20: Boolean) {
     }
 
     @Test
-    fun `a definitive rejection updates the order in the same transaction as releasing the hash`() = runBlocking {
+    fun `a node rejection never releases a recorded deposit`() = runBlocking<Unit> {
         val sendUseCase = depositSender()
-        val rejection = EvmSubmissionException.Rejected(submission.hash, IllegalStateException("invalid sender"))
         broadcastSigned = {
             steps += "broadcast"
-            throw rejection
+            throw EvmSubmissionException.Rejected(submission.hash, IllegalStateException("invalid sender"))
         }
-        val callbacks = object : EvmSubmissionCallbacks {
-            override suspend fun onBeforeBroadcast(submission: ExtrinsicSubmission) {
-                steps += "order"
-            }
-
-            override suspend fun onRejected(submission: ExtrinsicSubmission.Evm) {
-                assertSame(this@EvmAssetTransfersTest.submission, submission)
-                steps += "rejected"
-            }
-        }
-        val mode = TransferSubmissionMode.RecordedBeforeBroadcast(callbacks)
-        whenever(operations.discardRejectedEvmSubmission(eq(chain.id), eq(submission.hash), any())).thenAnswer { invocation ->
-            steps += "release"
-            val recordRejection = invocation.getArgument<suspend () -> Unit>(2)
-            runBlocking { recordRejection() }
-            steps += "commit"
-            true
-        }
+        val mode = TransferSubmissionMode.RecordedBeforeBroadcast { steps += "order" }
 
         val result = sendUseCase.performOnChainTransfer(transfer, fee, this, mode)
-        assertTrue(result.exceptionOrNull() is EvmSubmissionException.Rejected)
-        assertEquals(listOf("reserve", "order", "commit", "broadcast", "release", "rejected", "commit"), steps)
+        assertTrue(result.exceptionOrNull() is EvmSubmissionException.Pending)
+        assertEquals(listOf("reserve", "order", "commit", "broadcast"), steps)
+        verify(operations, never()).discardRejectedEvmSubmission(any(), any())
     }
 
     @Test

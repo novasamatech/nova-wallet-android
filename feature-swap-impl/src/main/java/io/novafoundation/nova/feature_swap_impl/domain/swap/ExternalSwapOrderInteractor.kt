@@ -219,7 +219,6 @@ class ExternalSwapOrderInteractor @Inject constructor(
                 depositAddress = depositAddress,
                 amount = quote.planksIn,
                 fee = fee,
-                onDepositRejected = { hash -> orderRepository.rejectDeposit(key, hash) },
             ) { signedHash ->
                 currentCoroutineContext().ensureActive()
                 require(signedHash.isNotBlank())

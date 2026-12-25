@@ -129,18 +129,18 @@ class DepositTransferStatusSourceTest {
     }
 
     @Test
-    fun `missing dropped and incomplete EVM outcomes cannot reject a deposit but an included revert can`() = runTest {
+    fun `missing and incomplete EVM outcomes cannot reject a deposit but a replaced nonce or an included revert can`() = runTest {
         stubEvmOrder(Chain.Asset.Type.EvmErc20(contractAddress = contract))
         `when`(walletRepository.resolvedEvmSubmission("chain", signedHash)).thenReturn(
             null,
-            EvmTransferOutcome.Dropped,
             included.copy(successful = false, blockHash = null),
+            EvmTransferOutcome.Dropped,
             included.copy(successful = false)
         )
         `when`(order.depositState).thenReturn(ExternalSwapExecution.DepositState.Submitted)
 
-        repeat(3) { assertNull(subject.findStatus(order, signedHash)) }
-        assertEquals(Operation.Status.FAILED, subject.findStatus(order, signedHash))
+        repeat(2) { assertNull(subject.findStatus(order, signedHash)) }
+        repeat(2) { assertEquals(Operation.Status.FAILED, subject.findStatus(order, signedHash)) }
         verifyNoInteractions(api, blockApi, rpcCalls, history)
     }
 

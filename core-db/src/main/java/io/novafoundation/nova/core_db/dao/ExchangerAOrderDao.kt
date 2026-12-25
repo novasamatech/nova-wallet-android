@@ -53,8 +53,7 @@ abstract class ExchangerAOrderDao {
     @Query(
         """SELECT o.metaId, o.orderAttemptId FROM exchanger_a_orders AS o
             LEFT JOIN exchanger_a_order_statuses AS s ON o.created_orderId = s.orderId
-            WHERE o.created_orderId IS NOT NULL AND (s.state IS NULL OR s.state NOT IN (:finalStates))
-            AND (o.submission_state IS NULL OR o.submission_state != 'REJECTED')"""
+            WHERE o.created_orderId IS NOT NULL AND (s.state IS NULL OR s.state NOT IN (:finalStates))"""
     )
     abstract suspend fun unfinishedAttempts(finalStates: List<ExchangerAOrderStatusLocal.State>): List<AttemptId>
 

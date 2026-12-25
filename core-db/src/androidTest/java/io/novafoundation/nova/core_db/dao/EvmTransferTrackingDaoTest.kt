@@ -73,28 +73,6 @@ class EvmTransferTrackingDaoTest : DaoTest<OperationDao>(AppDatabase::operationD
         assertEquals(deposit.hash, signed?.transactionHash)
         assertEquals(deposit, dao.observePendingEvmTransfers().first().single())
         assertEquals(PENDING, history().base.status)
-
-        val recordRejection: suspend () -> Unit = {
-            orders.reconcileSubmission(owner, order.orderAttemptId, deposit.hash, listOf(Submission.State.BROADCASTING), Submission.State.REJECTED)
-        }
-        val rejectionFailure = runCatching {
-            dao.discardRejectedEvmSubmission(
-                chainId = deposit.chainId,
-                hash = deposit.hash,
-            ) {
-                recordRejection()
-                error("Abort rejection")
-            }
-        }.exceptionOrNull()
-        assertEquals("Abort rejection", rejectionFailure?.message)
-        assertEquals(signed, orders.find(owner, order.orderAttemptId)?.submission)
-        assertEquals(deposit, dao.observePendingEvmTransfers().first().single())
-        assertEquals(PENDING, history().base.status)
-
-        assertTrue(dao.discardRejectedEvmSubmission(deposit.chainId, deposit.hash, recordRejection))
-        assertEquals(Submission.State.REJECTED, orders.find(owner, order.orderAttemptId)?.submission?.state)
-        assertTrue(dao.observePendingEvmTransfers().first().isEmpty())
-        assertTrue(dao.observe("sender", deposit.chainId, 0).first().isEmpty())
     }
 
     @Test
@@ -110,8 +88,6 @@ class EvmTransferTrackingDaoTest : DaoTest<OperationDao>(AppDatabase::operationD
         val page = dao.reconcileIndexedPage(deposit.chainId, listOf(deposit.hash), mapOf(deposit.hash to BigInteger.TEN))
         assertTrue(page.isEmpty())
         assertEquals(deposit, dao.observePendingEvmTransfers().first().single())
-        val reject: suspend () -> Unit = { error("An indexed transfer requires reconciliation") }
-        assertFalse(dao.discardRejectedEvmSubmission(deposit.chainId, deposit.hash, reject))
 
         dao.resolveEvmTransfer(deposit.chainId, deposit.hash, FAILED, BigInteger.ONE, "block", 42.toBigInteger())
         val receipt = dao.observeResolvedEvmSubmission(deposit.chainId, deposit.hash).first()

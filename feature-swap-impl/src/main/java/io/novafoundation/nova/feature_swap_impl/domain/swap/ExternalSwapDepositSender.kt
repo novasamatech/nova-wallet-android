@@ -2,9 +2,9 @@ package io.novafoundation.nova.feature_swap_impl.domain.swap
 
 import io.novafoundation.nova.runtime.ethereum.EvmRpcException
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.usesEvmTransfers
-import io.novafoundation.nova.feature_wallet_api.domain.EvmSubmissionCallbacks
 import io.novafoundation.nova.common.base.errors.SigningCancelledException
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency.Asset.Companion.toFeePaymentCurrency
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
@@ -46,7 +46,6 @@ class ExternalSwapDepositSender @Inject constructor(
         depositAddress: String,
         amount: Balance,
         fee: SubmissionFee,
-        onDepositRejected: suspend (String) -> Unit,
         beforeBroadcast: suspend (String) -> Unit,
     ): String = coroutineScope {
         require(asset.chainId == chain.id && fee.asset.chainId == chain.id)
@@ -72,17 +71,13 @@ class ExternalSwapDepositSender @Inject constructor(
             check(depositValidation.canSubmit(transfer, fee)) { "The EVM deposit requires another review" }
         }
 
-        val callbacks = object : EvmSubmissionCallbacks {
+        val callbacks = object : ExtrinsicSubmissionCallbacks {
 
             override suspend fun onBeforeBroadcast(submission: ExtrinsicSubmission) {
                 if (!submission.callExecutionType.isImmediate()) throw DelayedSwapDepositException()
                 check(evm == (submission is ExtrinsicSubmission.Evm))
                 check(submission.submissionOrigin == fee.submissionOrigin) { "The signing account has changed since Review" }
                 beforeBroadcast(submission.hash)
-            }
-
-            override suspend fun onRejected(submission: ExtrinsicSubmission.Evm) {
-                onDepositRejected(submission.hash)
             }
         }
         val submission = sendUseCase.performOnChainTransfer(

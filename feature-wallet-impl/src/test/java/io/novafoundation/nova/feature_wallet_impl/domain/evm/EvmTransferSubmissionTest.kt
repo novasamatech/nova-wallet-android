@@ -9,7 +9,6 @@ import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmis
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.SignedEvmTransaction
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.WeightedAssetTransfer
-import io.novafoundation.nova.feature_wallet_api.domain.EvmSubmissionCallbacks
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.test_shared.any
@@ -71,8 +70,8 @@ class EvmTransferSubmissionTest {
 
     @Test
     fun `a second order cannot reuse a pending hash during broadcast or after restart`() = runTest {
-        val firstOrder = mock(EvmSubmissionCallbacks::class.java)
-        val secondOrder = mock(EvmSubmissionCallbacks::class.java)
+        val firstOrder = mock(ExtrinsicSubmissionCallbacks::class.java)
+        val secondOrder = mock(ExtrinsicSubmissionCallbacks::class.java)
         whenever(tracking.reserve(submission, transfer, TransferPurpose.STANDARD, firstOrder)).thenReturn(true)
         whenever(tracking.reserve(submission, transfer, TransferPurpose.STANDARD, secondOrder)).thenReturn(false)
         val fresh = FreshEvmSubmissions(testScheduler.timeSource)
@@ -97,7 +96,7 @@ class EvmTransferSubmissionTest {
         assertTrue(duplicate.exceptionOrNull() is IllegalStateException)
         assertEquals(1, broadcasts)
         verifyNoInteractions(secondOrder)
-        verify(tracking, never()).discardRejected(any(), any(), any())
+        verify(tracking, never()).discardRejected(any(), any())
     }
 
     @Test
@@ -114,20 +113,33 @@ class EvmTransferSubmissionTest {
     }
 
     @Test
-    fun `failure to persist a definitive rejection keeps the deposit pending`() = runTest {
-        val callbacks = mock(EvmSubmissionCallbacks::class.java)
-        val storageFailure = IllegalStateException("database unavailable")
+    fun `a node rejection keeps the deposit tracked because its hash can still be included`() = runTest {
+        val callbacks = mock(ExtrinsicSubmissionCallbacks::class.java)
         whenever(tracking.reserve(submission, transfer, TransferPurpose.STANDARD, callbacks)).thenReturn(true)
-        whenever(tracking.discardRejected(eq(ethereum.id), eq(hash), any())).thenThrow(storageFailure)
         val fresh = FreshEvmSubmissions(testScheduler.timeSource)
         val subject = subject(fresh)
-        val signed = signedTransaction { throw EvmSubmissionException.Rejected(hash, IllegalArgumentException()) }
+        val rejection = EvmSubmissionException.Rejected(hash, IllegalArgumentException())
+        val signed = signedTransaction { throw rejection }
 
         val result = subject.submit(signed, transfer, TransferPurpose.STANDARD, callbacks)
         val pending = result.exceptionOrNull() as EvmSubmissionException.Pending
         assertEquals(hash, pending.hash)
-        assertEquals(storageFailure, pending.cause)
+        assertEquals(rejection, pending.cause)
         assertEquals(setOf(EvmTransferKey(chainId = ethereum.id, hash = hash)), fresh.backgroundKeys().first())
+        verify(tracking, never()).discardRejected(any(), any())
+    }
+
+    @Test
+    fun `failure to discard a rejected transfer keeps it pending`() = runTest {
+        val storageFailure = IllegalStateException("database unavailable")
+        whenever(tracking.reserve(submission, transfer, TransferPurpose.STANDARD)).thenReturn(true)
+        whenever(tracking.discardRejected(ethereum.id, hash)).thenThrow(storageFailure)
+        val fresh = FreshEvmSubmissions(testScheduler.timeSource)
+        val subject = subject(fresh)
+        val signed = signedTransaction { throw EvmSubmissionException.Rejected(hash, IllegalArgumentException()) }
+
+        val pending = subject.submit(signed, transfer, TransferPurpose.STANDARD).exceptionOrNull() as EvmSubmissionException.Pending
+        assertEquals(storageFailure, pending.cause)
     }
 
     @Test

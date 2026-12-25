@@ -68,6 +68,7 @@ internal fun ExchangerAOrderWithStatus.toExecution(): ExternalSwapExecution? {
         updatedAt = if (executionStatus == Status.DEPOSIT_FAILED) null else status?.updatedAt?.let(::Date),
         signingAddress = order.reviewedDeposit?.signingAddress,
         depositState = depositState(),
+        isClosedByProvider = providerState in finalProviderStates,
     )
 }
 
@@ -80,11 +81,16 @@ internal fun mapExternalSwapExecutionStatus(
     val depositBlocked = blockReason != null && submission == null && depositClosed != true &&
         (providerState == null || providerState == State.AWAITING_DEPOSIT || providerState == State.UNKNOWN)
     return when {
-        submission == Submission.State.REJECTED -> Status.DEPOSIT_FAILED
+        isDepositRejected(submission, providerState, depositClosed) -> Status.DEPOSIT_FAILED
         depositBlocked -> Status.DEPOSIT_BLOCKED
         providerState != null -> providerState.toExecutionStatus()
         else -> Status.AWAITING_DEPOSIT
     }
+}
+
+/** The provider can still receive a deposit that looked rejected locally. An expired order did not get one. */
+private fun isDepositRejected(submission: Submission.State?, providerState: State?, depositClosed: Boolean?): Boolean {
+    return submission == Submission.State.REJECTED && (depositClosed != true || providerState == State.EXPIRED)
 }
 
 private fun ExchangerAOrderWithStatus.depositState(): DepositState {
@@ -92,6 +98,7 @@ private fun ExchangerAOrderWithStatus.depositState(): DepositState {
     val created = order.created
     if (created != null && isSimulatedOrderId(created.orderId)) return DepositState.Simulated
     val provider = status
+    if (isDepositRejected(submission?.state, provider?.state, provider?.depositClosed)) return DepositState.Rejected
     if (provider?.depositClosed == true) {
         // A later unknown status retains the deposit already acknowledged by the provider.
         return when (provider.state) {

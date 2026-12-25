@@ -177,12 +177,9 @@ abstract class OperationDao {
     protected abstract suspend fun discardPendingEvmTracking(chainId: String, hash: String): Int
 
     @Transaction
-    open suspend fun discardRejectedEvmSubmission(chainId: String, hash: String, recordRejection: (suspend () -> Unit)? = null): Boolean {
-        if (recordRejection != null && indexedSuccessfulTransfer(chainId, hash) != null) return false
+    open suspend fun discardRejectedEvmSubmission(chainId: String, hash: String): Boolean {
         discardPendingEvmDraft(chainId, hash)
-        if (discardPendingEvmTracking(chainId, hash) != 1) return false
-        recordRejection?.invoke()
-        return true
+        return discardPendingEvmTracking(chainId, hash) == 1
     }
 
     @Query(

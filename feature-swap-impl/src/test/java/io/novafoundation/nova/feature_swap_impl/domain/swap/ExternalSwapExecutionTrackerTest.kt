@@ -500,6 +500,7 @@ class ExternalSwapExecutionTrackerTest {
     private suspend fun stubActive(key: OrderAttemptKey, pollAfterSeconds: Int?): MutableStateFlow<ExternalSwapExecution?> {
         val execution = mock(ExternalSwapExecution::class.java)
         whenever(execution.isFinished).thenReturn(false)
+        whenever(execution.awaitsProviderResult).thenReturn(true)
         whenever(execution.pollAfterSeconds).thenReturn(pollAfterSeconds)
         val statuses = MutableStateFlow<ExternalSwapExecution?>(execution)
         whenever(orderRepository.getExecutionForTracking(key)).thenAnswer { statuses.value }

@@ -4,7 +4,6 @@ import android.util.Log
 import io.novafoundation.nova.common.utils.LOG_TAG
 import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
-import io.novafoundation.nova.feature_wallet_api.domain.EvmSubmissionCallbacks
 import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import io.novafoundation.nova.feature_wallet_impl.data.source.EvmTrackingSource
 import io.novafoundation.nova.common.di.scope.FeatureScope
@@ -97,28 +96,20 @@ class EvmTransferSubmission @Inject constructor(
 
         return when (val failure = broadcast.exceptionOrNull()) {
             null, is EvmSubmissionException.Pending -> broadcast
-            is EvmSubmissionException.Rejected -> handleRejection(key, signed.submission, submissionCallbacks, failure)
+            is EvmSubmissionException.Rejected -> {
+                // Only the receipt, a replaced nonce or the provider can settle a deposit. A node error text cannot.
+                if (submissionCallbacks == null) handleRejection(key, failure) else Result.failure(EvmSubmissionException.Pending(key.hash, failure))
+            }
             else -> Result.failure(EvmSubmissionException.Pending(key.hash, failure))
         }
     }
 
     private suspend fun handleRejection(
         key: EvmTransferKey,
-        submission: ExtrinsicSubmission.Evm,
-        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
         rejection: EvmSubmissionException.Rejected,
     ): Result<Unit> {
         val discarded = runCatchingCancellable {
-            if (submissionCallbacks is EvmSubmissionCallbacks) {
-                tracking.discardRejected(
-                    chainId = key.chainId,
-                    hash = key.hash,
-                ) {
-                    submissionCallbacks.onRejected(submission)
-                }
-            } else {
-                tracking.discardRejected(key.chainId, key.hash)
-            }
+            tracking.discardRejected(key.chainId, key.hash)
         }.getOrElse { failure ->
             Log.w(LOG_TAG, "Could not persist the EVM rejection (${failure.javaClass.simpleName})")
             return Result.failure(EvmSubmissionException.Pending(key.hash, failure))

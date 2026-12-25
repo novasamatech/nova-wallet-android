@@ -3,7 +3,6 @@ package io.novafoundation.nova.feature_swap_impl.domain.swap
 import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.test_shared.any
-import io.novafoundation.nova.feature_wallet_api.domain.EvmSubmissionCallbacks
 import io.novafoundation.nova.common.utils.Precision
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
@@ -112,7 +111,7 @@ class ExternalSwapDepositSenderTest {
     }
 
     @Test
-    fun `EVM rejection refers to the exact deposit journaled before broadcast and validation failures never sign`() = runTest {
+    fun `EVM deposit is journaled before broadcast and validation failures never sign`() = runTest {
         setUpAccounts()
         val signerId = ByteArray(20) { 1 }
         val senderOrigin = SubmissionOrigin.singleOrigin(signerId)
@@ -129,7 +128,6 @@ class ExternalSwapDepositSenderTest {
         val signed = ExtrinsicSubmission.Evm(receipt.hash, senderOrigin, receipt.submissionHierarchy, BigInteger.ONE)
         sendUseCase.submission = signed
         val recorded = mutableListOf<String>()
-        val rejected = mutableListOf<String>()
         suspend fun send() = sender.submit(
             wallet = wallet,
             chain = chain,
@@ -137,7 +135,6 @@ class ExternalSwapDepositSenderTest {
             depositAddress = recipient,
             amount = amount,
             fee = reviewed,
-            onDepositRejected = { rejected += it },
             beforeBroadcast = {
                 assertFalse(sendUseCase.broadcast)
                 recorded += it
@@ -153,8 +150,6 @@ class ExternalSwapDepositSenderTest {
         assertEquals(recipient, sendUseCase.transfer.recipient)
         assertEquals(amount, sendUseCase.transfer.amountPlanks)
         assertEquals(listOf(signed.hash), recorded)
-        sendUseCase.evmCallbacks.onRejected(signed)
-        assertEquals(recorded, rejected)
     }
 
     private suspend fun submit(recipient: String, record: suspend (String) -> Unit) = sender.submit(
@@ -164,7 +159,6 @@ class ExternalSwapDepositSenderTest {
         depositAddress = recipient,
         amount = amount,
         fee = fee,
-        onDepositRejected = { error("Unexpected rejection") },
         beforeBroadcast = record,
     )
 
@@ -183,7 +177,6 @@ class ExternalSwapDepositSenderTest {
 
     private class RecordingSendUseCase(var submission: ExtrinsicSubmission) : SendUseCase {
         lateinit var transfer: WeightedAssetTransfer
-        lateinit var evmCallbacks: EvmSubmissionCallbacks
         var broadcast = false
 
         override suspend fun performOnChainTransfer(
@@ -194,7 +187,6 @@ class ExternalSwapDepositSenderTest {
         ): Result<ExtrinsicSubmission> {
             this.transfer = transfer
             require(submissionMode is TransferSubmissionMode.RecordedBeforeBroadcast)
-            if (submission is ExtrinsicSubmission.Evm) evmCallbacks = submissionMode.callbacks as EvmSubmissionCallbacks
             submissionMode.callbacks.onBeforeBroadcast(submission)
             broadcast = true
             return Result.success(submission)

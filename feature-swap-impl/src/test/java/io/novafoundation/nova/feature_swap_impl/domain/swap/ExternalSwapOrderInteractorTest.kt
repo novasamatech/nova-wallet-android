@@ -1096,6 +1096,42 @@ class ExternalSwapOrderInteractorTest {
     }
 
     @Test
+    fun `a rejected deposit is followed until the provider closes the order`() = runTest {
+        setup()
+        subject.confirm(quote())
+        val key = OrderAttemptKey(WALLET, REVIEW)
+        val saved = requireNotNull(orderDao.find(WALLET, REVIEW.value))
+        orderDao.update(saved.copy(submission = saved.submission?.copy(state = Submission.State.REJECTED)))
+        val rejected = requireNotNull(orderRepository.getExecution(key))
+        assertEquals(ExternalSwapExecution.Status.DEPOSIT_FAILED, rejected.status)
+        assertTrue(rejected.awaitsProviderResult)
+        assertEquals(listOf(key), orderRepository.unfinishedOrderKeys())
+
+        status = statusResponse(state = "completed", depositHash = TX_HASH, actualReceiveAmount = "0.118")
+        orderRepository.refreshExecution(key)
+        val completed = requireNotNull(orderRepository.getExecution(key))
+        assertEquals(ExternalSwapExecution.Status.COMPLETED, completed.status)
+        assertFalse(completed.awaitsProviderResult)
+        verify(showReceivedAssetUseCase).onOwnFundsReceivedByWallet(WALLET, receive.fullId)
+    }
+
+    @Test
+    fun `a rejected deposit stays failed when its order expires`() = runTest {
+        setup()
+        subject.confirm(quote())
+        val key = OrderAttemptKey(WALLET, REVIEW)
+        val saved = requireNotNull(orderDao.find(WALLET, REVIEW.value))
+        orderDao.update(saved.copy(submission = saved.submission?.copy(state = Submission.State.REJECTED)))
+
+        status = statusResponse(state = "expired")
+        orderRepository.refreshExecution(key)
+        val expired = requireNotNull(orderRepository.getExecution(key))
+        assertEquals(ExternalSwapExecution.Status.DEPOSIT_FAILED, expired.status)
+        assertEquals(ExternalSwapExecution.DepositState.Rejected, expired.depositState)
+        assertFalse(expired.awaitsProviderResult)
+    }
+
+    @Test
     fun `a confirmation reconciled before a lost node response returns the confirmed deposit state`() = runTest {
         setup()
         broadcast = { beforeBroadcast ->
@@ -1375,9 +1411,9 @@ class ExternalSwapOrderInteractorTest {
             val fee = invocation.getArgument<SubmissionFee>(5)
             assertEquals(submissionFee.asset, fee.asset)
             assertEquals(submissionFee.amount, fee.amount)
-            val beforeBroadcast = invocation.getArgument<suspend (String) -> Unit>(7)
+            val beforeBroadcast = invocation.getArgument<suspend (String) -> Unit>(6)
             runBlocking { broadcast(beforeBroadcast) }
-        }.`when`(depositSender).submit(any(), any(), any(), any(), any(), any(), any(), any())
+        }.`when`(depositSender).submit(any(), any(), any(), any(), any(), any(), any())
     }
 
     private fun statusResponse(
@@ -1553,8 +1589,7 @@ class ExternalSwapOrderInteractorTest {
         }
 
         override suspend fun unfinishedAttempts(finalStates: List<State>): List<AttemptId> = rows.values.mapNotNull { it.value }.filter {
-            it.created != null && statuses.value[it.created?.orderId]?.state !in finalStates &&
-                it.submission?.state != ExchangerAOrderLocal.Submission.State.REJECTED
+            it.created != null && statuses.value[it.created?.orderId]?.state !in finalStates
         }.map { AttemptId(it.metaId, it.orderAttemptId) }
 
         override suspend fun saveStatus(status: ExchangerAOrderStatusLocal) {

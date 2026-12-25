@@ -28,6 +28,7 @@ data class ExternalSwapExecution(
     val updatedAt: Date?,
     val signingAddress: String? = null,
     val depositState: DepositState,
+    val isClosedByProvider: Boolean = false,
 ) {
 
     sealed interface DepositState {
@@ -84,6 +85,10 @@ data class ExternalSwapExecution(
             Status.COMPLETED, Status.REFUNDED, Status.FAILED, Status.EXPIRED, Status.DEPOSIT_FAILED -> true
             Status.AWAITING_DEPOSIT, Status.CONFIRMING, Status.EXCHANGING, Status.ON_HOLD, Status.UNKNOWN, Status.DEPOSIT_BLOCKED -> false
         }
+
+    // A deposit that looks failed can still reach the provider, so its order is followed until the provider closes it.
+    val awaitsProviderResult: Boolean
+        get() = !isFinished || (status == Status.DEPOSIT_FAILED && depositState == DepositState.Rejected && !isClosedByProvider)
 }
 
 fun ExternalSwapExecution.toHistoryStatus(): SwapHistoryRecord.Status = status.toHistoryStatus()
