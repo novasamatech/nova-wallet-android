@@ -36,8 +36,8 @@ class SwapAssetsView @JvmOverloads constructor(
     }
 
     /**
-     * Arrow shared by all swap screens. Its circle is cut out of the cards, so it always matches the screen background,
-     * which is a gradient that stays in place while the cards scroll.
+     * Arrow shared by all swap screens. Its circle is cut out of the cards, so it matches any screen background,
+     * including a gradient that stays in place while the cards scroll.
      * Screens that reuse this view for other operations keep the default arrow.
      */
     fun applySwapArrowStyle() {
