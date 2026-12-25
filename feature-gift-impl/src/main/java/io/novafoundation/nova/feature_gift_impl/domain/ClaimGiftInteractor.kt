@@ -36,6 +36,7 @@ import io.novafoundation.nova.feature_wallet_api.domain.model.OriginFee
 import io.novafoundation.nova.feature_wallet_api.domain.model.amountFromPlanks
 import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import io.novafoundation.nova.feature_gift_impl.domain.models.forGiftSpend
+import io.novafoundation.nova.feature_gift_impl.domain.models.forGiftSpendQuote
 import io.novafoundation.nova.runtime.ext.accountIdOf
 import io.novafoundation.nova.runtime.ext.accountIdOrNull
 import io.novafoundation.nova.runtime.ext.addressOf
@@ -172,7 +173,7 @@ class RealClaimGiftInteractor(
             .transfers
             .calculateFee(transferModel, coroutineScope)
 
-        val claimFee = calculatedFee.forGiftSpend(claimableGift.chainAsset)
+        val claimFee = calculatedFee.forGiftSpendQuote(claimableGift.chainAsset)
 
         return GiftAmountWithFee(amount = accountBalance - claimFee.decimalAmount, fee = claimFee)
     }

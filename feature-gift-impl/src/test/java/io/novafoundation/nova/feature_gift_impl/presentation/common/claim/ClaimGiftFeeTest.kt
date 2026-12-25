@@ -15,6 +15,7 @@ import io.novafoundation.nova.feature_gift_impl.domain.models.GiftAmountWithFee
 import io.novafoundation.nova.feature_gift_impl.domain.models.withGiftClaimBuffer
 import io.novafoundation.nova.feature_gift_impl.domain.models.GiftFee
 import io.novafoundation.nova.feature_gift_impl.domain.models.forGiftSpend
+import io.novafoundation.nova.feature_gift_impl.domain.models.forGiftSpendQuote
 import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import kotlinx.coroutines.CoroutineScope
@@ -61,9 +62,24 @@ class ClaimGiftFeeTest {
     }
 
     @Test
+    fun `the claim quote survives two blocks of base fee growth and stays within the funded fee`() {
+        `when`(asset.type).thenReturn(Chain.Asset.Type.EvmNative)
+        `when`(asset.chainId).thenReturn("ethereum")
+        val quoted = fee.forGiftSpendQuote(asset) as EvmFee
+        val base = fee.gasPricing.expectedFeePerGas
+
+        val twoBlocksLater = fee.copy(gasPricing = GasPricing.Legacy(base * 126.toBigInteger() / 100.toBigInteger()))
+        val muchLater = fee.copy(gasPricing = GasPricing.Legacy(base * 131.toBigInteger() / 100.toBigInteger()))
+        assertTrue(quoted.covers(twoBlocksLater))
+        assertFalse(quoted.covers(muchLater))
+        assertTrue(quoted.amount < fee.withGiftClaimBuffer().amount)
+    }
+
+    @Test
     fun `ERC20 transfers preserve the selected fee model`() {
         `when`(asset.type).thenReturn(Chain.Asset.Type.EvmErc20("0x01"))
         assertEquals(fee, fee.forGiftSpend(asset))
+        assertEquals(fee, fee.forGiftSpendQuote(asset))
     }
 
     @Test

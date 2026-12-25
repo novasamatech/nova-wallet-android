@@ -10,6 +10,11 @@ import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import java.math.BigInteger
 
+private val ONE_HUNDRED_PERCENT = 100.toBigInteger()
+
+// The Ethereum base fee grows by at most 12.5% per block. This covers two such blocks and stays below the funded claim fee.
+private val GIFT_SPEND_QUOTE_PERCENT = 130.toBigInteger()
+
 data class GiftFee(
     val createGiftFee: SubmissionFee,
     val claimGiftFee: FeeBase,
@@ -52,4 +57,13 @@ internal fun SubmissionFee.forGiftSpend(asset: Chain.Asset): SubmissionFee {
 
     // A native sweep reserves exactly the quoted price per gas, so a lower base fee cannot leave a refund on the gift account.
     return copy(gasPricing = GasPricing.Legacy(gasPricing.expectedFeePerGas))
+}
+
+/** The gas price can rise between showing the claim and signing it. The sweep pays exactly the price that was shown. */
+internal fun SubmissionFee.forGiftSpendQuote(asset: Chain.Asset): SubmissionFee {
+    val fee = forGiftSpend(asset)
+    if (fee !is EvmFee || asset.type != Chain.Asset.Type.EvmNative) return fee
+
+    val gasPrice = fee.gasPricing.maxFeePerGas * GIFT_SPEND_QUOTE_PERCENT / ONE_HUNDRED_PERCENT
+    return fee.copy(gasPricing = GasPricing.Legacy(gasPrice))
 }
