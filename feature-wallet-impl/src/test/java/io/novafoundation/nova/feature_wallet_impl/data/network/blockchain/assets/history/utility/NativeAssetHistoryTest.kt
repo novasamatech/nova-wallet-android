@@ -93,13 +93,6 @@ class NativeAssetHistoryTest {
 
     @Test
     fun `custom fee and refund exchanges are excluded from the actual swap amounts`() {
-        fun event(pallet: String, name: String, amounts: List<Any?>): GenericEvent.Instance {
-            val module = mock(Module::class.java)
-            whenever(module.name).thenReturn(pallet)
-            val event = Event(name = name, index = 0 to 0, arguments = emptyList(), documentation = emptyList())
-            return GenericEvent.Instance(module = module, event = event, arguments = amounts)
-        }
-
         fun swap(input: Int, output: Int) = event(
             Modules.ASSET_CONVERSION,
             "SwapExecuted",
@@ -114,7 +107,20 @@ class NativeAssetHistoryTest {
         assertEquals(expected, listOf(trade).assetConversionSwapAmounts())
         assertEquals(expected, listOf(fee, trade, payment).assetConversionSwapAmounts())
         assertEquals(expected, listOf(fee, trade, refund, payment).assetConversionSwapAmounts())
-        assertEquals(null, listOf(fee, payment).assetConversionSwapAmounts())
+        assertEquals(null, listOf(payment).assetConversionSwapAmounts())
+    }
+
+    @Test
+    fun `trade is found when the runtime reports fee exchanges as credit swaps`() {
+        val trade = event(Modules.ASSET_CONVERSION, "SwapExecuted", listOf(origin, recipient, 420.toBigInteger(), 77.toBigInteger()))
+        val feeExchange = event(Modules.ASSET_CONVERSION, "SwapCreditExecuted", listOf(4.toBigInteger(), 2.toBigInteger(), emptyList<Any?>()))
+        val payment = event(Modules.ASSET_TX_PAYMENT, "AssetTxFeePaid", emptyList())
+        val expected = 420.toBigInteger() to 77.toBigInteger()
+
+        assertEquals(expected, listOf(feeExchange, trade, payment).assetConversionSwapAmounts())
+        assertEquals(expected, listOf(feeExchange, trade, feeExchange, payment).assetConversionSwapAmounts())
+        assertEquals(null, listOf(feeExchange, payment).assetConversionSwapAmounts())
+        assertEquals(null, listOf(feeExchange, trade, trade, payment).assetConversionSwapAmounts())
     }
 
     @Test
@@ -175,6 +181,13 @@ class NativeAssetHistoryTest {
         val transferEvent = GenericEvent.Instance(balances, event, listOf(origin, recipient, transferredAmount))
         val transfer = extract("transfer_keep_alive", success = true, events = listOf(transferEvent)) as RealtimeHistoryUpdate.Type.Transfer
         assertEquals(transferredAmount, transfer.amountInPlanks)
+    }
+
+    private fun event(pallet: String, name: String, arguments: List<Any?>): GenericEvent.Instance {
+        val module = mock(Module::class.java)
+        whenever(module.name).thenReturn(pallet)
+        val event = Event(name = name, index = 0 to 0, arguments = emptyList(), documentation = emptyList())
+        return GenericEvent.Instance(module = module, event = event, arguments = arguments)
     }
 
     private suspend fun extract(
