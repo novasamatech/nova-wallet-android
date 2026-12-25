@@ -118,7 +118,7 @@ object OnNewPageStateProvider : TransactionStateMachine.StateProvider<Action.New
         val indexedTransfers = page.mapNotNull { it.transferKey() }.toHashSet()
         val retained = existing.filterNot { operation ->
             val key = operation.transferKey()
-            key != null && operation.id == "evm:${key.hash}" && key in indexedTransfers
+            operation.isLocalDraft && key != null && key in indexedTransfers
         }
         return retained + page
     }

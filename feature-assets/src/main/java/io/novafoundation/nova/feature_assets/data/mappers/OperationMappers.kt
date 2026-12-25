@@ -67,6 +67,8 @@ fun mapOperationToOperationLocalDb(
     )
 }
 
+private const val LOCAL_EVM_DRAFT_PREFIX = "evm:"
+
 fun mapOperationLocalToOperation(
     operationLocal: OperationJoin,
     chainAsset: Chain.Asset,
@@ -83,7 +85,7 @@ fun mapOperationLocalToOperation(
     } ?: return@with null
 
     return Operation(
-        id = base.id.removePrefix("evm:"),
+        id = base.id.removePrefix(LOCAL_EVM_DRAFT_PREFIX),
         address = base.address,
         type = operationType,
         time = base.time,
@@ -91,7 +93,8 @@ fun mapOperationLocalToOperation(
         extrinsicHash = base.hash,
         status = mapOperationStatusLocalToOperationStatus(base.status),
         evmBlockHash = evmBlockHash,
-        evmBlockNumber = evmBlockNumber
+        evmBlockNumber = evmBlockNumber,
+        isLocalDraft = base.id.startsWith(LOCAL_EVM_DRAFT_PREFIX)
     )
 }
 

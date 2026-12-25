@@ -18,7 +18,9 @@ data class Operation(
     val extrinsicHash: String?,
     val status: Status,
     val evmBlockHash: String? = null,
-    val evmBlockNumber: BigInteger? = null
+    val evmBlockNumber: BigInteger? = null,
+    /** Saved by the app before broadcast. An indexed copy of the same transfer replaces it. */
+    val isLocalDraft: Boolean = false
 ) {
 
     sealed class Type {
