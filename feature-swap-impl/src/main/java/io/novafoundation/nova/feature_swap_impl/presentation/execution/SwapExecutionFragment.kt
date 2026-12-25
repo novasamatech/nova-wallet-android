@@ -70,7 +70,7 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
 
     override fun initViews() {
         binder.swapExecutionSimulation.setMessageOrHide(viewModel.simulationMessage)
-        binder.swapExecutionAssets.setArrowBackgroundTint(R.color.swap_pair_arrow_background)
+        binder.swapExecutionAssets.applySwapArrowStyle()
         binder.swapExecutionSupportId.setBackgroundResource(R.drawable.bg_swap_timeline_card)
         binder.swapExecutionAttention.background = requireContext().getRoundedCornerDrawable(R.color.warning_block_background, cornerSizeInDp = 36)
         binder.swapExecutionClose.setOnClickListener { viewModel.backClicked() }

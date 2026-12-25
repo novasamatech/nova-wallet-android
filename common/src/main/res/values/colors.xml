@@ -84,8 +84,7 @@
     <color name="cloud_backup_button_background">#FFFFFF</color>
     <color name="selected_dapp_category">#E0FFFFFF</color>
     <color name="android_history_background">#1E223C</color>
-    <color name="swap_pair_arrow_background">#27325F</color>
-    <color name="swap_confirmation_arrow_background">#1C224B</color>
+    <color name="swap_pair_arrow_background">#26325F</color>
 
     <color name="gift_block_background">#3D999EC7</color>
     <color name="segmented_tab_active">#3D999EC7</color>

@@ -2,14 +2,13 @@ package io.novafoundation.nova.feature_wallet_api.presentation.view.swap
 
 import android.content.Context
 import android.util.AttributeSet
-import androidx.annotation.ColorRes
 import androidx.annotation.DrawableRes
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.setPadding
 import io.novafoundation.nova.common.utils.inflater
 import io.novafoundation.nova.common.utils.letOrHide
 import io.novafoundation.nova.common.utils.setVisible
-import io.novafoundation.nova.common.utils.setBackgroundTintRes
+import io.novafoundation.nova.feature_wallet_api.R
 import io.novafoundation.nova.feature_wallet_api.databinding.ViewSwapAssetsBinding
 
 class SwapAssetsView @JvmOverloads constructor(
@@ -25,16 +24,15 @@ class SwapAssetsView @JvmOverloads constructor(
         binder.viewSwapAssetsOut.setBackgroundResource(background)
     }
 
-    fun setArrowBackgroundTint(@ColorRes colorRes: Int) {
-        binder.viewSwapAssetsArrow.setBackgroundTintRes(colorRes)
-    }
-
-    fun setArrowResource(@DrawableRes arrow: Int) {
+    /**
+     * Arrow shared by all swap screens. Screens that reuse this view for other operations keep the default arrow.
+     */
+    fun applySwapArrowStyle() {
         binder.viewSwapAssetsArrow.apply {
             background = null
             imageTintList = null
             setPadding(0)
-            setImageResource(arrow)
+            setImageResource(R.drawable.ic_swap_pair_arrow)
         }
     }
 
