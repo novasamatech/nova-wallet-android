@@ -58,6 +58,7 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.createFo
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationPayloadMapper
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapStartPayload
 import io.novafoundation.nova.common.mixin.api.Retriable
 import io.novafoundation.nova.feature_swap_impl.presentation.main.mapSwapValidationFailureToUI
 import io.novafoundation.nova.feature_swap_impl.presentation.main.recheckOnProceed
@@ -422,7 +423,8 @@ class SwapConfirmationViewModel(
             try {
                 confirmed = true
                 val confirmedAt = System.currentTimeMillis()
-                executionAnalytics.confirmed(validPayload)
+                // Continue resumes a swap that was already reported when the user first confirmed it.
+                if (operationPayload.start == SwapStartPayload.New) executionAnalytics.confirmed(validPayload)
                 if (executionInteractor.requiresTracking(validPayload)) {
                     val operation = operationMapper.toPayload(
                         state = validPayload.toSwapState(),

@@ -48,6 +48,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.NovaSwapCommission
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapStartPayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapFeePayload
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapQuotePayload
 import io.novafoundation.nova.feature_swap_impl.R
@@ -516,6 +517,19 @@ class SwapConfirmationPreparationTest {
     }
 
     @Test
+    fun `continuing a swap does not report another confirmation`() = runTest {
+        whenever(executionInteractor.executeSingleSwap(validated)).thenThrowUnsafe(CancellationException())
+        val start = SwapStartPayload.Continue(swapId = "swap", orderAttemptId = "attempt", firstStep = 1, order = SwapStartPayload.Order.New)
+        withViewModel(operation = operation.copy(start = start)) { viewModel ->
+            viewModel.startSwap(validated)
+            runCurrent()
+
+            verify(executionInteractor).executeSingleSwap(validated)
+            verifyNoInteractions(analyticsService)
+        }
+    }
+
+    @Test
     fun `completed single step finishes on confirm and cannot run twice`() = runTest {
         whenever(executionInteractor.executeSingleSwap(validated)).thenReturn(SwapExecutionProgress.Result.Completed)
         withViewModel { viewModel ->
@@ -692,6 +706,7 @@ class SwapConfirmationPreparationTest {
 
     private suspend fun TestScope.withViewModel(
         usdRateRepository: UsdRateRepository = this@SwapConfirmationPreparationTest.usdRateRepository,
+        operation: SwapOperationPayload = this@SwapConfirmationPreparationTest.operation,
         test: suspend (SwapConfirmationViewModel) -> Unit,
     ) {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))

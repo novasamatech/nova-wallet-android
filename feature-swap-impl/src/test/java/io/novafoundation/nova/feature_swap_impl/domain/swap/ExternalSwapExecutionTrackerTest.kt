@@ -53,7 +53,8 @@ class ExternalSwapExecutionTrackerTest {
     private val recoveryInteractor = mock(SwapOnChainRecoveryInteractor::class.java)
 
     private val depositReconciler = mock(ExternalSwapDepositReconciler::class.java)
-    private val tracker = ExternalSwapExecutionTracker(orderRepository, depositReconciler)
+    private val orderAnalytics = mock(ExternalSwapOrderAnalytics::class.java)
+    private val tracker = ExternalSwapExecutionTracker(orderRepository, depositReconciler, orderAnalytics)
     private val first = OrderAttemptKey(1L, OrderAttemptId.fromString("review-1"))
     private val second = OrderAttemptKey(2L, OrderAttemptId.fromString("review-2"))
 
@@ -283,7 +284,11 @@ class ExternalSwapExecutionTrackerTest {
 
         val completed = mock(ExternalSwapExecution::class.java)
         whenever(completed.isFinished).thenReturn(true)
-        doAnswer { statuses.value = completed }.`when`(orderRepository).refreshExecution(first)
+        val settled = SettledExternalOrder(swapId = "swap", result = SettledExternalOrder.Result.COMPLETED, depositSent = true, durationMillis = 1)
+        doAnswer {
+            statuses.value = completed
+            settled
+        }.`when`(orderRepository).refreshExecution(first)
         advanceTimeBy(10_000)
         runCurrent()
         verify(orderRepository, times(2)).refreshExecution(first)
@@ -291,6 +296,7 @@ class ExternalSwapExecutionTrackerTest {
         advanceTimeBy(300_000)
         runCurrent()
         verify(orderRepository, times(2)).refreshExecution(first)
+        verify(orderAnalytics).orderSettled(first.metaAccountId, settled)
     }
 
     @Test
@@ -300,7 +306,7 @@ class ExternalSwapExecutionTrackerTest {
         var unavailable = true
         doAnswer {
             if (unavailable) throw IOException("temporarily unavailable")
-            Unit
+            null
         }.`when`(orderRepository).refreshExecution(first)
         mockStatic(Log::class.java).use {
             backgroundScope.launch { tracker.trackWhileVisible(orderRepository.observeExecution(first)) { setOf(first) }.collect() }
@@ -387,7 +393,7 @@ class ExternalSwapExecutionTrackerTest {
         var unavailable = true
         doAnswer {
             if (unavailable) throw IOException("temporarily unavailable")
-            Unit
+            null
         }.`when`(orderRepository).refreshExecution(first)
 
         mockStatic(Log::class.java).use {
@@ -454,7 +460,7 @@ class ExternalSwapExecutionTrackerTest {
         var unavailable = true
         doAnswer {
             if (unavailable) throw IOException("status unavailable")
-            Unit
+            null
         }.`when`(orderRepository).refreshExecution(first)
 
         mockStatic(Log::class.java).use {
@@ -480,7 +486,10 @@ class ExternalSwapExecutionTrackerTest {
         stubActive(first, 10)
         whenever(orderRepository.unfinishedOrderKeys()).thenReturn(listOf(first))
         lateinit var session: Job
-        doAnswer { session.cancel() }.`when`(orderRepository).refreshExecution(first)
+        doAnswer {
+            session.cancel()
+            null
+        }.`when`(orderRepository).refreshExecution(first)
 
         backgroundScope.launch { tracker.trackWhileVisible(orderRepository.observeExecution(first)) { setOf(first) }.collect() }
         session = backgroundScope.launch { tracker.trackWhileForeground() }

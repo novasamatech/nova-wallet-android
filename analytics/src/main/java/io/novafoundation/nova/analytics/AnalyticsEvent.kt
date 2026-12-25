@@ -252,6 +252,29 @@ sealed class AnalyticsEvent(
         )
     )
 
+    class SwapExchangerOrderFinal(
+        assetIn: String,
+        assetOut: String,
+        networkIn: String,
+        networkOut: String,
+        amountBucket: AmountBucket,
+        durationBucket: DurationBucket?,
+        status: SwapExchangerOrderStatus,
+        routeKind: SwapRouteKind
+    ) : AnalyticsEvent(
+        name = "swap_exchanger_order_final",
+        properties = buildMap {
+            put("asset_in", assetIn)
+            put("asset_out", assetOut)
+            put("network_in", networkIn)
+            put("network_out", networkOut)
+            put("amount_bucket", amountBucket.value)
+            if (durationBucket != null) put("duration_bucket", durationBucket.value)
+            put("status", status.value)
+            put("route_kind", routeKind.value)
+        }
+    )
+
     // Staking
 
     class StakingFlowOpened(network: String, source: String, hasNewBadge: Boolean? = null) : AnalyticsEvent(

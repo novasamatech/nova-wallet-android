@@ -7,6 +7,7 @@ import io.novafoundation.nova.feature_swap_api.domain.swap.SwapExecutionTracking
 import io.novafoundation.nova.feature_swap_impl.data.exchanger.ExchangerAOrderRepository
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val DEFAULT_POLL_INTERVAL = 10.seconds
 
@@ -26,6 +28,7 @@ private val DEFAULT_POLL_INTERVAL = 10.seconds
 class ExternalSwapExecutionTracker @Inject constructor(
     private val orderRepository: ExchangerAOrderRepository,
     private val depositReconciler: ExternalSwapDepositReconciler,
+    private val orderAnalytics: ExternalSwapOrderAnalytics,
 ) : SwapExecutionTracking {
 
     // A list and a detail screen may both observe the same order during a navigation transition.
@@ -103,7 +106,9 @@ class ExternalSwapExecutionTracker @Inject constructor(
     private suspend fun refreshStatus(key: OrderAttemptKey) {
         runCatchingCancellable {
             currentCoroutineContext().ensureActive()
-            orderRepository.refreshExecution(key)
+            val settled = orderRepository.refreshExecution(key)
+            // The final status is already saved, so the next session will not see this transition again.
+            if (settled != null) withContext(NonCancellable) { orderAnalytics.orderSettled(key.metaAccountId, settled) }
             currentCoroutineContext().ensureActive()
         }.onSuccess {
             unavailableOrdersState.update { it - key }

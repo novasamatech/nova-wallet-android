@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Test
+import org.mockito.Mockito.clearInvocations
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockStatic
 import org.mockito.Mockito.verify
@@ -84,6 +85,39 @@ class ExternalSwapOrderAnalyticsTest {
     }
 
     @Test
+    fun `a completed order reports its final status and the swap completion`() = runTest {
+        save(exchange)
+
+        analytics.orderSettled(WALLET, settled(SettledExternalOrder.Result.COMPLETED))
+
+        verifyTracked("swap_exchanger_order_final", direct + mapOf("status" to "completed", "duration_bucket" to "1m_to_5m"))
+        verifyTracked("swap_completed", direct + ("duration_bucket" to "1m_to_5m"))
+        verifyNoMoreInteractions(analyticsService)
+    }
+
+    @Test
+    fun `an order that did not pay out fails the swap only after a deposit`() = runTest {
+        save(exchange)
+        val results = mapOf(
+            SettledExternalOrder.Result.REFUNDED to "refunded",
+            SettledExternalOrder.Result.FAILED to "failed",
+            SettledExternalOrder.Result.EXPIRED to "expired",
+        )
+        for ((result, status) in results) {
+            clearInvocations(analyticsService)
+            analytics.orderSettled(WALLET, settled(result))
+            verifyTracked("swap_exchanger_order_final", direct + mapOf("status" to status, "duration_bucket" to "1m_to_5m"))
+            verifyTracked("swap_failed", mapOf("reason" to "unknown", "route_kind" to "exchanger"))
+            verifyNoMoreInteractions(analyticsService)
+        }
+
+        clearInvocations(analyticsService)
+        analytics.orderSettled(WALLET, settled(SettledExternalOrder.Result.EXPIRED).copy(depositSent = false, durationMillis = null))
+        verifyTracked("swap_exchanger_order_final", direct + ("status" to "expired"))
+        verifyNoMoreInteractions(analyticsService)
+    }
+
+    @Test
     fun `a mixed route reports the assets of the whole swap`() = runTest {
         val onChain = SwapHistoryStep.OnChain(route = listOf(edge(hdx, dot)), execution = null)
         save(onChain, exchange)
@@ -105,6 +139,10 @@ class ExternalSwapOrderAnalyticsTest {
 
     private fun verifyTracked(name: String, properties: Map<String, Any>) {
         verify(analyticsService).track(argThat { it.name == name && it.properties == properties })
+    }
+
+    private fun settled(result: SettledExternalOrder.Result): SettledExternalOrder {
+        return SettledExternalOrder(swapId = SWAP, result = result, depositSent = true, durationMillis = 120_000)
     }
 
     private fun save(vararg steps: SwapHistoryStep) {

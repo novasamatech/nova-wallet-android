@@ -384,6 +384,32 @@ class ExternalSwapOrderInteractorTest {
     }
 
     @Test
+    fun `an order settles once with its swap, deposit and provider duration`() = runTest {
+        setup()
+        subject.confirm(quote())
+        val key = OrderAttemptKey(WALLET, REVIEW)
+        val step = mock(SwapStepLocal::class.java)
+        whenever(step.swapId).thenReturn("swap")
+        whenever(swapDao.findOrderLink(WALLET, REVIEW.value)).thenReturn(
+            SwapExchangerAOrderLinkLocal(metaId = WALLET, orderAttemptId = REVIEW.value, swapId = "swap", stepId = "0")
+        )
+        whenever(swapDao.findStep("swap", "0")).thenReturn(step)
+        status = statusResponse(state = "exchanging", createdAt = Date(1_000), updatedAt = Date(2_000))
+        assertNull(orderRepository.refreshExecution(key))
+
+        status = statusResponse(state = "refunded", createdAt = Date(1_000), updatedAt = Date(61_000))
+        val expected = SettledExternalOrder(
+            swapId = "swap",
+            result = SettledExternalOrder.Result.REFUNDED,
+            depositSent = true,
+            durationMillis = 60_000,
+        )
+        assertEquals(expected, orderRepository.refreshExecution(key))
+        assertNull(orderRepository.refreshExecution(key))
+        orderRepository.refreshMissingResult(key)
+    }
+
+    @Test
     fun `a stale awaiting reply or a status failure cannot reopen an externally funded order`() = runTest {
         setup()
         saveLegacyOrder()

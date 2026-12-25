@@ -7,6 +7,7 @@ import io.novafoundation.nova.common.utils.formatting.toStripTrailingZerosString
 import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderWithStatus
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapStepReference
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.ReviewedDeposit
 import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal.SpecifiedSide
@@ -23,6 +24,7 @@ import io.novafoundation.nova.feature_swap_impl.data.SwapSource
 import io.novafoundation.nova.feature_swap_impl.domain.swap.ExternalSwapOrder
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptId
 import io.novafoundation.nova.feature_swap_impl.domain.swap.OrderAttemptKey
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SettledExternalOrder
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.ShowReceivedAssetUseCase
 import io.novafoundation.nova.feature_wallet_api.domain.model.decimalAmount
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
@@ -90,16 +92,18 @@ class ExchangerAOrderRepository @Inject constructor(
         orderDao.unfinishedAttempts(finalProviderStates).map { OrderAttemptKey(it.metaId, OrderAttemptId.fromString(it.orderAttemptId)) }
 
     @Throws(IOException::class, IllegalArgumentException::class)
-    suspend fun refreshExecution(key: OrderAttemptKey) = refreshStatus(key, ExternalSwapExecution::awaitsProviderResult)
+    suspend fun refreshExecution(key: OrderAttemptKey): SettledExternalOrder? = refreshStatus(key, ExternalSwapExecution::awaitsProviderResult)
 
     @Throws(IOException::class, IllegalArgumentException::class)
-    suspend fun refreshMissingResult(key: OrderAttemptKey) = refreshStatus(key, ExternalSwapExecution::hasIncompleteResult)
+    suspend fun refreshMissingResult(key: OrderAttemptKey) {
+        refreshStatus(key, ExternalSwapExecution::hasIncompleteResult)
+    }
 
     @Throws(IOException::class, IllegalArgumentException::class)
-    private suspend fun refreshStatus(key: OrderAttemptKey, canRefresh: (ExternalSwapExecution) -> Boolean) {
-        val saved = orderDao.findWithStatus(key.metaAccountId, key.attemptId.value) ?: return
-        val execution = saved.toExecution() ?: return
-        if (!canRefresh(execution)) return
+    private suspend fun refreshStatus(key: OrderAttemptKey, canRefresh: (ExternalSwapExecution) -> Boolean): SettledExternalOrder? {
+        val saved = orderDao.findWithStatus(key.metaAccountId, key.attemptId.value) ?: return null
+        val execution = saved.toExecution() ?: return null
+        if (!canRefresh(execution)) return null
 
         val simulation = if (execution.isSimulated) {
             swapSource.findOrderStep(key)?.route?.singleOrNull()?.simulationScenario ?: ChangeNowSimulation.DISABLED
@@ -107,7 +111,9 @@ class ExchangerAOrderRepository @Inject constructor(
             ChangeNowSimulation.DISABLED
         }
         val response = fetchOrderStatus(saved.order, simulation)
+        var settled: ExchangerAOrderWithStatus? = null
         orderDao.runInTransaction {
+            settled = null
             val current = orderDao.findWithStatus(key.metaAccountId, key.attemptId.value) ?: return@runInTransaction
             val currentExecution = current.toExecution() ?: return@runInTransaction
             if (currentExecution.orderId != execution.orderId || !canRefresh(currentExecution)) return@runInTransaction
@@ -115,10 +121,34 @@ class ExchangerAOrderRepository @Inject constructor(
             if (status == current.status) return@runInTransaction
 
             orderDao.saveStatus(status)
+            if (status.state in finalProviderStates && current.status?.state !in finalProviderStates && !currentExecution.isSimulated) {
+                settled = ExchangerAOrderWithStatus(order = current.order, status = status)
+            }
             if (currentExecution.awaitsProviderResult && status.state == State.COMPLETED && !currentExecution.isSimulated) {
                 showReceivedAssetUseCase.onOwnFundsReceivedByWallet(key.metaAccountId, currentExecution.receiveAsset)
             }
         }
+        return settled?.toSettledOrder(key)
+    }
+
+    private suspend fun ExchangerAOrderWithStatus.toSettledOrder(key: OrderAttemptKey): SettledExternalOrder? {
+        val finalStatus = status ?: return null
+        val result = when (finalStatus.state) {
+            State.COMPLETED -> SettledExternalOrder.Result.COMPLETED
+            State.REFUNDED -> SettledExternalOrder.Result.REFUNDED
+            State.FAILED -> SettledExternalOrder.Result.FAILED
+            State.EXPIRED -> SettledExternalOrder.Result.EXPIRED
+            State.AWAITING_DEPOSIT, State.CONFIRMING, State.EXCHANGING, State.ON_HOLD, State.UNKNOWN -> return null
+        }
+        val swapId = swapSource.findOrderStep(key)?.swapId ?: return null
+        val createdAt = finalStatus.createdAt ?: order.createdAt
+        val finishedAt = finalStatus.updatedAt ?: System.currentTimeMillis()
+        return SettledExternalOrder(
+            swapId = swapId,
+            result = result,
+            depositSent = order.submission?.transactionHash != null || toExecution()?.hasProviderDeposit == true,
+            durationMillis = createdAt?.let { (finishedAt - it).coerceAtLeast(0) },
+        )
     }
 
     suspend fun confirmDeposit(key: OrderAttemptKey, signedHash: String) =
