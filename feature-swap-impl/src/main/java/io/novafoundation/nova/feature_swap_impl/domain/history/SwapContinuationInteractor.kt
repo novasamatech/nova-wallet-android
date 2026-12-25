@@ -132,11 +132,21 @@ class SwapContinuationInteractor @Inject constructor(
         if (deposit.swapQuote.assetIn.fullId != expected.operation.assetIn || deposit.swapQuote.assetOut.fullId != expected.operation.assetOut) return false
         if (deposit.swapQuote.planksOut < original.reviewedSwapLimit().amountOutMin) return false
 
-        return when (val status = swapInteractor.validationSystem(original.metaAccountId).validate(deposit).getOrThrow()) {
-            is ValidationStatus.Valid -> true
+        return passesReviewedValidation(deposit)
+    }
+
+    /** Validation returns only its most serious failure, so an accepted one is set aside until nothing else is hidden behind it. */
+    private suspend fun passesReviewedValidation(deposit: SwapPayload): Boolean {
+        val accepted = mutableSetOf<SwapValidationFailure>()
+        while (true) {
+            val validationSystem = swapInteractor.validationSystem(deposit.metaAccountId, accepted.toSet())
+            val status = validationSystem.validate(deposit).getOrThrow()
+            if (status !is ValidationStatus.NotValid) return true
+
+            val reason = status.reason
             // The user has already reviewed this price floor, and rounding the deposit can leave dust on its own.
-            is ValidationStatus.NotValid -> status.reason is SwapValidationFailure.HighPriceImpact ||
-                status.reason is SwapValidationFailure.TooSmallRemainingBalance
+            val reviewed = reason is SwapValidationFailure.HighPriceImpact || reason is SwapValidationFailure.TooSmallRemainingBalance
+            if (!reviewed || !accepted.add(reason)) return false
         }
     }
 

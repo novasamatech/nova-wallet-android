@@ -1,11 +1,11 @@
 package io.novafoundation.nova.feature_swap_impl.domain.history
 
 import io.novafoundation.nova.common.utils.Fraction.Companion.percents
-import io.novafoundation.nova.common.validation.Validation
+import io.novafoundation.nova.common.validation.CompositeValidation
+import io.novafoundation.nova.common.validation.ValidationStatus
 import io.novafoundation.nova.common.validation.ValidationSystem
 import io.novafoundation.nova.common.validation.valid
 import io.novafoundation.nova.common.validation.validationError
-import io.novafoundation.nova.common.validation.validationWarning
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
 import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
@@ -49,7 +49,9 @@ import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novafoundation.nova.test_shared.any
+import io.novafoundation.nova.test_shared.eq
 import io.novafoundation.nova.test_shared.whenever
+import java.io.IOException
 import java.math.BigDecimal
 import java.math.BigInteger
 import kotlinx.coroutines.CancellationException
@@ -297,22 +299,43 @@ class SwapContinuationInteractorTest {
 
     @Test
     fun `automatic deposit ignores warnings already covered by the reviewed price floor but not errors`() = runTest {
-        val validation = mock(Validation::class.java) as SwapValidation
-        whenever(swapInteractor.validationSystem(7)).thenReturn(ValidationSystem(validation))
         val dust = SwapValidationFailure.TooSmallRemainingBalance(
             assetIn = payAsset,
             remainingBalance = BigInteger.ONE,
             assetInExistentialDeposit = BigInteger.TEN,
         )
-        whenever(validation.validate(any())).thenReturn(
-            valid(),
-            validationWarning(dust),
-            validationWarning(SwapValidationFailure.HighPriceImpact(25.percents)),
-            validationError(SwapValidationFailure.NonPositiveAmount),
-        )
+        val priceImpact = SwapValidationFailure.HighPriceImpact(25.percents)
+        val blocking = SwapValidationFailure.NonPositiveAmount
 
-        repeat(3) { assertTrue(interactor.acceptsDeposit(payload(), payload())) }
-        assertFalse(interactor.acceptsDeposit(payload(), payload()))
+        for (covered in listOf(emptyList(), listOf(dust), listOf(priceImpact), listOf(dust, priceImpact))) {
+            stubValidationFailures(covered)
+            assertTrue(interactor.acceptsDeposit(payload(), payload()))
+            stubValidationFailures(covered + blocking)
+            assertFalse(interactor.acceptsDeposit(payload(), payload()))
+        }
+    }
+
+    @Test
+    fun `automatic deposit stops when a failed check was hidden by an accepted warning`() = runTest {
+        val priceImpact = SwapValidationFailure.HighPriceImpact(25.percents)
+        stubValidationFailures(listOf(priceImpact), checkFailure = IOException("balance unavailable"))
+
+        val failure = runCatching { interactor.acceptsDeposit(payload(), payload()) }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertEquals("balance unavailable", failure?.message)
+    }
+
+    // Mirrors the production system, where every failure is an error and only the first one is returned.
+    private fun stubValidationFailures(failures: List<SwapValidationFailure>, checkFailure: IOException? = null) {
+        whenever(swapInteractor.validationSystem(eq(7L), any())).thenAnswer { call ->
+            val acknowledged = call.getArgument<Set<SwapValidationFailure>>(1)
+            val checks = failures.filterNot { it in acknowledged }.map { reason -> validation { validationError(reason) } }
+            ValidationSystem(CompositeValidation(checks + validation { checkFailure?.let { throw it } ?: valid() }))
+        }
+    }
+
+    private fun validation(check: () -> ValidationStatus<SwapValidationFailure>) = object : SwapValidation {
+        override suspend fun validate(value: SwapPayload): ValidationStatus<SwapValidationFailure> = check()
     }
 
     @Test
