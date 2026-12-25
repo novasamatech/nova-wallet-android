@@ -22,6 +22,7 @@ import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.ext.getAssetOrThrow
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 import io.novafoundation.nova.runtime.multiNetwork.getCallEthereumApi
 import java.io.IOException
 import java.math.BigInteger
@@ -31,6 +32,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.web3j.abi.TypeEncoder
 import org.web3j.abi.datatypes.Address
 import org.web3j.abi.datatypes.generated.Uint256
+import org.web3j.protocol.core.DefaultBlockParameterName
+import org.web3j.protocol.core.methods.response.TransactionReceipt
 
 class DepositTransferStatusSource @Inject constructor(
     private val blockSource: SwapTransactionBlockSource,
@@ -69,11 +72,11 @@ class DepositTransferStatusSource @Inject constructor(
         val outcome = when (val resolved = walletRepository.resolvedEvmSubmission(asset.chainId, signedHash)) {
             is EvmTransferOutcome.Included -> resolved
             // Another transaction used this nonce, so the deposit can no longer be included.
-            EvmTransferOutcome.Dropped -> return Operation.Status.FAILED
+            EvmTransferOutcome.Dropped -> return failedWhen(asset.chainId) { api -> api.depositReceipt(signedHash) == null }
             null -> return null
         }
+        if (!outcome.successful) return failedWhen(asset.chainId) { api -> api.hasFinalizedRevert(signedHash) }
         val blockHash = outcome.blockHash?.takeIf(String::isNotBlank) ?: return null
-        if (!outcome.successful) return Operation.Status.FAILED
 
         // Only an uncertain handoff can advance to submitted. The provider owns the exchange result.
         if (order.depositState == ExternalSwapExecution.DepositState.Submitted) return null
@@ -86,16 +89,38 @@ class DepositTransferStatusSource @Inject constructor(
             recipient = destination,
             amount = amount,
         )
-        val matches = runCatchingCancellable {
+        val matches = verifyOnChain(asset.chainId) { api -> deposit.matches(api, asset.type) }
+        return Operation.Status.COMPLETED.takeIf { matches }
+    }
+
+    private suspend fun failedWhen(chainId: ChainId, isFailed: suspend (Web3Api) -> Boolean): Operation.Status? {
+        return Operation.Status.FAILED.takeIf { verifyOnChain(chainId, isFailed) }
+    }
+
+    /** An unavailable node proves nothing, so the deposit stays unsettled until the next check. */
+    private suspend fun verifyOnChain(chainId: ChainId, check: suspend (Web3Api) -> Boolean): Boolean {
+        return runCatchingCancellable {
             withTimeoutOrNull(5.seconds) {
-                val api = chainRegistry.getCallEthereumApi(asset.chainId) ?: return@withTimeoutOrNull false
-                deposit.matches(api, asset.type)
-            }
+                val api = chainRegistry.getCallEthereumApi(chainId) ?: return@withTimeoutOrNull false
+                check(api)
+            } ?: false
         }.getOrElse { failure ->
             Log.w("Swaps", "Could not verify EVM deposit (${failure.javaClass.simpleName})")
-            return null
+            false
         }
-        return Operation.Status.COMPLETED.takeIf { matches == true }
+    }
+
+    // A reorganization can include the same signed deposit again with another result until its block is final.
+    private suspend fun Web3Api.hasFinalizedRevert(hash: String): Boolean {
+        val finalized = ethGetBlockByNumber(DefaultBlockParameterName.FINALIZED, false).sendSuspend().requireRpcResult().block ?: return false
+        val receipt = depositReceipt(hash) ?: return false
+        return receipt.status != null && !receipt.isStatusOK && receipt.blockNumber <= finalized.number
+    }
+
+    private suspend fun Web3Api.depositReceipt(hash: String): TransactionReceipt? {
+        val receipt = ethGetTransactionReceipt(hash).sendSuspend().requireRpcResult().result ?: return null
+        check(hash.equals(receipt.transactionHash, ignoreCase = true)) { "Unexpected receipt for the deposit" }
+        return receipt
     }
 
     private class EvmDeposit(

@@ -36,8 +36,10 @@ import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
+import org.web3j.protocol.core.DefaultBlockParameterName
 import org.web3j.protocol.core.Request
 import org.web3j.protocol.core.Response
+import org.web3j.protocol.core.methods.response.EthBlock
 import org.web3j.protocol.core.methods.response.EthGetTransactionReceipt
 import org.web3j.protocol.core.methods.response.EthTransaction
 import org.web3j.protocol.core.methods.response.Log
@@ -129,19 +131,61 @@ class DepositTransferStatusSourceTest {
     }
 
     @Test
-    fun `missing and incomplete EVM outcomes cannot reject a deposit but a replaced nonce or an included revert can`() = runTest {
+    fun `a revert rejects the deposit only in a finalized canonical block`() = runTest {
         stubEvmOrder(Chain.Asset.Type.EvmErc20(contractAddress = contract))
-        `when`(walletRepository.resolvedEvmSubmission("chain", signedHash)).thenReturn(
-            null,
-            included.copy(successful = false, blockHash = null),
-            EvmTransferOutcome.Dropped,
-            included.copy(successful = false)
-        )
         `when`(order.depositState).thenReturn(ExternalSwapExecution.DepositState.Submitted)
+        `when`(walletRepository.resolvedEvmSubmission("chain", signedHash)).thenReturn(null)
+        assertNull(subject.findStatus(order, signedHash))
+        verifyNoInteractions(api)
 
+        `when`(walletRepository.resolvedEvmSubmission("chain", signedHash)).thenReturn(included.copy(successful = false))
+        val receipt = revertedReceipt()
+        stubReceipt(receipt)
+        stubFinalizedBlock("0x63")
+        assertNull(subject.findStatus(order, signedHash))
+        stubFinalizedBlock("0x64")
+        assertEquals(Operation.Status.FAILED, subject.findStatus(order, signedHash))
+
+        receipt.status = "0x1"
+        assertNull(subject.findStatus(order, signedHash))
+        stubReceipt(null)
+        assertNull(subject.findStatus(order, signedHash))
+        verifyNoInteractions(blockApi, rpcCalls, history)
+    }
+
+    @Test
+    fun `a replaced nonce rejects the deposit only while the network has no receipt for it`() = runTest {
+        stubEvmOrder(Chain.Asset.Type.EvmNative)
+        `when`(walletRepository.resolvedEvmSubmission("chain", signedHash)).thenReturn(EvmTransferOutcome.Dropped)
+        stubReceipt(revertedReceipt())
+        assertNull(subject.findStatus(order, signedHash))
+        stubReceipt(null)
+        assertEquals(Operation.Status.FAILED, subject.findStatus(order, signedHash))
+    }
+
+    @Test
+    fun `an unavailable node cannot reject the deposit`() = runTest {
+        stubEvmOrder(Chain.Asset.Type.EvmNative)
+        `when`(walletRepository.resolvedEvmSubmission("chain", signedHash)).thenReturn(EvmTransferOutcome.Dropped, included.copy(successful = false))
+        `when`(chainRegistry.getEthereumApi("chain", ConnectionType.HTTPS)).thenReturn(null)
         repeat(2) { assertNull(subject.findStatus(order, signedHash)) }
-        repeat(2) { assertEquals(Operation.Status.FAILED, subject.findStatus(order, signedHash)) }
-        verifyNoInteractions(api, blockApi, rpcCalls, history)
+    }
+
+    private fun revertedReceipt() = TransactionReceipt().apply {
+        transactionHash = signedHash
+        blockHash = block
+        status = "0x0"
+        setBlockNumber("0x64")
+    }
+
+    private fun stubReceipt(receipt: TransactionReceipt?) {
+        val response = EthGetTransactionReceipt().apply { result = receipt }
+        doReturn(request(CompletableFuture.completedFuture(response))).`when`(api).ethGetTransactionReceipt(signedHash)
+    }
+
+    private fun stubFinalizedBlock(height: String) {
+        val response = EthBlock().apply { result = EthBlock.Block().apply { setNumber(height) } }
+        doReturn(request(CompletableFuture.completedFuture(response))).`when`(api).ethGetBlockByNumber(DefaultBlockParameterName.FINALIZED, false)
     }
 
     @Test
