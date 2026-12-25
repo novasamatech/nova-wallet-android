@@ -84,6 +84,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.toAnalyticsRouteKind
 
 private data class SwapConfirmationState(
     val swapQuoteArgs: SwapQuoteArgs,
@@ -449,7 +450,7 @@ class SwapConfirmationViewModel(
                         is SwapExecutionProgress.Result.Failed -> {
                             if (result.stage != FailureStage.BEFORE_SUBMISSION) executionState.value = ExecutionState.BLOCKED
                             if (!shouldIgnore(result.error)) {
-                                executionAnalytics.failed(result.error)
+                                executionAnalytics.failed(result.error, validPayload.swapQuote.toAnalyticsRouteKind())
                                 when (result.stage) {
                                     FailureStage.BEFORE_SUBMISSION -> showFirstSwapStepFailure(result.error)
                                     FailureStage.REJECTED -> showError(resourceManager.getString(R.string.common_failed))
@@ -465,7 +466,7 @@ class SwapConfirmationViewModel(
             } catch (error: Exception) {
                 if (!shouldIgnore(error)) {
                     Log.e(LOG_TAG, "Failed to start confirmed swap", error)
-                    executionAnalytics.failed(error)
+                    executionAnalytics.failed(error, validPayload.swapQuote.toAnalyticsRouteKind())
                     showError(resourceManager.getString(R.string.common_undefined_error_message))
                 }
             } finally {

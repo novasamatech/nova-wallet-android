@@ -55,6 +55,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
     private val termsPreferences: SwapTermsPreferences,
     private val orderSessions: SwapOrderSessions,
     private val debugSettings: DebugSettings,
+    private val orderAnalytics: ExternalSwapOrderAnalytics,
 ) {
 
     fun observeState(metaAccountId: Long, attemptId: OrderAttemptId): Flow<ExternalSwapOrderState> {
@@ -108,7 +109,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
         try {
             val attempt = orderRepository.reserveAttempt(attemptKey, step, quote, refundAddress, payoutAddress)
             val order = when (val saved = attempt.recoverAbandonedSigning(signingOwner)) {
-                ExternalSwapOrder.CreationPending -> createOrder(attemptKey, quote, reviewedLimit, minimumReceive, payChain)
+                ExternalSwapOrder.CreationPending -> createOrder(attemptKey, step.swapId, quote, reviewedLimit, minimumReceive, payChain)
                 is ExternalSwapOrder.AwaitingDeposit -> {
                     check(quote.simulation == ChangeNowSimulation.DISABLED)
                     refreshOrder(attemptKey, quote, reviewedLimit, minimumReceive)
@@ -125,7 +126,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
                     debugSettings.requireCurrentMode(quote)
                     val signingAddress = payChain.addressOf(fee.submissionOrigin.signingAccount)
                     orderRepository.markSigning(attemptKey, signingOwner, quote, reviewedLimit, fee, signingAddress)
-                    signAndSubmitDeposit(attemptKey, order.depositAddress, wallet, payChain, quote, fee) {
+                    signAndSubmitDeposit(attemptKey, step.swapId, order.depositAddress, wallet, payChain, quote, fee) {
                         orderRepository.orderStatus(attemptKey, quote.assetIn).checkAmounts(quote, reviewedLimit, minimumReceive)
                     }
                 }
@@ -139,6 +140,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
     @Throws(IllegalStateException::class, IOException::class, SwapRegionUnavailableException::class)
     private suspend fun createOrder(
         key: OrderAttemptKey,
+        swapId: String,
         quote: SwapQuote,
         limit: SwapLimit,
         minimumReceive: Balance,
@@ -165,6 +167,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
                 }
                 is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> Unit
             }
+            if (!isSimulatedOrderId(order.orderId)) orderAnalytics.orderCreated(key.metaAccountId, swapId)
         }
         return order
     }
@@ -205,6 +208,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
     @Throws(SigningCancelledException::class, RpcException::class, EvmRpcException::class, IOException::class, IllegalStateException::class)
     private suspend fun signAndSubmitDeposit(
         key: OrderAttemptKey,
+        swapId: String,
         depositAddress: String,
         wallet: MetaAccount,
         payChain: Chain,
@@ -248,6 +252,7 @@ class ExternalSwapOrderInteractor @Inject constructor(
             check(acceptedHash.equals(signedHash, ignoreCase = true)) { "Node returned a different deposit hash" }
             withContext(NonCancellable) {
                 orderRepository.markSubmitted(key)
+                orderAnalytics.depositSent(key.metaAccountId, swapId)
             }
         }.getOrElse { failure ->
             if (failure !is Exception) throw failure

@@ -14,6 +14,7 @@ import io.novafoundation.nova.analytics.AmountBucket
 import io.novafoundation.nova.analytics.DurationBucket
 import io.novafoundation.nova.analytics.SlippageBucket
 import io.novafoundation.nova.analytics.SwapFailureReason
+import io.novafoundation.nova.analytics.SwapRouteKind
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.utils.Fraction
 import io.novafoundation.nova.common.view.ButtonState
@@ -207,6 +208,10 @@ class SwapConfirmationPreparationTest {
             override fun isMainThread() = true
         })
         whenever(quotePayload.route).thenReturn(emptyList())
+        val quotedPath = mock(QuotedPath::class.java) as QuotedPath<SwapGraphEdge>
+        whenever(quotedPath.path).thenReturn(listOf(mock(QuotedEdge::class.java) as QuotedEdge<SwapGraphEdge>))
+        whenever(quote.quotedPath).thenReturn(quotedPath)
+        whenever(quote.hasExternalStep).thenReturn(true)
         whenever(quote.assetIn).thenReturn(assetIn)
         whenever(quote.assetOut).thenReturn(assetOut)
         whenever(quote.planksIn).thenReturn(BigInteger.valueOf(12_300))
@@ -447,7 +452,8 @@ class SwapConfirmationPreparationTest {
             verify(analyticsService).track(argThat { it is AnalyticsEvent.SwapConfirmed && it.properties == confirmedEvent().properties })
             verify(analyticsService).track(
                 argThat { event ->
-                    event is AnalyticsEvent.SwapFailed && event.properties == AnalyticsEvent.SwapFailed(SwapFailureReason.UNKNOWN).properties
+                    val expected = AnalyticsEvent.SwapFailed(reason = SwapFailureReason.UNKNOWN, routeKind = SwapRouteKind.EXCHANGER)
+                    event is AnalyticsEvent.SwapFailed && event.properties == expected.properties
                 }
             )
             verifyNoMoreInteractions(analyticsService)
@@ -671,6 +677,7 @@ class SwapConfirmationPreparationTest {
         assetOut = "OUT",
         networkIn = "Source network",
         networkOut = "Destination network",
+        routeKind = SwapRouteKind.EXCHANGER,
     )
 
     private fun completedEvent() = AnalyticsEvent.SwapCompleted(
@@ -680,6 +687,7 @@ class SwapConfirmationPreparationTest {
         assetOut = "OUT",
         networkIn = "Source network",
         networkOut = "Destination network",
+        routeKind = SwapRouteKind.EXCHANGER,
     )
 
     private suspend fun TestScope.withViewModel(

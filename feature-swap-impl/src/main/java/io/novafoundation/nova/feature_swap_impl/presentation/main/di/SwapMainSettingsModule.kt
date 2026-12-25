@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main.di
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExchangerQuoteAnalytics
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
 import io.novafoundation.nova.common.data.storage.DebugSettings
 import io.novafoundation.nova.feature_swap_impl.presentation.main.chart.SwapChartMixinFactory
@@ -122,6 +123,7 @@ class SwapMainSettingsModule {
         enoughAmountValidatorFactory: EnoughAmountValidatorFactory,
         getAssetOptionsMixinFactory: GetAssetOptionsMixin.Factory,
         analyticsService: AnalyticsService,
+        exchangerQuoteAnalytics: SwapExchangerQuoteAnalytics,
         usdRateRepository: UsdRateRepository,
     ): ViewModel {
         return SwapMainSettingsViewModel(
@@ -160,6 +162,7 @@ class SwapMainSettingsModule {
             maxActionProviderFactory = maxActionProviderFactory,
             swapRouteFormatter = swapRouteFormatter,
             analyticsService = analyticsService,
+            exchangerQuoteAnalytics = exchangerQuoteAnalytics,
             usdRateRepository = usdRateRepository
         )
     }

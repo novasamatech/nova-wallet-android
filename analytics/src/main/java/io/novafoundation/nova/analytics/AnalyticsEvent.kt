@@ -123,7 +123,8 @@ sealed class AnalyticsEvent(
         assetOut: String,
         networkIn: String,
         networkOut: String,
-        amountBucket: AmountBucket
+        amountBucket: AmountBucket,
+        routeKind: SwapRouteKind
     ) : AnalyticsEvent(
         name = "swap_initiated",
         properties = mapOf(
@@ -134,7 +135,8 @@ sealed class AnalyticsEvent(
             "asset_out" to assetOut,
             "network_in" to networkIn,
             "network_out" to networkOut,
-            "amount_bucket" to amountBucket.value
+            "amount_bucket" to amountBucket.value,
+            "route_kind" to routeKind.value
         )
     )
 
@@ -144,7 +146,8 @@ sealed class AnalyticsEvent(
         assetIn: String,
         assetOut: String,
         networkIn: String,
-        networkOut: String
+        networkOut: String,
+        routeKind: SwapRouteKind
     ) : AnalyticsEvent(
         name = "swap_confirmed",
         properties = mapOf(
@@ -153,7 +156,8 @@ sealed class AnalyticsEvent(
             "asset_in" to assetIn,
             "asset_out" to assetOut,
             "network_in" to networkIn,
-            "network_out" to networkOut
+            "network_out" to networkOut,
+            "route_kind" to routeKind.value
         )
     )
 
@@ -163,7 +167,8 @@ sealed class AnalyticsEvent(
         assetIn: String,
         assetOut: String,
         networkIn: String,
-        networkOut: String
+        networkOut: String,
+        routeKind: SwapRouteKind
     ) : AnalyticsEvent(
         name = "swap_completed",
         properties = mapOf(
@@ -172,14 +177,16 @@ sealed class AnalyticsEvent(
             "asset_in" to assetIn,
             "asset_out" to assetOut,
             "network_in" to networkIn,
-            "network_out" to networkOut
+            "network_out" to networkOut,
+            "route_kind" to routeKind.value
         )
     )
 
-    class SwapFailed(reason: SwapFailureReason) : AnalyticsEvent(
+    class SwapFailed(reason: SwapFailureReason, routeKind: SwapRouteKind) : AnalyticsEvent(
         name = "swap_failed",
         properties = mapOf(
-            "reason" to reason.value
+            "reason" to reason.value,
+            "route_kind" to routeKind.value
         )
     )
 
@@ -187,6 +194,61 @@ sealed class AnalyticsEvent(
         name = "swap_abandoned",
         properties = mapOf(
             "stage" to stage.value
+        )
+    )
+
+    class SwapExchangerQuoteShown(
+        assetIn: String,
+        assetOut: String,
+        networkIn: String,
+        networkOut: String,
+        routeKind: SwapRouteKind
+    ) : AnalyticsEvent(
+        name = "swap_exchanger_quote_shown",
+        properties = mapOf(
+            "asset_in" to assetIn,
+            "asset_out" to assetOut,
+            "network_in" to networkIn,
+            "network_out" to networkOut,
+            "route_kind" to routeKind.value
+        )
+    )
+
+    class SwapExchangerOrderCreated(
+        assetIn: String,
+        assetOut: String,
+        networkIn: String,
+        networkOut: String,
+        amountBucket: AmountBucket,
+        routeKind: SwapRouteKind
+    ) : AnalyticsEvent(
+        name = "swap_exchanger_order_created",
+        properties = mapOf(
+            "asset_in" to assetIn,
+            "asset_out" to assetOut,
+            "network_in" to networkIn,
+            "network_out" to networkOut,
+            "amount_bucket" to amountBucket.value,
+            "route_kind" to routeKind.value
+        )
+    )
+
+    class SwapExchangerDepositSent(
+        assetIn: String,
+        assetOut: String,
+        networkIn: String,
+        networkOut: String,
+        amountBucket: AmountBucket,
+        routeKind: SwapRouteKind
+    ) : AnalyticsEvent(
+        name = "swap_exchanger_deposit_sent",
+        properties = mapOf(
+            "asset_in" to assetIn,
+            "asset_out" to assetOut,
+            "network_in" to networkIn,
+            "network_out" to networkOut,
+            "amount_bucket" to amountBucket.value,
+            "route_kind" to routeKind.value
         )
     )
 

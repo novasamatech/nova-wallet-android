@@ -5,6 +5,7 @@ import io.novafoundation.nova.analytics.AnalyticsEvent
 import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.analytics.DurationBucket
 import io.novafoundation.nova.analytics.SlippageBucket
+import io.novafoundation.nova.analytics.SwapRouteKind
 import io.novafoundation.nova.analytics.SwapStage
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
 import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
@@ -23,8 +24,8 @@ class SwapExecutionAnalytics @Inject constructor(
         analyticsService.track(AnalyticsEvent.SwapAbandoned(SwapStage.CONFIRM))
     }
 
-    suspend fun failed(error: Throwable) = analyticsService.trackSwapEvent {
-        AnalyticsEvent.SwapFailed(error.toSwapFailureReason())
+    suspend fun failed(error: Throwable, routeKind: SwapRouteKind) = analyticsService.trackSwapEvent {
+        AnalyticsEvent.SwapFailed(reason = error.toSwapFailureReason(), routeKind = routeKind)
     }
 
     suspend fun confirmed(payload: SwapPayload) = analyticsService.trackSwapEvent {
@@ -36,7 +37,8 @@ class SwapExecutionAnalytics @Inject constructor(
             assetIn = quote.assetIn.symbol.value,
             assetOut = quote.assetOut.symbol.value,
             networkIn = chainRegistry.getChain(quote.assetIn.chainId).name,
-            networkOut = chainRegistry.getChain(quote.assetOut.chainId).name
+            networkOut = chainRegistry.getChain(quote.assetOut.chainId).name,
+            routeKind = quote.toAnalyticsRouteKind()
         )
     }
 
@@ -48,7 +50,8 @@ class SwapExecutionAnalytics @Inject constructor(
             assetIn = quote.assetIn.symbol.value,
             assetOut = quote.assetOut.symbol.value,
             networkIn = chainRegistry.getChain(quote.assetIn.chainId).name,
-            networkOut = chainRegistry.getChain(quote.assetOut.chainId).name
+            networkOut = chainRegistry.getChain(quote.assetOut.chainId).name,
+            routeKind = quote.toAnalyticsRouteKind()
         )
     }
 }

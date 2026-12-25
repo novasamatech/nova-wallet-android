@@ -92,6 +92,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockStatic
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.verifyNoMoreInteractions
 import org.mockito.Mockito.`when`
 import java.io.IOException
 import java.math.BigDecimal
@@ -153,6 +154,8 @@ class ExternalSwapOrderInteractorTest {
     private val depositSender = mock(ExternalSwapDepositSender::class.java)
     private val debugSettings = mock(DebugSettings::class.java)
 
+    private val orderAnalytics = mock(ExternalSwapOrderAnalytics::class.java)
+
     private val subject = ExternalSwapOrderInteractor(
         accountRepository = accountRepository,
         chainRegistry = chainRegistry,
@@ -162,6 +165,7 @@ class ExternalSwapOrderInteractorTest {
         termsPreferences = termsPreferences,
         orderSessions = orderSessions,
         debugSettings = debugSettings,
+        orderAnalytics = orderAnalytics,
     )
     private val feeAsset = asset("hub", 0)
     private val submissionFee = SubstrateFee(17.toBigInteger(), SubmissionOrigin.singleOrigin(refundId), feeAsset)
@@ -225,7 +229,7 @@ class ExternalSwapOrderInteractorTest {
         assertEquals(ExternalSwapOrderState.Simulated, restored.observeState(WALLET, REVIEW).first())
         assertEquals(1, requests.size)
         assertEquals(0, signingRequests)
-        verifyNoInteractions(termsPreferences, showReceivedAssetUseCase, operationDao)
+        verifyNoInteractions(termsPreferences, showReceivedAssetUseCase, operationDao, orderAnalytics)
     }
 
     @Test
@@ -263,6 +267,9 @@ class ExternalSwapOrderInteractorTest {
         assertEquals(1, requests.size)
         assertEquals(1, signingRequests)
         assertEquals(1, orderDao.observeHistory(WALLET).first().size)
+        verify(orderAnalytics).orderCreated(WALLET, "swap")
+        verify(orderAnalytics).depositSent(WALLET, "swap")
+        verifyNoMoreInteractions(orderAnalytics)
     }
 
     @Test
@@ -1523,6 +1530,7 @@ class ExternalSwapOrderInteractorTest {
             termsPreferences = termsPreferences,
             orderSessions = sessions,
             debugSettings = debugSettings,
+        orderAnalytics = orderAnalytics,
         )
     }
 

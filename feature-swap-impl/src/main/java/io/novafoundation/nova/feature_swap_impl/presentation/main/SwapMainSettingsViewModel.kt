@@ -39,6 +39,8 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.PriceImpactThreshold
 import io.novafoundation.nova.feature_swap_impl.presentation.common.PriceImpactFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatToken
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExchangerQuoteAnalytics
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.toAnalyticsRouteKind
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.toAnalyticsSource
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.trackQuoteFailure
 import io.novafoundation.nova.analytics.SwapStage
@@ -208,6 +210,7 @@ class SwapMainSettingsViewModel internal constructor(
     private val priceImpactThresholds: PriceImpactThresholds,
     private val getAssetOptionsMixinFactory: GetAssetOptionsMixin.Factory,
     private val analyticsService: AnalyticsService,
+    private val exchangerQuoteAnalytics: SwapExchangerQuoteAnalytics,
     private val usdRateRepository: UsdRateRepository,
     swapAmountInputMixinFactory: SwapAmountInputMixinFactory,
     feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
@@ -679,7 +682,8 @@ class SwapMainSettingsViewModel internal constructor(
                 assetOut = assetOutSymbol,
                 networkIn = chainRegistry.getChain(quote.assetIn.chainId).name,
                 networkOut = chainRegistry.getChain(quote.assetOut.chainId).name,
-                amountBucket = AmountBucket.fromOrUnknown(usdAmount)
+                amountBucket = AmountBucket.fromOrUnknown(usdAmount),
+                routeKind = quote.toAnalyticsRouteKind()
             )
         )
     }
@@ -1003,7 +1007,10 @@ class SwapMainSettingsViewModel internal constructor(
             quotingState.value = state
             analyticsService.trackQuoteFailure(state, origin)
             when (state) {
-                is QuotingState.Loaded -> updateQuotedInput(settings, state.quote.amountIn, state.quote.amountOut, exact = state.quote.hasExternalStep)
+                is QuotingState.Loaded -> {
+                    updateQuotedInput(settings, state.quote.amountIn, state.quote.amountOut, exact = state.quote.hasExternalStep)
+                    exchangerQuoteAnalytics.quoteShown(state.quote)
+                }
                 QuotingState.Default, QuotingState.Loading, is QuotingState.Error, is QuotingState.PayLimit -> {
                     feeSnapshot.value = null
                     settings.swapDirection.clearCalculatedInput(amountInInput, amountOutInput)

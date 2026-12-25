@@ -31,6 +31,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.swap.swapRateDescriptionM
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExecutionAnalytics
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.toAnalyticsRouteKind
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapContinuationLoader
 import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
@@ -151,7 +152,7 @@ class SwapExecutionViewModel internal constructor(
             SwapExecutionProgress.Result.Completed -> transactionCompleted()
             is SwapExecutionProgress.Result.Submitted -> error("Delayed submissions must finish on Confirm")
             is SwapExecutionProgress.Result.Failed -> {
-                executionAnalytics.failed(update.error)
+                executionAnalytics.failed(update.error, operationPayload.quote.toAnalyticsRouteKind())
                 progressFormatter.failed(update)
             }
             is SwapExecutionProgress.Deposit -> {
@@ -182,7 +183,7 @@ class SwapExecutionViewModel internal constructor(
     private suspend fun transactionFailed(update: SwapExecutionProgress.TransactionFailed): SwapExecutionProgressModel {
         checkpoint = checkpoint.withFailure(update, progressFormatter.failureMessage(update))
         failedOperation = update.step.operation
-        executionAnalytics.failed(update.failure.error)
+        executionAnalytics.failed(update.failure.error, operationPayload.quote.toAnalyticsRouteKind())
         return progressFormatter.outcome(terms.state(), checkpoint)
     }
 
