@@ -158,7 +158,7 @@ class CreateEvmGiftTest {
     }
 
     @Test
-    fun `discards the untouched gift and seed after a definitive revert`() = runBlocking {
+    fun `reports a revert but keeps the draft and seed in case the receipt is reorganized`() = runBlocking {
         val reverted = EvmSubmissionException.Reverted(hash)
         val emptyBalance = ChainAssetBalance.fromFree(asset, BigInteger.ZERO)
         `when`(balances.queryAccountBalance(chain, asset, giftAccountId)).thenReturn(emptyBalance)
@@ -166,8 +166,19 @@ class CreateEvmGiftTest {
         val result = fundGiftWithFailure(reverted)
 
         assertSame(reverted, result.exceptionOrNull())
-        assertNull(gifts.status)
-        assertFalse(secrets.seedSaved)
+        assertEquals(GiftLocal.Status.AWAITING_FUNDING, gifts.status)
+        assertTrue(secrets.seedSaved)
+    }
+
+    @Test
+    fun `a node rejection after broadcast keeps the draft and seed`() = runBlocking {
+        val rejected = EvmSubmissionException.Rejected(hash, IllegalStateException("insufficient funds"))
+
+        val result = fundGiftWithFailure(rejected)
+
+        assertSame(rejected, result.exceptionOrNull())
+        assertEquals(GiftLocal.Status.AWAITING_FUNDING, gifts.status)
+        assertTrue(secrets.seedSaved)
     }
 
     @Test

@@ -61,7 +61,6 @@ class GiftFeatureModule {
         chainRegistry: ChainRegistry,
         selectedAccountUseCase: SelectedAccountUseCase,
         walletRepository: WalletRepository,
-        giftSecretsRepository: GiftSecretsRepository,
         accountRepository: AccountRepository
     ): GiftsInteractor {
         return RealGiftsInteractor(
@@ -71,7 +70,6 @@ class GiftFeatureModule {
             chainRegistry = chainRegistry,
             selectedAccountUseCase = selectedAccountUseCase,
             walletRepository = walletRepository,
-            giftSecrets = giftSecretsRepository,
             accounts = accountRepository
         )
     }

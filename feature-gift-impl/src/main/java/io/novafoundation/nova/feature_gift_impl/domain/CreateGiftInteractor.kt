@@ -167,7 +167,8 @@ class RealCreateGiftInteractor(
             is EvmSubmissionException.Dropped, is EvmSubmissionException.Reverted -> {
                 recoverGiftFunding(giftModel, accountId, giftId, expectedFundingAmount, failure)
             }
-            is EvmSubmissionException.Pending -> Result.failure(failure)
+            // The transaction was handed to the network, so a node error does not prove that it can never fund the gift.
+            is EvmSubmissionException.Pending, is EvmSubmissionException.Rejected -> Result.failure(failure)
             is CancellationException -> throw failure
             else -> discardUnfundedGift(accountId, giftId, failure)
         }
@@ -196,7 +197,8 @@ class RealCreateGiftInteractor(
 
         return when {
             balance.coversGiftFunding(expectedFundingAmount) -> confirmGiftFunding(giftId, failure.hash)
-            failure is EvmSubmissionException.Reverted && balance.total.isZero -> discardUnfundedGift(accountId, giftId, failure)
+            // A reorg can still replace this receipt. Report the failure, but keep the draft and its seed.
+            failure is EvmSubmissionException.Reverted && balance.total.isZero -> Result.failure(failure)
             else -> Result.failure(EvmSubmissionException.Pending(failure.hash, failure))
         }
     }

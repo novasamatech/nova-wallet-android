@@ -6,7 +6,6 @@ import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.h
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_gift_impl.data.GiftsRepository
-import io.novafoundation.nova.feature_gift_impl.data.GiftSecretsRepository
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
@@ -28,7 +27,6 @@ import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoMoreInteractions
-import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import java.math.BigInteger
 import java.util.Date
@@ -71,8 +69,6 @@ class RecoverEvmGiftTest {
 
     private val wallet = mock(WalletRepository::class.java)
 
-    private val secrets = mock(GiftSecretsRepository::class.java)
-
     private val accounts = mock(AccountRepository::class.java)
 
     private val address = chain.addressOf(gift.giftAccountId)
@@ -90,7 +86,6 @@ class RecoverEvmGiftTest {
         chainRegistry = chainRegistry,
         selectedAccountUseCase = selectedAccount,
         walletRepository = wallet,
-        giftSecrets = secrets,
         accounts = accounts
     )
 
@@ -120,7 +115,6 @@ class RecoverEvmGiftTest {
 
         verify(repository).observeGifts()
         verifyNoMoreInteractions(repository)
-        verifyNoInteractions(secrets)
     }
 
     @Test
@@ -133,7 +127,6 @@ class RecoverEvmGiftTest {
 
         verify(repository).observeGifts()
         verifyNoMoreInteractions(repository)
-        verifyNoInteractions(secrets)
     }
 
     @Test
@@ -156,19 +149,18 @@ class RecoverEvmGiftTest {
         interactor.syncGiftsState()
 
         verify(repository).updateGiftState(gift.id, Gift.Status.AWAITING_FUNDING, Gift.Status.PENDING)
-        verifyNoInteractions(secrets)
     }
 
     @Test
-    fun `a late definitive failure removes only an unfunded draft and its seed`() = runTest {
+    fun `a reverted funding receipt keeps the unfunded draft`() = runTest {
         stubBalance(BigInteger.ZERO)
         val reverted = EvmTransferOutcome.Included(successful = false, fee = null, blockHash = "0xabc", blockNumber = BigInteger.ONE)
         `when`(wallet.observeGiftFunding(gift.chainId, address)).thenReturn(flowOf(reverted))
-        `when`(repository.removeUnfundedGift(gift.id)).thenReturn(true)
 
         interactor.syncGiftsState()
 
-        verify(secrets).removeGiftAccountSeed(gift.giftAccountId)
+        verify(repository).observeGifts()
+        verifyNoMoreInteractions(repository)
     }
 
     @Test
@@ -179,7 +171,6 @@ class RecoverEvmGiftTest {
         interactor.syncGiftsState()
 
         verify(repository).updateGiftState(gift.id, Gift.Status.AWAITING_FUNDING, Gift.Status.PENDING)
-        verifyNoInteractions(secrets)
     }
 
     @Test
@@ -191,7 +182,6 @@ class RecoverEvmGiftTest {
 
         verify(repository).observeGifts()
         verifyNoMoreInteractions(repository)
-        verifyNoInteractions(secrets)
     }
 
     @Test
@@ -252,7 +242,6 @@ class RecoverEvmGiftTest {
 
         verify(repository).observeGifts()
         verifyNoMoreInteractions(repository)
-        verifyNoInteractions(secrets)
     }
 
     @Test
@@ -264,7 +253,6 @@ class RecoverEvmGiftTest {
 
         verify(repository).observeGifts()
         verifyNoMoreInteractions(repository)
-        verifyNoInteractions(secrets)
     }
 
     @Test
@@ -301,7 +289,6 @@ class RecoverEvmGiftTest {
         interactor.syncGiftsState()
 
         verify(repository).updateGiftState(gift.id, Gift.Status.AWAITING_FUNDING, Gift.Status.PENDING)
-        verifyNoInteractions(secrets)
     }
 
     @Test

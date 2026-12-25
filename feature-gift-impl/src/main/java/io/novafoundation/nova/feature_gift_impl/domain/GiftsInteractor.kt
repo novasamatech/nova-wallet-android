@@ -11,14 +11,11 @@ import io.novafoundation.nova.common.utils.isZero
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_account_api.domain.model.addressIn
-import io.novafoundation.nova.feature_gift_impl.data.GiftSecretsRepository
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.WalletRepository
 import io.novafoundation.nova.runtime.ext.addressOf
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -54,7 +51,6 @@ class RealGiftsInteractor(
     private val chainRegistry: ChainRegistry,
     private val selectedAccountUseCase: SelectedAccountUseCase,
     private val walletRepository: WalletRepository,
-    private val giftSecrets: GiftSecretsRepository,
     private val accounts: AccountRepository
 ) : GiftsInteractor {
 
@@ -136,11 +132,8 @@ class RealGiftsInteractor(
         val balance = queryBalance(gift, chain, asset, replacement)
         if (balance.coversGiftFunding(gift.expectedFundingAmount)) {
             giftsRepository.updateGiftState(gift.id, Gift.Status.AWAITING_FUNDING, Gift.Status.PENDING)
-        } else if (funding is EvmTransferOutcome.Included && balance.total.isZero) {
-            withContext(NonCancellable) {
-                if (giftsRepository.removeUnfundedGift(gift.id)) giftSecrets.removeGiftAccountSeed(gift.giftAccountId)
-            }
         }
+        // Never drop an unfunded draft here: its seed is the only access to the address if a reverted transfer lands after a reorg.
     }
 
     @Throws(SocketTimeoutException::class, EvmRpcException::class)
