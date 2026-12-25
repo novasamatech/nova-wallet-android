@@ -75,7 +75,7 @@ class BalancingHttpWeb3jService(
         val payload: String = objectMapper.writeValueAsString(request)
 
         if (request.method == SEND_RAW_TRANSACTION) {
-            return submissionCall(payload).execute().parseSingleResponse(responseType).throwOnRpcError()
+            return submit(payload, responseType)
         }
 
         val result = makeRetryingRequest(
@@ -91,18 +91,7 @@ class BalancingHttpWeb3jService(
 
         if (request.method == SEND_RAW_TRANSACTION) {
             val future = CallCancellableFuture<T>()
-            val call = submissionCall(payload)
-            future.call = call
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    future.completeExceptionally(e)
-                }
-
-                override fun onResponse(call: Call, response: okhttp3.Response) {
-                    runCatching { response.parseSingleResponse(responseType).throwOnRpcError() }
-                        .fold(future::complete, future::completeExceptionally)
-                }
-            })
+            enqueueSubmission(future, payload, responseType, currentNode(), refusal = null)
             return future
         }
 
@@ -114,8 +103,72 @@ class BalancingHttpWeb3jService(
     }
 
     @Throws(IOException::class)
-    private fun submissionCall(payload: String): Call {
-        val node = nodeSwitcher.current() ?: throw IOException("No HTTP node available")
+    private fun currentNode(): NodeWithSaturatedUrl = nodeSwitcher.current() ?: throw IOException("No HTTP node available")
+
+    @Throws(IOException::class, ClientConnectionException::class, EvmRpcException::class)
+    private fun <T : Response<*>> submit(payload: String, responseType: Class<T>): T {
+        val node = currentNode()
+        val proxy = proxyClientFor(node)
+        return try {
+            submissionCall(payload, node, proxy ?: submissionClient).execute().parseSubmission(responseType, viaProxy = proxy != null)
+        } catch (refusal: EvmProxyRefusal) {
+            try {
+                submissionCall(payload, node, submissionClient).execute().parseSubmission(responseType, viaProxy = false)
+            } catch (failure: Exception) {
+                throw refusal.outcomeAfter(failure)
+            }
+        }
+    }
+
+    private fun <T : Response<*>> enqueueSubmission(
+        future: CallCancellableFuture<T>,
+        payload: String,
+        responseType: Class<T>,
+        node: NodeWithSaturatedUrl,
+        refusal: EvmProxyRefusal?,
+    ) {
+        val proxy = if (refusal == null) proxyClientFor(node) else null
+        val call = submissionCall(payload, node, proxy ?: submissionClient)
+        future.call = call
+        if (future.isCancelled) return
+
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = fail(e)
+
+            override fun onResponse(call: Call, response: okhttp3.Response) {
+                try {
+                    future.complete(response.parseSubmission(responseType, viaProxy = proxy != null))
+                } catch (refused: EvmProxyRefusal) {
+                    if (!future.isCancelled) enqueueSubmission(future, payload, responseType, node, refused)
+                } catch (failure: Exception) {
+                    fail(failure)
+                }
+            }
+
+            private fun fail(failure: Exception) {
+                future.completeExceptionally(refusal?.outcomeAfter(failure) ?: failure)
+            }
+        })
+    }
+
+    @Throws(IOException::class, ClientConnectionException::class, EvmRpcException::class, EvmProxyRefusal::class)
+    private fun <T : Response<*>> okhttp3.Response.parseSubmission(responseType: Class<T>, viaProxy: Boolean): T {
+        val result = try {
+            parseSingleResponse(responseType)
+        } catch (failure: EvmHttpException) {
+            // A rejected bearer never reaches a node. The authenticator has already dropped a token that was verified as invalid.
+            if (viaProxy && failure.isUnauthorized) throw EvmProxyRefusal(failure, mayBeForwarded = false)
+            if (viaProxy && failure.isRateLimited) throw EvmProxyRefusal(failure, mayBeForwarded = true)
+            throw failure
+        }
+        val error = result.error
+        if (viaProxy && error != null && isProxyUnavailable(error.code)) {
+            throw EvmProxyRefusal(EvmRpcException(error.code, error.message), mayBeForwarded = true)
+        }
+        return result.throwOnRpcError()
+    }
+
+    private fun submissionCall(payload: String, node: NodeWithSaturatedUrl, client: OkHttpClient): Call {
         val body = object : RequestBody() {
             override fun contentType() = HttpService.JSON_MEDIA_TYPE
 
@@ -127,7 +180,6 @@ class BalancingHttpWeb3jService(
         }
 
         val request = okhttp3.Request.Builder().url(node.saturatedUrl).post(body).build()
-        val client = proxyClientFor(node) ?: submissionClient
         return client.newCall(request)
     }
 

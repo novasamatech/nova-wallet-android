@@ -39,6 +39,7 @@ import okhttp3.Protocol
 import okhttp3.Request as HttpRequest
 import okhttp3.Response as HttpResponse
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -286,11 +287,55 @@ class EvmRpcProxyTest {
             assertEquals("infra.test", backend.sent.single().url.host)
         }
 
-        val backend = Backend(proxyBody = rpcError(-32005))
+        val backend = Backend(proxyBody = rpcError(-32000))
         val proxy = createProxy()
         val service = createService(backend, proxy)
         val failure = runCatching { submission(service).send() }.exceptionOrNull()
         assertTrue(failure is EvmRpcException)
+        assertEquals("infra.test", backend.sent.single().url.host)
+    }
+
+    @Test(timeout = 5_000)
+    fun `a submission refused by the proxy sends the same bytes to a public node once`() {
+        val refusals = listOf(-32005, -32014, -32015, -32016).map { Backend(proxyBody = rpcError(it)) } +
+            listOf(401, 429).map { Backend(failedHost = "infra.test", failedStatus = it) }
+        for (backend in refusals) {
+            for (async in listOf(false, true)) {
+                backend.sent.clear()
+                val service = createService(backend, createProxy())
+                val request = submission(service)
+                val response = if (async) request.sendAsync().get(3, TimeUnit.SECONDS) else request.send()
+
+                assertEquals("0x2a", response.transactionHash)
+                assertEquals(listOf("infra.test", "public-a.test"), backend.sent.map { it.url.host })
+                val (first, second) = backend.sent.map { sent -> Buffer().also { requireNotNull(sent.body).writeTo(it) }.readUtf8() }
+                assertEquals(first, second)
+                assertNull(backend.sent.last().header("Authorization"))
+            }
+        }
+    }
+
+    @Test(timeout = 5_000)
+    fun `a public rejection is definitive only when the proxy could not forward the submission`() {
+        val rejection = """{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"insufficient funds"}}"""
+        val unauthorized = Backend(failedHost = "infra.test", failedStatus = 401, publicBody = rejection)
+        val timedOut = Backend(proxyBody = rpcError(-32015), publicBody = rejection)
+
+        fun failureOf(backend: Backend): Throwable? {
+            val request = submission(createService(backend, createProxy()))
+            return runCatching { request.sendAsync().get(3, TimeUnit.SECONDS) }.exceptionOrNull()?.cause
+        }
+
+        assertTrue(requireNotNull(failureOf(unauthorized)?.message).contains("insufficient funds"))
+        assertFalse(requireNotNull(failureOf(timedOut)?.message).contains("insufficient funds"))
+    }
+
+    @Test(timeout = 5_000)
+    fun `an unavailable proxy never replays a submission`() {
+        val backend = Backend(failedHost = "infra.test", failedStatus = 503)
+        val service = createService(backend, createProxy())
+
+        assertTrue(runCatching { submission(service).send() }.isFailure)
         assertEquals("infra.test", backend.sent.single().url.host)
     }
 
