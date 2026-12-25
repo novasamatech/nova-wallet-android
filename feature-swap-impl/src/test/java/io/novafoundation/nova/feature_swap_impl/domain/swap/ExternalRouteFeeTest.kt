@@ -52,6 +52,7 @@ import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentProviderReg
 import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
+import io.novafoundation.nova.feature_account_api.data.signer.NovaSigner
 import io.novafoundation.nova.feature_account_api.data.signer.SignerProvider
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
@@ -113,6 +114,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito.`when`
 import org.mockito.Mockito.doAnswer
@@ -158,6 +160,8 @@ class ExternalRouteFeeTest {
 
     private val chainStateRepository = mock(ChainStateRepository::class.java)
 
+    private val signer = mock(NovaSigner::class.java)
+
     private val signerProvider = mock(SignerProvider::class.java)
 
     private val service = RealSwapService(
@@ -189,6 +193,12 @@ class ExternalRouteFeeTest {
 
     private lateinit var swapHost: AssetExchange.SwapHost
 
+    @Before
+    fun setUp() = runBlocking<Unit> {
+        whenever(signerProvider.rootSignerFor(any())).thenReturn(signer)
+        whenever(signer.callExecutionType()).thenReturn(CallExecutionType.IMMEDIATE)
+    }
+
     @Test
     fun `receive selection permits adding a chain account before confirming the pair`() = runBlocking {
         verifyAddingAccount(selectingPay = false)
@@ -197,6 +207,19 @@ class ExternalRouteFeeTest {
     @Test
     fun `pay selection permits adding an Ethereum address before confirming the pair`() = runBlocking {
         verifyAddingAccount(selectingPay = true)
+    }
+
+    @Test
+    fun `a delayed signer is never offered an external exchange`() = runBlocking {
+        whenever(signer.callExecutionType()).thenReturn(CallExecutionType.DELAYED)
+        prepareSelection()
+        depositEdge(from = dot, to = eth)
+        addEthereumAddress(chainSpecific = false)
+
+        mockStatic(Log::class.java).use {
+            val options = service.selectionAvailability(dot.fullId, selectingPay = false, metaAccountId = 7, computationScope = this).first()
+            assertFalse(eth.fullId in options.compatible)
+        }
     }
 
     private suspend fun CoroutineScope.verifyAddingAccount(selectingPay: Boolean) {

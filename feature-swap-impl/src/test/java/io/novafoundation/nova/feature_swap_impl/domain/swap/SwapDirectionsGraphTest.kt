@@ -3,6 +3,7 @@ package io.novafoundation.nova.feature_swap_impl.domain.swap
 import io.novafoundation.nova.common.domain.ExtendedLoadingState
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.common.utils.graph.EdgeVisitFilter
+import io.novafoundation.nova.feature_account_api.data.signer.CallExecutionType
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import kotlinx.coroutines.flow.MutableStateFlow
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapRestrictionKind
@@ -234,6 +235,16 @@ class SwapDirectionsGraphTest {
         val parallel = combineSwapDirections(listOf(directions(xcm, provider, regular, afterTao))).first().graph
         assertTrue(usdt in parallel.findAllPossibleDestinations(hydraDot))
         assertEquals(listOf(listOf(xcm, regular, afterTao)), parallel.findDijkstraPathsBetween(hydraDot, usdt, 1))
+    }
+
+    @Test
+    fun `a delayed signer can use on-chain routes but never an external deposit`() {
+        val external = edge(dot, usdt, exchangeType = SwapExchangeType.EXCHANGER_A)
+        val onChain = mock(OnChainSwapEdge::class.java)
+
+        assertTrue(onChain.canExecuteWith(CallExecutionType.DELAYED))
+        assertFalse(external.canExecuteWith(CallExecutionType.DELAYED))
+        assertTrue(external.canExecuteWith(CallExecutionType.IMMEDIATE))
     }
 
     @Test

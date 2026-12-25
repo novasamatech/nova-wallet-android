@@ -11,6 +11,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapRestrictionKind
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapRegionUnavailableException
 import kotlinx.coroutines.flow.flatMapLatest
 import io.novafoundation.nova.common.utils.graph.EdgeVisitFilter
+import io.novafoundation.nova.feature_account_api.data.signer.CallExecutionType
 import io.novafoundation.nova.common.utils.graph.findAllPossibleDestinations
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapAssetRole
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapSelectionAvailability
@@ -104,6 +105,12 @@ internal sealed interface RouteScope {
             require(route.dropLast(1).none { it.to == receive }) { "Selected route reaches the receive asset before the final step" }
         }
     }
+}
+
+/** An external deposit must be sent at once. With a delayed signer the order can expire before the others approve. */
+internal fun SwapGraphEdge.canExecuteWith(executionType: CallExecutionType): Boolean = when (executionType) {
+    CallExecutionType.IMMEDIATE -> true
+    CallExecutionType.DELAYED -> this is OnChainSwapEdge
 }
 
 internal fun EdgeVisitFilter<SwapGraphEdge>.forRoutes(scope: RouteScope): EdgeVisitFilter<SwapGraphEdge> = when (scope) {

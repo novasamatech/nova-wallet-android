@@ -1122,6 +1122,8 @@ internal class RealSwapService(
             if (!canUseAccount(chainAndAssetIn.chain, selectingOrigin)) return false
             if (!canUseAccount(chainAndAssetOut.chain, selecting == SwapAssetRole.RECEIVE)) return false
 
+            if (!edge.canExecuteWith(callExecutionType.get())) return false
+
             // First path segments don't have any extra restrictions
             if (pathPredecessor == null) return true
 
