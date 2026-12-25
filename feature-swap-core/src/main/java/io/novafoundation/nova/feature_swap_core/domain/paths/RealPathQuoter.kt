@@ -155,7 +155,7 @@ private class RealPathQuoter<E : QuotableEdge>(
                 providerWarning = amounts.providerWarning,
             )
         }
-        return quoted.withFees(SwapDirection.SPECIFIED_IN, netAmountOut = available, compareFees = compareFees)
+        return quoted.withFees(SwapDirection.SPECIFIED_IN, netAmountOut = available, requestedAmountOut = available, compareFees = compareFees)
     }
 
     private suspend fun quoteBuy(
@@ -184,12 +184,13 @@ private class RealPathQuoter<E : QuotableEdge>(
             if (index == path.lastIndex) netAmountOut = amounts.specified - fee
             required = amounts.counterpart
         }
-        return quoted.asReversed().withFees(SwapDirection.SPECIFIED_OUT, netAmountOut, compareFees)
+        return quoted.asReversed().withFees(SwapDirection.SPECIFIED_OUT, netAmountOut, requestedAmountOut = amount, compareFees = compareFees)
     }
 
     private suspend fun Path<QuotedEdge<E>>.withFees(
         direction: SwapDirection,
         netAmountOut: BigInteger,
+        requestedAmountOut: BigInteger,
         compareFees: Boolean
     ): QuotedPath<E> {
         // Ranking can require a network fee request. A single route still gets its exact fee before review.
@@ -198,6 +199,12 @@ private class RealPathQuoter<E : QuotableEdge>(
         } else {
             PathRoughFeeEstimation.zero()
         }
-        return QuotedPath(direction = direction, path = this, roughFeeEstimation = roughFee, netAmountOut = netAmountOut)
+        return QuotedPath(
+            direction = direction,
+            path = this,
+            roughFeeEstimation = roughFee,
+            netAmountOut = netAmountOut,
+            requestedAmountOut = requestedAmountOut,
+        )
     }
 }

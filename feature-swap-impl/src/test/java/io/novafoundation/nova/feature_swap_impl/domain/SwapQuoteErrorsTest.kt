@@ -246,6 +246,28 @@ class SwapQuoteErrorsTest {
     }
 
     @Test
+    fun `a cheaper buy route cannot win by delivering less than requested`() = runBlocking<Unit> {
+        fun route(amountIn: Long, amountOut: Long) = object : QuotableEdge by edge({ BigInteger.ONE }) {
+            override suspend fun quoteAmounts(amount: BigInteger, direction: SwapDirection, isIntermediate: Boolean): QuotedAmounts {
+                return QuotedAmounts(specified = amountOut.toBigInteger(), counterpart = amountIn.toBigInteger())
+            }
+        }
+        val exact = route(amountIn = 100, amountOut = 50)
+        val partial = route(amountIn = 90, amountOut = 49)
+        val generous = route(amountIn = 101, amountOut = 60)
+
+        mockStatic(Log::class.java).use {
+            suspend fun best(vararg edges: QuotableEdge): QuotableEdge {
+                val quoter = factory.create(flowOf(Graph.create(edges.toList())), this, null, null)
+                return quoter.findBestPath(input, output, 50.toBigInteger(), SwapDirection.SPECIFIED_OUT).bestPath.path.single().edge
+            }
+            assertSame(exact, best(partial, exact))
+            assertSame(generous, best(exact, generous))
+            assertSame(partial, best(partial))
+        }
+    }
+
+    @Test
     fun `no route is distinct from a route without liquidity`() = runBlocking<Unit> {
         mockStatic(Log::class.java).use {
             val noRoute = factory.create(flowOf(Graph.create(emptyList<QuotableEdge>())), this, null, null)

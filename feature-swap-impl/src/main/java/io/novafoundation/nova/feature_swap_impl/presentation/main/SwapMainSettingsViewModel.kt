@@ -1016,10 +1016,15 @@ class SwapMainSettingsViewModel internal constructor(
         return toLoadingState { quote -> executionTimeFormatter.format(quote.executionEstimate) }
     }
 
-    private fun updateQuotedInput(settings: SwapSettings, amountIn: ChainAssetWithAmount, amountOut: ChainAssetWithAmount, exact: Boolean = false) {
+    private suspend fun updateQuotedInput(settings: SwapSettings, amountIn: ChainAssetWithAmount, amountOut: ChainAssetWithAmount, exact: Boolean = false) {
         when (settings.swapDirection) {
             SwapDirection.SPECIFIED_IN -> amountOutInput.updateInput(amountOut.chainAsset, amountOut.amount, exact)
-            SwapDirection.SPECIFIED_OUT -> amountInInput.updateInput(amountIn.chainAsset, amountIn.amount, exact)
+            SwapDirection.SPECIFIED_OUT -> {
+                amountInInput.updateInput(amountIn.chainAsset, amountIn.amount, exact)
+                // An external quote can deliver another amount than the user asked for.
+                val shownAmountOut = amountOutInput.amountState.first().value?.let(amountOut.chainAsset::planksFromAmount)
+                if (shownAmountOut != amountOut.amount) amountOutInput.updateInput(amountOut.chainAsset, amountOut.amount, exact = true)
+            }
             null -> Unit
         }
     }
