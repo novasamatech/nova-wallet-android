@@ -65,10 +65,6 @@ data class SwapHistoryRecord(
             lastStepHasOrderAttempt = (steps.last() as? SwapHistoryStep.ExchangerA)?.attempts?.isNotEmpty() == true,
         )
 
-    fun hasUnknownDelayedResult(now: Long): Boolean {
-        return status == Status.PENDING && steps.any { it is SwapHistoryStep.OnChain && it.execution?.hasUnknownResult(now) == true }
-    }
-
     val isActive: Boolean
         get() = status.isActive
 
@@ -85,6 +81,10 @@ data class SwapHistoryRecord(
 
     val pay: SwapHistoryPay.Known
         get() = steps.first().recordedPay ?: SwapHistoryPay.Estimated(amountIn)
+
+    fun hasUnknownDelayedResult(now: Long): Boolean {
+        return status == Status.PENDING && steps.any { it is SwapHistoryStep.OnChain && it.execution?.hasUnknownResult(now) == true }
+    }
 
     fun stepPay(index: Int): SwapHistoryPay {
         val step = steps[index]

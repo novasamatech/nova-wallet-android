@@ -1556,7 +1556,7 @@ class ExternalSwapOrderInteractorTest {
             termsPreferences = termsPreferences,
             orderSessions = sessions,
             debugSettings = debugSettings,
-        orderAnalytics = orderAnalytics,
+            orderAnalytics = orderAnalytics,
         )
     }
 

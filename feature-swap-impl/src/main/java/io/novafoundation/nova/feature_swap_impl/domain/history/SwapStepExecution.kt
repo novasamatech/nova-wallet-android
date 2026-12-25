@@ -29,16 +29,16 @@ data class SwapStepExecution(
             is State.Completed -> Status.COMPLETED
         }
 
-    /** Other signers execute a delayed swap in a transaction the app does not follow, so its result never arrives here. */
-    internal fun hasUnknownResult(now: Long): Boolean {
-        return state == State.AwaitingExecution && (now - createdAt).milliseconds >= DELAYED_RESULT_TIMEOUT
-    }
-
     internal val needsOriginLookup: Boolean
         get() = signedHash != null && (state == State.SubmissionUnknown || state == State.OriginExecuted)
 
     internal val needsRecovery: Boolean
         get() = state == State.Signing || needsOriginLookup
+
+    /** Other signers execute a delayed swap in a transaction the app does not follow, so its result never arrives here. */
+    internal fun hasUnknownResult(now: Long): Boolean {
+        return state == State.AwaitingExecution && (now - createdAt).milliseconds >= DELAYED_RESULT_TIMEOUT
+    }
 
     sealed interface State {
 
