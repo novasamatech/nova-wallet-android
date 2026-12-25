@@ -362,12 +362,12 @@ class EvmRpcProxyTest {
     }
 
     @Test(timeout = 5_000)
-    fun `failed HTTP reads stop after the proxy and all public nodes`() {
+    fun `reads refused by every node stop after the proxy and all public nodes`() {
         val hosts = Collections.synchronizedList(mutableListOf<String>())
         val network = Interceptor { chain ->
             val request = chain.request()
             hosts += request.url.host
-            Backend(failedHost = request.url.host, failedStatus = 503).intercept(chain)
+            Backend(failedHost = request.url.host, failedStatus = 403).intercept(chain)
         }
         val service = createService(network, createProxy())
         val future = read(service).sendAsync()
@@ -420,6 +420,27 @@ class EvmRpcProxyTest {
 
         assertEquals(BigInteger.valueOf(42), result.blockNumber)
         assertEquals(3, attempts.get())
+    }
+
+    @Test(timeout = 5_000)
+    fun `a pending balance read recovers after every node was rate limited or unavailable`() {
+        for (status in listOf(429, 503)) {
+            val attempts = AtomicInteger()
+            val backend = Backend()
+            val failing = Backend(failedHost = "public-a.test", failedStatus = status)
+            val failingOther = Backend(failedHost = "public-b.test", failedStatus = status)
+            val limited = Interceptor { chain ->
+                when (attempts.incrementAndGet()) {
+                    1 -> failing.intercept(chain)
+                    2 -> failingOther.intercept(chain)
+                    else -> backend.intercept(chain)
+                }
+            }
+
+            val result = read(createService(limited, proxy = null)).sendAsync().get(2, TimeUnit.SECONDS)
+            assertEquals(BigInteger.valueOf(42), result.blockNumber)
+            assertEquals(3, attempts.get())
+        }
     }
 
     @Test(timeout = 5_000)

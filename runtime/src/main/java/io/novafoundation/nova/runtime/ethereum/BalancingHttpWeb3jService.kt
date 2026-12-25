@@ -240,8 +240,8 @@ class BalancingHttpWeb3jService(
                     future.completeExceptionally(failure)
                 } else if (attempts.hasNext()) {
                     enqueueRetryingRequest(future, payload, retriableProcessResponse, nonRetriableProcessResponse, attempts)
-                } else if (failure is IOException && failure !is JsonProcessingException) {
-                    // Keep pending balance reads alive across a network outage.
+                } else if (failure.isTemporary()) {
+                    // Keep pending balance reads alive across a network outage or a rate limit.
                     scheduleRetry(future, payload, retriableProcessResponse, nonRetriableProcessResponse)
                 } else {
                     future.completeExceptionally(failure)
@@ -286,6 +286,12 @@ class BalancingHttpWeb3jService(
         )
     }
 
+    private fun Exception.isTemporary(): Boolean = when (this) {
+        is JsonProcessingException -> false
+        is EvmHttpException -> isTemporary
+        else -> this is IOException
+    }
+
     private fun Call.canRetry(failure: Exception): Boolean {
         if (failure is CancellationException || isCanceled() || Thread.currentThread().isInterrupted) return false
         val cause = failure.cause
@@ -327,7 +333,7 @@ class BalancingHttpWeb3jService(
 
     @Throws(IOException::class, ClientConnectionException::class)
     private fun <T : Response<*>> okhttp3.Response.parseSingleResponse(responseType: Class<T>): T = use {
-        if (!isSuccessful) throw ClientConnectionException("HTTP $code")
+        if (!isSuccessful) throw EvmHttpException(code)
         val bytes = body?.bytes() ?: throw ClientConnectionException("Missing RPC response")
         val result = objectMapper.readValue(bytes, responseType) ?: throw ClientConnectionException("Invalid RPC response")
         if (result.hasError()) request.tag(EvmRpcProxy::class.java)?.checkReadError(result.error.code)
@@ -336,7 +342,7 @@ class BalancingHttpWeb3jService(
 
     @Throws(IOException::class, ClientConnectionException::class)
     private fun okhttp3.Response.parseBatchResponse(origin: BatchRequest): BatchResponse {
-        if (!isSuccessful) throw ClientConnectionException("HTTP $code")
+        if (!isSuccessful) throw EvmHttpException(code)
         val bodyContent = body?.string() ?: throw ClientConnectionException("Missing RPC response")
         return BatchResponse(origin.requests, origin.parseResponse(bodyContent, request.tag(EvmRpcProxy::class.java)))
     }
