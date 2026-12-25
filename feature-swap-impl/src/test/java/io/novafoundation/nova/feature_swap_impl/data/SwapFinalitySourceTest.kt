@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
@@ -33,6 +34,27 @@ class SwapFinalitySourceTest {
         runCurrent()
         assertTrue(result.isCompleted)
         result.await()
+    }
+
+    @Test
+    fun `failed reads and slow finality do not abort an executed step`() = runTest {
+        whenever(rpcCalls.getBlockHeader("chain", "included")).thenAnswer { throw IOException("offline") }.thenReturn(header(10))
+        whenever(rpcCalls.getFinalizedHead("chain")).thenAnswer { throw IOException("offline") }.thenReturn("finalized")
+        whenever(rpcCalls.getBlockHeader("chain", "finalized")).thenAnswer { header(if (testScheduler.currentTime < 300_000) 9 else 10) }
+        whenever(rpcCalls.getBlockHash("chain", BigInteger.TEN)).thenReturn("included")
+
+        source.awaitFinalized("chain", "included")
+        assertTrue(testScheduler.currentTime >= 300_000)
+    }
+
+    @Test
+    fun `a permanently unavailable node reports its last failure`() = runTest {
+        val offline = IOException("offline")
+        whenever(rpcCalls.getBlockHeader("chain", "included")).thenAnswer { throw offline }
+
+        val failure = runCatching { source.awaitFinalized("chain", "included") }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertSame(offline, failure?.cause)
     }
 
     @Test
