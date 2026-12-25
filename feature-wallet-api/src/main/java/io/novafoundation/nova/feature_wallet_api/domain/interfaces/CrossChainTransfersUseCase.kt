@@ -5,7 +5,6 @@ import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.Extri
 
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
-import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransferBase
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransferDirection
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
@@ -59,7 +58,7 @@ interface CrossChainTransfersUseCase {
         transfer: AssetTransferBase,
         computationalScope: CoroutineScope,
         submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
-    ): Result<ExtrinsicSubmission>
+    ): Result<ExtrinsicExecutionResult>
 
     /**
      * @return result of actual received balance on destination

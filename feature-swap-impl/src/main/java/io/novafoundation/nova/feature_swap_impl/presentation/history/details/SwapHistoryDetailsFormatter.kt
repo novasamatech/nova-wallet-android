@@ -49,6 +49,8 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
             ExternalSwapHistoryState.CreationPending -> resourceManager.getString(R.string.swap_order_creation_unknown)
             ExternalSwapHistoryState.Creating, is ExternalSwapHistoryState.Created, null -> external?.message
         }
+        val unknownResult = record.hasUnknownDelayedResult(System.currentTimeMillis())
+        val unknownResultMessage = if (unknownResult) resourceManager.getString(R.string.swap_history_result_unknown_message) else null
         val button = button(record)
         val continuation = record.continuation as? SwapContinuation.Available
         val partialMessage = when {
@@ -67,9 +69,9 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
         )
         return SwapHistoryDetailsModel(
             date = record.createdAt?.let(resourceManager::formatDateTime),
-            appearance = appearance(record.status),
-            status = historyFormatter.status(record.status, simulated = simulated),
-            message = listOfNotNull(simulationNotice, orderMessage, partialMessage).joinToString("\n\n").ifEmpty { null },
+            appearance = if (unknownResult) Appearance.WARNING else appearance(record.status),
+            status = historyFormatter.status(record),
+            message = listOfNotNull(simulationNotice, orderMessage, partialMessage, unknownResultMessage).joinToString("\n\n").ifEmpty { null },
             warning = listOfNotNull(warning, external?.warning).joinToString("\n\n").ifEmpty { null },
             parts = parts,
             rate = rate(record),

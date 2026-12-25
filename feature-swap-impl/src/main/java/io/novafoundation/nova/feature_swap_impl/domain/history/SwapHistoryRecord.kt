@@ -65,6 +65,10 @@ data class SwapHistoryRecord(
             lastStepHasOrderAttempt = (steps.last() as? SwapHistoryStep.ExchangerA)?.attempts?.isNotEmpty() == true,
         )
 
+    fun hasUnknownDelayedResult(now: Long): Boolean {
+        return status == Status.PENDING && steps.any { it is SwapHistoryStep.OnChain && it.execution?.hasUnknownResult(now) == true }
+    }
+
     val isActive: Boolean
         get() = status.isActive
 

@@ -371,7 +371,7 @@ class SwapHistoryDetailsFormatterTest {
         val completed = SwapHistoryStep.OnChain(route = listOf(edge("DOT", "HDX")), execution = execution("completed"))
         val pending = SwapHistoryStep.OnChain(
             route = listOf(edge("HDX", "USDT")),
-            execution = execution("pending").copy(state = SwapStepExecution.State.AwaitingExecution),
+            execution = execution("pending").copy(state = SwapStepExecution.State.AwaitingExecution, createdAt = System.currentTimeMillis()),
         )
         val external = SwapHistoryStep.ExchangerA(route = listOf(edge("USDT", "DOT")), attempts = emptyList())
 
@@ -380,6 +380,31 @@ class SwapHistoryDetailsFormatterTest {
         assertEquals(SwapHistoryDetailsModel.Appearance.PENDING, model.appearance)
         assertEquals(1, model.parts.count { it.header.status == SwapStageStatus.COMPLETED })
         assertEquals(2, model.parts.flatMap { it.rows }.count { it.title == R.string.swap_route_segment_swap_title })
+    }
+
+    @Test
+    fun `a delayed swap stops looking pending after an hour without offering a second swap`() = runTest {
+        fun swap(ageMinutes: Long, state: SwapStepExecution.State): SwapHistoryRecord {
+            val createdAt = System.currentTimeMillis() - ageMinutes * 60_000
+            val execution = execution("hash").copy(state = state, createdAt = createdAt)
+            return record(SwapHistoryStep.OnChain(route = listOf(edge("DOT", "USDT")), execution = execution))
+        }
+
+        val recent = format(swap(ageMinutes = 59, state = SwapStepExecution.State.AwaitingExecution), chains)
+        assertEquals(R.string.transaction_status_pending.toString(), recent.status)
+        assertEquals(SwapHistoryDetailsModel.Appearance.PENDING, recent.appearance)
+        assertEquals(null, recent.message)
+
+        val old = format(swap(ageMinutes = 60, state = SwapStepExecution.State.AwaitingExecution), chains)
+        assertEquals(R.string.swap_history_result_unknown.toString(), old.status)
+        assertEquals(SwapHistoryDetailsModel.Appearance.WARNING, old.appearance)
+        assertEquals(R.string.swap_history_result_unknown_message.toString(), old.message)
+        assertEquals(SwapStageStatus.UNKNOWN, old.parts.single().header.status)
+        assertEquals(R.string.swap_history_result_unknown.toString(), old.parts.single().rows.single().secondary)
+        assertEquals(null, old.button)
+
+        val immediate = format(swap(ageMinutes = 60, state = SwapStepExecution.State.OriginExecuted), chains)
+        assertEquals(R.string.transaction_status_pending.toString(), immediate.status)
     }
 
     @Test

@@ -12,7 +12,6 @@ import io.novafoundation.nova.common.utils.isPositive
 import io.novafoundation.nova.common.utils.withFlowScope
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
-import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFee
 import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
@@ -168,9 +167,9 @@ internal class RealCrossChainTransfersUseCase(
         transfer: AssetTransferBase,
         computationalScope: CoroutineScope,
         submissionCallbacks: ExtrinsicSubmissionCallbacks?,
-    ): Result<ExtrinsicSubmission> {
+    ): Result<ExtrinsicExecutionResult> {
         val transferConfiguration = transferConfigurationFor(transfer, computationalScope)
-        return crossChainTransactor.performTransfer(transferConfiguration, transfer, crossChainFee = Balance.ZERO, submissionCallbacks = submissionCallbacks)
+        return crossChainTransactor.performTransferAwaitingOrigin(transferConfiguration, transfer, submissionCallbacks)
     }
 
     override suspend fun ExtrinsicService.performTransferAndTrackTransfer(

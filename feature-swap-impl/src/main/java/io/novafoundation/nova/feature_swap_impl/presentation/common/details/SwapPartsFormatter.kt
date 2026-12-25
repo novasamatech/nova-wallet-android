@@ -66,7 +66,8 @@ internal class SwapPartsFormatter @Inject constructor(
             } else {
                 name
             }
-            val status = last.status.stageStatus()
+            val unknownResult = (last as? SwapHistoryStep.OnChain)?.execution?.hasUnknownResult(System.currentTimeMillis()) == true
+            val status = if (unknownResult) SwapStageStatus.UNKNOWN else last.status.stageStatus()
             val timestamp = when (last) {
                 is SwapHistoryStep.OnChain -> last.execution?.createdAt
                 is SwapHistoryStep.ExchangerA -> record.externalExecution?.updatedAt?.time
@@ -154,19 +155,22 @@ internal class SwapPartsFormatter @Inject constructor(
                 Row(
                     title = title,
                     value = hash.ellipsizeMiddle(4),
-                    secondary = stateLabel(execution.state),
+                    secondary = stateLabel(execution),
                     action = action,
                 )
             )
         }
     }
 
-    private fun stateLabel(state: SwapStepExecution.State): String? {
-        val label = when (state) {
+    private fun stateLabel(execution: SwapStepExecution): String? {
+        val label = when (execution.state) {
             SwapStepExecution.State.Signing -> R.string.swap_history_signing
             SwapStepExecution.State.NotSubmitted -> R.string.swap_history_not_submitted
             SwapStepExecution.State.SubmissionUnknown -> R.string.swap_execution_unknown_title
-            SwapStepExecution.State.AwaitingExecution -> R.string.swap_history_awaiting_execution
+            SwapStepExecution.State.AwaitingExecution -> {
+                val unknownResult = execution.hasUnknownResult(System.currentTimeMillis())
+                if (unknownResult) R.string.swap_history_result_unknown else R.string.swap_history_awaiting_execution
+            }
             SwapStepExecution.State.OriginExecuted -> R.string.swap_history_origin_executed
             SwapStepExecution.State.Failed -> R.string.common_failed
             SwapStepExecution.State.DeliveryFailed -> R.string.swap_history_delivery_failed

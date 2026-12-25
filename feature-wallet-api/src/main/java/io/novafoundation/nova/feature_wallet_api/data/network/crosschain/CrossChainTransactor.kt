@@ -29,6 +29,14 @@ interface CrossChainTransactor {
         submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
     ): Result<ExtrinsicSubmission>
 
+    /** Waits for the origin only. With a delayed signer the transfer itself is executed later by another extrinsic. */
+    context(ExtrinsicService)
+    suspend fun performTransferAwaitingOrigin(
+        configuration: CrossChainTransferConfiguration,
+        transfer: AssetTransferBase,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
+    ): Result<ExtrinsicExecutionResult>
+
     suspend fun requiredRemainingAmountAfterTransfer(configuration: CrossChainTransferConfiguration): Balance
 
     /**

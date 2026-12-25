@@ -53,7 +53,7 @@ class SwapHistoryFormatter @Inject constructor(
                 else -> R.color.text_primary
             },
             indicator = indicator,
-            status = status(operationStatus, simulated),
+            status = status(record),
             date = record.createdAt?.let { resourceManager.formatTime(it) },
             createdAt = record.createdAt,
         )
@@ -134,10 +134,14 @@ class SwapHistoryFormatter @Inject constructor(
         }
     }
 
-    fun status(status: Status, simulated: Boolean = false): String {
-        val label = when (status) {
+    fun status(record: SwapHistoryRecord): String {
+        val simulated = record.simulation != ChangeNowSimulation.DISABLED
+        val label = when (record.status) {
             Status.NOT_STARTED -> R.string.swap_history_not_started
-            Status.PENDING -> R.string.transaction_status_pending
+            Status.PENDING -> {
+                val unknownResult = record.hasUnknownDelayedResult(System.currentTimeMillis())
+                if (unknownResult) R.string.swap_history_result_unknown else R.string.transaction_status_pending
+            }
             Status.PARTIALLY_COMPLETED -> R.string.swap_history_partially_completed
             Status.COMPLETED -> R.string.common_completed
             Status.REFUNDED -> R.string.swap_external_refunded

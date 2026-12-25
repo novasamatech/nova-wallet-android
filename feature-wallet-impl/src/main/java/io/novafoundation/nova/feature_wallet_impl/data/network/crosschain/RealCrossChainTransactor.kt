@@ -111,7 +111,7 @@ class RealCrossChainTransactor(
             messageId = null,
         )
         onTracking(tracking)
-        val receipt = performTransferOfExactAmount(configuration, transfer, submissionCallbacks).getOrThrow()
+        val receipt = performTransferAwaitingOrigin(configuration, transfer, submissionCallbacks).getOrThrow()
         onOriginExecuted(receipt)
         receipt.requireOk()
         val events = (receipt.outcome as io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicDispatch.Ok).emittedEvents
@@ -209,7 +209,8 @@ class RealCrossChainTransactor(
         return toProduceBlockOnOrigin + toProduceBlockOnRelay + toProduceBlockOnDestination
     }
 
-    private suspend fun ExtrinsicService.performTransferOfExactAmount(
+    context(ExtrinsicService)
+    override suspend fun performTransferAwaitingOrigin(
         configuration: CrossChainTransferConfiguration,
         transfer: AssetTransferBase,
         submissionCallbacks: ExtrinsicSubmissionCallbacks?,

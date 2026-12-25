@@ -9,6 +9,7 @@ import io.novafoundation.nova.common.utils.graph.WeightedEdge
 import io.novafoundation.nova.common.utils.mapError
 import io.novafoundation.nova.common.utils.mapToSet
 import io.novafoundation.nova.common.utils.orZero
+import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.requireOk
 import io.novafoundation.nova.feature_account_api.data.model.addPlanks
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
@@ -301,6 +302,8 @@ class CrossChainTransferAssetExchange(
                         swapHost.extrinsicService().performTransferOfExactAmount(transfer, swapHost.scope, args.submissionCallbacks)
                     }
                 }
+                .onSuccess { args.onExecuted(it) }
+                .requireOk()
                 .map { SwapSubmissionResult(it.submissionHierarchy) }
         }
 

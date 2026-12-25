@@ -1,9 +1,13 @@
 package io.novafoundation.nova.feature_swap_impl.domain.history
 
 import java.math.BigInteger
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryRecord.Status
 import io.novafoundation.nova.feature_account_api.data.signer.CallExecutionType
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicDispatch
+
+private val DELAYED_RESULT_TIMEOUT = 1.hours
 
 data class SwapStepExecution(
     val chainId: String,
@@ -24,6 +28,11 @@ data class SwapStepExecution(
             State.Failed, State.DeliveryFailed -> Status.FAILED
             is State.Completed -> Status.COMPLETED
         }
+
+    /** Other signers execute a delayed swap in a transaction the app does not follow, so its result never arrives here. */
+    internal fun hasUnknownResult(now: Long): Boolean {
+        return state == State.AwaitingExecution && (now - createdAt).milliseconds >= DELAYED_RESULT_TIMEOUT
+    }
 
     internal val needsOriginLookup: Boolean
         get() = signedHash != null && (state == State.SubmissionUnknown || state == State.OriginExecuted)

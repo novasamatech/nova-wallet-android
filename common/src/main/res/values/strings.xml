@@ -3335,6 +3335,8 @@ claimed</string>
     <string name="swap_history_empty">Your swaps will appear here</string>
     <string name="swap_history_on_hold">On hold</string>
     <string name="swap_history_pair">%1$s → %2$s</string>
+    <string name="swap_history_result_unknown">Result unknown</string>
+    <string name="swap_history_result_unknown_message">See the asset history for the result of this swap.</string>
     <string name="swap_history_unknown_token">Unknown token</string>
     <string name="swap_history_order_missing">This swap is no longer available.</string>
     <string name="swap_history_payout_transaction">Payout transaction</string>
