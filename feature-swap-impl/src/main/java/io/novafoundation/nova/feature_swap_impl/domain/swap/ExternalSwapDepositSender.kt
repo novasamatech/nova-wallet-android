@@ -46,6 +46,7 @@ class ExternalSwapDepositSender @Inject constructor(
         depositAddress: String,
         amount: Balance,
         fee: SubmissionFee,
+        afterSigning: suspend () -> Unit,
         beforeBroadcast: suspend (String) -> Unit,
     ): String = coroutineScope {
         require(asset.chainId == chain.id && fee.asset.chainId == chain.id)
@@ -72,6 +73,8 @@ class ExternalSwapDepositSender @Inject constructor(
         }
 
         val callbacks = object : ExtrinsicSubmissionCallbacks {
+
+            override suspend fun onSigned() = afterSigning()
 
             override suspend fun onBeforeBroadcast(submission: ExtrinsicSubmission) {
                 if (!submission.callExecutionType.isImmediate()) throw DelayedSwapDepositException()

@@ -128,6 +128,7 @@ class ExternalSwapDepositSenderTest {
         val signed = ExtrinsicSubmission.Evm(receipt.hash, senderOrigin, receipt.submissionHierarchy, BigInteger.ONE)
         sendUseCase.submission = signed
         val recorded = mutableListOf<String>()
+        var rechecks = 0
         suspend fun send() = sender.submit(
             wallet = wallet,
             chain = chain,
@@ -135,7 +136,9 @@ class ExternalSwapDepositSenderTest {
             depositAddress = recipient,
             amount = amount,
             fee = reviewed,
+            afterSigning = { rechecks++ },
             beforeBroadcast = {
+                assertEquals(1, rechecks)
                 assertFalse(sendUseCase.broadcast)
                 recorded += it
             },
@@ -159,6 +162,7 @@ class ExternalSwapDepositSenderTest {
         depositAddress = recipient,
         amount = amount,
         fee = fee,
+        afterSigning = {},
         beforeBroadcast = record,
     )
 
@@ -187,6 +191,7 @@ class ExternalSwapDepositSenderTest {
         ): Result<ExtrinsicSubmission> {
             this.transfer = transfer
             require(submissionMode is TransferSubmissionMode.RecordedBeforeBroadcast)
+            submissionMode.callbacks.onSigned()
             submissionMode.callbacks.onBeforeBroadcast(submission)
             broadcast = true
             return Result.success(submission)

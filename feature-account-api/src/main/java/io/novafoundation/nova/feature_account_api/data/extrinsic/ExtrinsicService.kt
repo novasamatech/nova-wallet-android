@@ -27,6 +27,9 @@ typealias FormMultiExtrinsicWithOrigin = suspend CallBuilder.(context: Extrinsic
 /** Runs after signing and before submission to the node. Throwing prevents broadcast. */
 fun interface ExtrinsicSubmissionCallbacks {
 
+    /** Signing can take minutes on a hardware wallet. Runs outside any database transaction, so it can use the network. */
+    suspend fun onSigned() = Unit
+
     suspend fun onBeforeBroadcast(submission: ExtrinsicSubmission)
 }
 

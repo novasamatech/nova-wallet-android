@@ -167,6 +167,9 @@ class ExternalSwapOrderInteractorTest {
     private val submissionFee = SubstrateFee(17.toBigInteger(), SubmissionOrigin.singleOrigin(refundId), feeAsset)
     private var status: ExchangerAOrderStatusRemote? = null
     private var statusRequests = 0
+    private var checksAfterSigning = 0
+    private var checkingAfterSigning = false
+    private var whileSigning: () -> Unit = {}
     private val signedAmounts = mutableListOf<BigInteger>()
     private val signingRequests get() = signedAmounts.size
     private var broadcast: suspend (suspend (String) -> Unit) -> String = { beforeBroadcast ->
@@ -744,7 +747,7 @@ class ExternalSwapOrderInteractorTest {
         assertFalse(created.toString().contains(encrypted))
 
         orderRepository.refreshExecution(key)
-        verify(source).orderStatus(ORDER_ID, ORDER_KEY)
+        assertEquals(1, statusRequests)
         assertEquals(encrypted, orderDao.find(WALLET, REVIEW.value)?.created?.encryptedOrderKey)
     }
 
@@ -1227,6 +1230,45 @@ class ExternalSwapOrderInteractorTest {
     }
 
     @Test
+    fun `an order that expires while the user signs is never broadcast`() = runTest {
+        setup()
+        whileSigning = { status = statusResponse(state = "expired") }
+        broadcast = { error("Unexpected broadcast") }
+
+        assertEquals(ExternalSwapOrderState.DepositBlocked, subject.confirm(quote()))
+        assertEquals(1, signingRequests)
+        assertNull(orderDao.find(WALLET, REVIEW.value)?.submission)
+        assertEquals(1, checksAfterSigning)
+        assertEquals(ExternalSwapOrderState.DepositBlocked, reopened().confirm(quote()))
+        assertEquals(1, signingRequests)
+    }
+
+    @Test
+    fun `a payout that drops below the reviewed limit while the user signs is never broadcast`() = runTest {
+        setup()
+        whileSigning = { status = statusResponse(receiveAmount = "0.05") }
+        broadcast = { error("Unexpected broadcast") }
+
+        val expected = ExternalSwapOrderState.OutsideSwapLimits(BigDecimal("2.34"), BigDecimal("0.05"))
+        assertEquals(expected, subject.confirm(quote()))
+        assertEquals(1, signingRequests)
+    }
+
+    @Test
+    fun `an unavailable order status after signing keeps the order unpaid for an explicit retry`() = runTest {
+        setup()
+        whileSigning = { status = statusResponse(state = "unknown") }
+        assertTrue(runCatching { subject.confirm(quote()) }.exceptionOrNull() is IOException)
+        assertNull(orderDao.find(WALLET, REVIEW.value)?.submission?.transactionHash)
+        assertEquals(ExternalSwapOrderState.Created, subject.observeState(WALLET, REVIEW).first())
+
+        whileSigning = {}
+        status = statusResponse()
+        assertEquals(ExternalSwapOrderState.DepositSubmitted, subject.confirm(quote()))
+        assertEquals(1, requests.size)
+    }
+
+    @Test
     fun `a different order returned by GET cannot authorize a deposit even with the same address`() = runTest {
         setup()
         val order = saveLegacyOrder()
@@ -1381,6 +1423,7 @@ class ExternalSwapOrderInteractorTest {
         `when`(assetsValidationContext.getAsset(receive)).thenReturn(receiveBalance)
         `when`(receiveBalance.balanceCountedTowardsEDInPlanks).thenReturn(BigInteger.ZERO)
         statusRequests = 0
+        checksAfterSigning = 0
         signedAmounts.clear()
         `when`(wallet.type).thenReturn(LightMetaAccount.Type.SECRETS)
         `when`(wallet.id).thenReturn(WALLET)
@@ -1399,7 +1442,7 @@ class ExternalSwapOrderInteractorTest {
             create(request)
         }.`when`(source).createOrder(any(), any())
         doAnswer {
-            statusRequests++
+            if (checkingAfterSigning) checksAfterSigning++ else statusRequests++
             status ?: statusResponse(requests.last().payAmount)
         }.`when`(source).orderStatus(ORDER_ID, ORDER_KEY)
         doAnswer { invocation ->
@@ -1411,9 +1454,19 @@ class ExternalSwapOrderInteractorTest {
             val fee = invocation.getArgument<SubmissionFee>(5)
             assertEquals(submissionFee.asset, fee.asset)
             assertEquals(submissionFee.amount, fee.amount)
-            val beforeBroadcast = invocation.getArgument<suspend (String) -> Unit>(6)
-            runBlocking { broadcast(beforeBroadcast) }
-        }.`when`(depositSender).submit(any(), any(), any(), any(), any(), any(), any())
+            val beforeBroadcast = invocation.getArgument<suspend (String) -> Unit>(7)
+            val afterSigning = invocation.getArgument<suspend () -> Unit>(6)
+            runBlocking {
+                whileSigning()
+                checkingAfterSigning = true
+                try {
+                    afterSigning()
+                } finally {
+                    checkingAfterSigning = false
+                }
+                broadcast(beforeBroadcast)
+            }
+        }.`when`(depositSender).submit(any(), any(), any(), any(), any(), any(), any(), any())
     }
 
     private fun statusResponse(

@@ -19,6 +19,7 @@ internal suspend fun ExtrinsicSubmissionCallbacks.broadcastRecorded(
     broadcast: suspend () -> Unit,
 ) {
     currentCoroutineContext().ensureActive()
+    onSigned()
     onBeforeBroadcast(submission)
 
     // Once recorded, leaving the screen must not dequeue the one-shot RPC while the socket reconnects.

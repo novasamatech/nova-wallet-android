@@ -144,6 +144,7 @@ class RealExtrinsicService(
     ): Result<Flow<ExtrinsicWatchResult<ExtrinsicStatus>>> = runCatching {
         val singleSubmission = buildSubmissionExtrinsic(chain, origin, formExtrinsic, submissionOptions)
 
+        submissionCallbacks?.onSigned()
         submissionCallbacks?.onBeforeBroadcast(singleSubmission.toSubstrateSubmission())
         rpcCalls.submitAndWatchExtrinsic(chain.id, singleSubmission.extrinsic)
             .map { ExtrinsicWatchResult(it, singleSubmission.submissionHierarchy) }

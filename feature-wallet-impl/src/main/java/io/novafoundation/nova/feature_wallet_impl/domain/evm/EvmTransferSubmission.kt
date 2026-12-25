@@ -41,6 +41,7 @@ class EvmTransferSubmission @Inject constructor(
         submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
     ): Result<ExtrinsicSubmission> {
         currentCoroutineContext().ensureActive()
+        runCatchingCancellable { submissionCallbacks?.onSigned() }.onFailure { return Result.failure(it) }
         val key = EvmTransferKey(chainId = transfer.originChain.id, hash = signed.submission.hash.lowercase())
 
         // Screen cancellation cannot interrupt the durable reservation or the bounded initial handoff.

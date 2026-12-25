@@ -62,6 +62,27 @@ class RecordedSubmissionTest {
     }
 
     @Test
+    fun `a failed check after signing prevents recording and broadcast`() = runTest {
+        val failure = IOException("Order expired")
+        var recorded = false
+        var sent = false
+        val callbacks = object : ExtrinsicSubmissionCallbacks {
+
+            override suspend fun onSigned() = throw failure
+
+            override suspend fun onBeforeBroadcast(submission: ExtrinsicSubmission) {
+                recorded = true
+            }
+        }
+
+        val result = runCatching { callbacks.broadcastRecorded(submission) { sent = true } }
+
+        assertSame(failure, result.exceptionOrNull())
+        assertFalse(recorded)
+        assertFalse(sent)
+    }
+
+    @Test
     fun `a storage failure prevents broadcast`() = runTest {
         val failure = IOException("Could not store hash")
         val callbacks = ExtrinsicSubmissionCallbacks { throw failure }

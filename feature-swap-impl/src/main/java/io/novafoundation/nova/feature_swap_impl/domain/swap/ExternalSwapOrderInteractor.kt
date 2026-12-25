@@ -125,7 +125,9 @@ class ExternalSwapOrderInteractor @Inject constructor(
                     debugSettings.requireCurrentMode(quote)
                     val signingAddress = payChain.addressOf(fee.submissionOrigin.signingAccount)
                     orderRepository.markSigning(attemptKey, signingOwner, quote, reviewedLimit, fee, signingAddress)
-                    signAndSubmitDeposit(attemptKey, order.depositAddress, wallet, payChain, quote, fee)
+                    signAndSubmitDeposit(attemptKey, order.depositAddress, wallet, payChain, quote, fee) {
+                        orderRepository.orderStatus(attemptKey, quote.assetIn).checkAmounts(quote, reviewedLimit, minimumReceive)
+                    }
                 }
                 is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> order.toOrderState()
             }
@@ -208,8 +210,10 @@ class ExternalSwapOrderInteractor @Inject constructor(
         payChain: Chain,
         quote: SwapQuote,
         fee: SubmissionFee,
+        recheckOrder: suspend () -> ExternalSwapOrder.Created,
     ): ExternalSwapOrderState {
         var stage: DepositSubmissionStage = DepositSubmissionStage.Signing
+        var closedWhileSigning: ExternalSwapOrder.Created? = null
         runCatching {
             currentCoroutineContext().ensureActive()
             val acceptedHash = depositSender.submit(
@@ -219,6 +223,16 @@ class ExternalSwapOrderInteractor @Inject constructor(
                 depositAddress = depositAddress,
                 amount = quote.planksIn,
                 fee = fee,
+                afterSigning = {
+                    // The order can expire or change its amounts while the user approves the deposit.
+                    when (val order = recheckOrder()) {
+                        is ExternalSwapOrder.AwaitingDeposit -> Unit
+                        is ExternalSwapOrder.Blocked, is ExternalSwapOrder.OutsideSwapLimits -> {
+                            closedWhileSigning = order
+                            error("The order stopped accepting the deposit during signing")
+                        }
+                    }
+                },
             ) { signedHash ->
                 currentCoroutineContext().ensureActive()
                 require(signedHash.isNotBlank())
@@ -248,6 +262,11 @@ class ExternalSwapOrderInteractor @Inject constructor(
                     failure.addSuppressed(recoveryFailure)
                     stage is DepositSubmissionStage.HashRecorded
                 }
+            }
+            val closedOrder = closedWhileSigning
+            if (!recorded && closedOrder != null) {
+                withContext(NonCancellable) { orderRepository.saveCreatedOrder(key, closedOrder) }
+                return closedOrder.toOrderState()
             }
             if (!recorded) throw failure
             if (failure is CancellationException) throw failure

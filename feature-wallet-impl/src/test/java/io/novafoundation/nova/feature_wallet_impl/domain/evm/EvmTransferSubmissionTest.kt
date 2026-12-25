@@ -95,7 +95,7 @@ class EvmTransferSubmissionTest {
         val duplicate = restarted.submit(signed, transfer, TransferPurpose.STANDARD, secondOrder)
         assertTrue(duplicate.exceptionOrNull() is IllegalStateException)
         assertEquals(1, broadcasts)
-        verifyNoInteractions(secondOrder)
+        verify(secondOrder, never()).onBeforeBroadcast(any())
         verify(tracking, never()).discardRejected(any(), any())
     }
 
@@ -127,6 +127,18 @@ class EvmTransferSubmissionTest {
         assertEquals(rejection, pending.cause)
         assertEquals(setOf(EvmTransferKey(chainId = ethereum.id, hash = hash)), fresh.backgroundKeys().first())
         verify(tracking, never()).discardRejected(any(), any())
+    }
+
+    @Test
+    fun `a failed check after signing never reserves or broadcasts the deposit`() = runTest {
+        val callbacks = mock(ExtrinsicSubmissionCallbacks::class.java)
+        val expired = IllegalStateException("Order expired")
+        whenever(callbacks.onSigned()).thenThrow(expired)
+        val subject = subject(FreshEvmSubmissions(testScheduler.timeSource))
+        val signed = signedTransaction { error("Unexpected broadcast") }
+
+        assertEquals(expired, subject.submit(signed, transfer, TransferPurpose.STANDARD, callbacks).exceptionOrNull())
+        verifyNoInteractions(tracking)
     }
 
     @Test
