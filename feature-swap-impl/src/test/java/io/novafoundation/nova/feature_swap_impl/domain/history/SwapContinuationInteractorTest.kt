@@ -574,6 +574,7 @@ class SwapContinuationInteractorTest {
                 path = listOf(QuotedEdge(quotedAmount = amountIn, quote = amountOut, edge = edge)),
                 roughFeeEstimation = PathRoughFeeEstimation.zero(),
                 netAmountOut = amountOut,
+                requestedAmount = amountIn,
             ),
             executionEstimate = null,
             direction = SwapDirection.SPECIFIED_IN,

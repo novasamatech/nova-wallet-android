@@ -655,6 +655,7 @@ class SwapConfirmationPreparationTest {
             ),
             roughFeeEstimation = PathRoughFeeEstimation.zero(),
             netAmountOut = amountOut,
+            requestedAmount = amountIn,
         )
         val externalQuote = SwapQuote(
             amountIn = ChainAssetWithAmount(chainAsset = assetIn, amount = amountIn),

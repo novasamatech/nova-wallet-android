@@ -416,7 +416,17 @@ class SwapPoolTradeLimitsValidationTest {
             )
             SwapFee.SwapSegment(operationFee, operation, netFlow)
         }
-        val path = QuotedPath(direction, groups.flatten(), PathRoughFeeEstimation.zero(), netAmountOut = segments.last().netFlow.amountOut)
+        val netAmountOut = segments.last().netFlow.amountOut
+        val path = QuotedPath(
+            direction = direction,
+            path = groups.flatten(),
+            roughFeeEstimation = PathRoughFeeEstimation.zero(),
+            netAmountOut = netAmountOut,
+            requestedAmount = when (direction) {
+                SwapDirection.SPECIFIED_IN -> segments.first().netFlow.amountIn
+                SwapDirection.SPECIFIED_OUT -> netAmountOut
+            },
+        )
         val fee = mock(SwapFee::class.java)
         val quote = mock(SwapQuote::class.java)
         val payload = mock(SwapPayload::class.java)

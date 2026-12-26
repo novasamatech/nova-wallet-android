@@ -540,7 +540,13 @@ class SwapFeeRefreshTest {
         val amountIn = requireNotNull(quoteSettings.amount)
         val amountOut = BigInteger.valueOf(output)
         val direction = requireNotNull(quoteSettings.swapDirection)
-        val path = QuotedPath(direction, route.map { QuotedEdge(amountIn, amountOut, it) }, PathRoughFeeEstimation.zero(), netAmountOut = amountOut)
+        val path = QuotedPath(
+            direction = direction,
+            path = route.map { QuotedEdge(amountIn, amountOut, it) },
+            roughFeeEstimation = PathRoughFeeEstimation.zero(),
+            netAmountOut = amountOut,
+            requestedAmount = amountIn,
+        )
         val quote = SwapQuote(
             amountIn = ChainAssetWithAmount(assetIn, amountIn),
             amountOut = ChainAssetWithAmount(assetOut, amountOut),

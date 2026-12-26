@@ -137,7 +137,8 @@ class SwapQuoteErrorsTest {
                 SwapDirection.SPECIFIED_IN,
                 edges.map { QuotedEdge(BigInteger.TEN, BigInteger.ONE, it) },
                 PathRoughFeeEstimation.zero(),
-                netAmountOut = BigInteger.ONE
+                netAmountOut = BigInteger.ONE,
+                requestedAmount = BigInteger.TEN,
             )
             return SwapQuote(
                 amountIn = ChainAssetWithAmount(input, BigInteger.TEN),

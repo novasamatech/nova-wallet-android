@@ -65,7 +65,8 @@ class SwapPreparationInteractorTest {
             SwapDirection.SPECIFIED_OUT,
             edges.map { QuotedEdge(BigInteger.valueOf(2000), BigInteger.valueOf(1000), it) },
             PathRoughFeeEstimation.zero(),
-            BigInteger.valueOf(2000)
+            netAmountOut = BigInteger.valueOf(2000),
+            requestedAmount = BigInteger.valueOf(2000),
         ),
         null,
         SwapDirection.SPECIFIED_OUT,

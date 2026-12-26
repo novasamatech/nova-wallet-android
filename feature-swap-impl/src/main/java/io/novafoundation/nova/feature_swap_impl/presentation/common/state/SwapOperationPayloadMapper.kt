@@ -125,6 +125,7 @@ class SwapOperationPayloadMapper @Inject constructor(
                 direction = direction,
                 path = quotedEdges,
                 netAmountOut = snapshot.amountOut,
+                requestedAmount = snapshot.requestedAmount,
                 roughFeeEstimation = PathRoughFeeEstimation(snapshot.roughFeeOut, snapshot.roughFeeIn)
             ),
             executionEstimate = snapshot.executionEstimate(),

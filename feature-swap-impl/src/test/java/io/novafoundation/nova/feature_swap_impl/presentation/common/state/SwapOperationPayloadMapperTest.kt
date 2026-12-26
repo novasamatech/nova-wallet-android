@@ -235,6 +235,7 @@ class SwapOperationPayloadMapperTest {
                 ),
                 roughFeeEstimation = PathRoughFeeEstimation.zero(),
                 netAmountOut = estimated,
+                requestedAmount = requested,
             ),
         )
         val payload = mapper.toPayload(SwapState(quote = quote, fee = state.fee, slippage = state.slippage), 42, returnToTab = true)
@@ -303,7 +304,8 @@ class SwapOperationPayloadMapperTest {
                 SwapDirection.SPECIFIED_IN,
                 listOf(QuotedEdge(BigInteger.valueOf(1000), BigInteger.valueOf(2000), edge, terminalTime)),
                 PathRoughFeeEstimation(BigInteger.valueOf(20), BigInteger.valueOf(10)),
-                netAmountOut = BigInteger.valueOf(1983)
+                netAmountOut = BigInteger.valueOf(1983),
+                requestedAmount = BigInteger.valueOf(1000),
             ),
             executionEstimate,
             SwapDirection.SPECIFIED_IN,

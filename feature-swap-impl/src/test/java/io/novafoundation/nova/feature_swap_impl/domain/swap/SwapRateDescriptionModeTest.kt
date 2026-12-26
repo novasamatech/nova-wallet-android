@@ -41,7 +41,8 @@ class SwapRateDescriptionModeTest {
             direction = SwapDirection.SPECIFIED_IN,
             path = edges.map { QuotedEdge(BigInteger.ONE, BigInteger.ONE, it) },
             roughFeeEstimation = PathRoughFeeEstimation.zero(),
-            netAmountOut = BigInteger.ONE
+            netAmountOut = BigInteger.ONE,
+            requestedAmount = BigInteger.ONE,
         )
         return SwapQuote(amount, amount, Fraction.ZERO, path, null, path.direction, BigInteger.ONE).swapRateDescriptionMode()
     }

@@ -1350,6 +1350,7 @@ class SwapExecutionInteractorTest {
                 },
                 roughFeeEstimation = PathRoughFeeEstimation.zero(),
                 netAmountOut = BigInteger.valueOf(20),
+                requestedAmount = BigInteger.TEN,
             ),
             executionEstimate = null,
             direction = SwapDirection.SPECIFIED_IN,

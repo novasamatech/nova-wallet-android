@@ -229,7 +229,8 @@ class SwapContinuationInteractor @Inject constructor(
                 direction = args.swapDirection,
                 path = listOf(reviewed),
                 roughFeeEstimation = PathRoughFeeEstimation.zero(),
-                netAmountOut = amountOut
+                netAmountOut = amountOut,
+                requestedAmount = args.amount,
             ),
             executionEstimate = null,
             direction = args.swapDirection,

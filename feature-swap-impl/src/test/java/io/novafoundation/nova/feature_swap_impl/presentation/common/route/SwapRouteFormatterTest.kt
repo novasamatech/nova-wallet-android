@@ -87,7 +87,13 @@ class SwapRouteFormatterTest {
             whenever(edge.exchangeType).thenReturn(if (isDeposit) SwapExchangeType.EXCHANGER_A else SwapExchangeType.HYDRATION)
             QuotedEdge(BigInteger.ONE, BigInteger.ONE, edge)
         }
-        val path = QuotedPath(SwapDirection.SPECIFIED_IN, edges, PathRoughFeeEstimation.zero(), netAmountOut = BigInteger.ONE)
+        val path = QuotedPath(
+            direction = SwapDirection.SPECIFIED_IN,
+            path = edges,
+            roughFeeEstimation = PathRoughFeeEstimation.zero(),
+            netAmountOut = BigInteger.ONE,
+            requestedAmount = BigInteger.ONE,
+        )
         val quote = mock(SwapQuote::class.java)
         whenever(quote.quotedPath).thenReturn(path)
 

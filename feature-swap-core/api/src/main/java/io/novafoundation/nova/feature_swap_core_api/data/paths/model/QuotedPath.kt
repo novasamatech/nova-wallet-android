@@ -10,7 +10,7 @@ class QuotedPath<E>(
     val path: Path<QuotedEdge<E>>,
     val roughFeeEstimation: PathRoughFeeEstimation,
     val netAmountOut: BigInteger,
-    private val requestedAmountOut: BigInteger = netAmountOut,
+    private val requestedAmount: BigInteger,
 ) : Comparable<QuotedPath<E>> {
 
     private val amountOutAfterFees: BigInteger = netAmountOut - roughFeeEstimation.inAssetOut
@@ -26,8 +26,8 @@ class QuotedPath<E>(
 
     /** An external quote can return less than requested. Such a route wins only when no other one delivers the whole amount. */
     private fun compareBuy(other: QuotedPath<E>): Int {
-        val deliversRequested = netAmountOut >= requestedAmountOut
-        val otherDeliversRequested = other.netAmountOut >= other.requestedAmountOut
+        val deliversRequested = netAmountOut >= requestedAmount
+        val otherDeliversRequested = other.netAmountOut >= other.requestedAmount
         if (deliversRequested != otherDeliversRequested) return deliversRequested.compareTo(otherDeliversRequested)
 
         // Amounts out can differ, so compare the price per received token. The smaller the price - the better

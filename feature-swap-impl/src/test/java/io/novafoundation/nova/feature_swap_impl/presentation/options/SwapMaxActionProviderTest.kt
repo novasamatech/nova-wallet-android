@@ -238,7 +238,8 @@ class SwapMaxActionProviderTest {
             direction = SwapDirection.SPECIFIED_IN,
             path = listOf(QuotedEdge(amountIn, BigInteger.ONE, edge)),
             roughFeeEstimation = PathRoughFeeEstimation.zero(),
-            netAmountOut = BigInteger.ONE
+            netAmountOut = BigInteger.ONE,
+            requestedAmount = amountIn,
         )
 
         return mock(SwapQuote::class.java).also {

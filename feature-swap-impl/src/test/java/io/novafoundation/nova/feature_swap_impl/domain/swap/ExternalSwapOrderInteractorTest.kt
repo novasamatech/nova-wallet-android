@@ -1608,16 +1608,17 @@ class ExternalSwapOrderInteractorTest {
         } else {
             listOf(external)
         }
+        val requestedAmount = when (direction) {
+            SwapDirection.SPECIFIED_IN -> planksIn
+            SwapDirection.SPECIFIED_OUT -> planksOut + BigInteger.ONE
+        }
         return SwapQuote(
             amountIn = ChainAssetWithAmount(pay, planksIn),
             amountOut = ChainAssetWithAmount(receive, planksOut),
-            requestedAmount = when (direction) {
-                SwapDirection.SPECIFIED_IN -> planksIn
-                SwapDirection.SPECIFIED_OUT -> planksOut + BigInteger.ONE
-            },
+            requestedAmount = requestedAmount,
             priceImpact = Fraction.ZERO,
             executionEstimate = null,
-            quotedPath = QuotedPath(direction, path, PathRoughFeeEstimation.zero(), planksOut),
+            quotedPath = QuotedPath(direction, path, PathRoughFeeEstimation.zero(), netAmountOut = planksOut, requestedAmount = requestedAmount),
             direction = direction,
         )
     }
