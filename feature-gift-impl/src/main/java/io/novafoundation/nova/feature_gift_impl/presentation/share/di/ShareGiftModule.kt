@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.share.di
 
+import io.novafoundation.nova.common.validation.ValidationExecutor
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -12,7 +13,6 @@ import io.novafoundation.nova.common.interfaces.FileProvider
 import io.novafoundation.nova.common.mixin.actionAwaitable.ActionAwaitableMixin
 import io.novafoundation.nova.common.presentation.AssetIconProvider
 import io.novafoundation.nova.common.resources.ResourceManager
-import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_gift_impl.domain.ClaimGiftInteractor
 import io.novafoundation.nova.feature_gift_impl.domain.ShareGiftInteractor
 import io.novafoundation.nova.feature_gift_impl.presentation.GiftRouter
@@ -37,6 +37,7 @@ class ShareGiftModule {
     @ViewModelKey(ShareGiftViewModel::class)
     fun provideViewModel(
         router: GiftRouter,
+        validationExecutor: ValidationExecutor,
         payload: ShareGiftPayload,
         shareGiftInteractor: ShareGiftInteractor,
         chainRegistry: ChainRegistry,
@@ -48,11 +49,11 @@ class ShareGiftModule {
         claimGiftMixinFactory: ClaimGiftMixinFactory,
         claimGiftInteractor: ClaimGiftInteractor,
         actionAwaitableMixinFactory: ActionAwaitableMixin.Factory,
-        selectedAccountUseCase: SelectedAccountUseCase,
         resourceManager: ResourceManager
     ): ViewModel {
         return ShareGiftViewModel(
             router = router,
+            validationExecutor = validationExecutor,
             payload = payload,
             shareGiftInteractor = shareGiftInteractor,
             chainRegistry = chainRegistry,
@@ -64,7 +65,6 @@ class ShareGiftModule {
             claimGiftMixinFactory = claimGiftMixinFactory,
             claimGiftInteractor = claimGiftInteractor,
             actionAwaitableMixinFactory = actionAwaitableMixinFactory,
-            selectedAccountUseCase = selectedAccountUseCase,
             resourceManager = resourceManager
         )
     }

@@ -22,13 +22,28 @@ class RealDefaultMetamaskChainRepository @Inject constructor(
     private val gson: Gson,
 ) : DefaultMetamaskChainRepository {
 
+    private val legacyEthereumRpc = Regex("https://mainnet\\.infura\\.io/v3/[^/?#]+")
+
     override fun getDefaultMetamaskChain(): MetamaskChain? {
         val raw = preferences.getString(PREFERENCES_KEY) ?: return null
-        return runCatching { gson.fromJson<MetamaskChain>(raw) }.getOrNull()
+        val chain = runCatching { gson.fromJson<MetamaskChain>(raw) }.getOrNull() ?: return null
+        if (!chain.isLegacyEthereumDefault()) return chain
+
+        val updatedChain = chain.copy(rpcUrls = MetamaskChain.ETHEREUM.rpcUrls)
+        saveDefaultMetamaskChain(updatedChain)
+        return updatedChain
     }
 
     override fun saveDefaultMetamaskChain(chain: MetamaskChain) {
         val raw = gson.toJson(chain)
         preferences.putString(PREFERENCES_KEY, raw)
+    }
+
+    private fun MetamaskChain.isLegacyEthereumDefault(): Boolean {
+        val default = MetamaskChain.ETHEREUM
+        return chainId == default.chainId && chainName == default.chainName &&
+            nativeCurrency.name == default.nativeCurrency.name && nativeCurrency.symbol == default.nativeCurrency.symbol &&
+            nativeCurrency.decimals == default.nativeCurrency.decimals && blockExplorerUrls == null && iconUrls == null &&
+            rpcUrls.singleOrNull()?.matches(legacyEthereumRpc) == true
     }
 }

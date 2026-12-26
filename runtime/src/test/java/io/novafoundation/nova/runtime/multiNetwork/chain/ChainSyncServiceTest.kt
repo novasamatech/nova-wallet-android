@@ -10,6 +10,7 @@ import io.novafoundation.nova.core_db.model.chain.ChainLocal
 import io.novafoundation.nova.core_db.model.chain.ChainNodeLocal
 import io.novafoundation.nova.core_db.model.chain.JoinedChainInfo
 import io.novafoundation.nova.core_db.model.chain.NodeSelectionPreferencesLocal
+import io.novafoundation.nova.runtime.multiNetwork.chain.mappers.mapChainLocalToChain
 import io.novafoundation.nova.runtime.multiNetwork.chain.mappers.mapExternalApisToLocal
 import io.novafoundation.nova.runtime.multiNetwork.chain.mappers.mapRemoteAssetToLocal
 import io.novafoundation.nova.runtime.multiNetwork.chain.mappers.mapRemoteChainToLocal
@@ -25,11 +26,12 @@ import io.novafoundation.nova.test_shared.emptyDiff
 import io.novafoundation.nova.test_shared.insertsElement
 import io.novafoundation.nova.test_shared.removesElement
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mock
-import org.mockito.Mockito.lenient
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.mockito.junit.MockitoJUnitRunner
@@ -106,12 +108,10 @@ class ChainSyncServiceTest {
     @Mock
     lateinit var chainFetcher: ChainFetcher
 
-
     lateinit var chainSyncService: ChainSyncService
 
     @Before
     fun setup() = runBlocking {
-
         chainSyncService = ChainSyncService(dao, chainFetcher, gson)
     }
 
@@ -308,6 +308,17 @@ class ChainSyncServiceTest {
                 nodeSelectionPreferencesDiff = removesNodeSelectionPreferences(REMOTE_CHAIN.chainId)
             )
         }
+    }
+
+    @Test
+    fun `keeps the EVM legacy override from the remote chain configuration`() {
+        val remote = REMOTE_CHAIN.copy(additional = mapOf("evm" to mapOf("txType" to "legacy")))
+
+        val configuredChain = mapChainLocalToChain(createLocalCopy(remote), gson)
+        val defaultChain = mapChainLocalToChain(LOCAL_CHAIN, gson)
+
+        assertTrue(configuredChain.forcesLegacyEvmTransactions)
+        assertFalse(defaultChain.forcesLegacyEvmTransactions)
     }
 
     private suspend fun remoteReturns(chains: List<ChainRemote>) {

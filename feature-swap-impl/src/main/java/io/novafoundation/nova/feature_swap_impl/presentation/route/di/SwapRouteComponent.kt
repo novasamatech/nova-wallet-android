@@ -1,6 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.route.di
 
-import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownPayload
 import androidx.fragment.app.Fragment
 import dagger.BindsInstance
 import dagger.Subcomponent
@@ -20,7 +20,7 @@ interface SwapRouteComponent {
 
         fun create(
             @BindsInstance fragment: Fragment,
-            @BindsInstance payload: SwapOperationPayload,
+            @BindsInstance payload: SwapBreakdownPayload,
         ): SwapRouteComponent
     }
 

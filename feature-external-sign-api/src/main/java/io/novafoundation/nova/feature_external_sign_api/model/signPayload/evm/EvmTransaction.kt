@@ -13,6 +13,10 @@ sealed class EvmTransaction : Parcelable {
         val data: String?,
         val value: String?,
         val nonce: String?,
+        val type: String? = null,
+        val maxFeePerGas: String? = null,
+        val maxPriorityFeePerGas: String? = null,
+        val hasUnsupportedFields: Boolean = false,
     ) : EvmTransaction()
 
     @Parcelize

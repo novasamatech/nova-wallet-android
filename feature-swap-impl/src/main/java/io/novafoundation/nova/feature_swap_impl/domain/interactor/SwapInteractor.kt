@@ -4,19 +4,22 @@ import io.novafoundation.nova.feature_swap_api.presentation.state.SwapSettingsSt
 import io.novafoundation.nova.common.validation.ValidationSystem
 import io.novafoundation.nova.core.updater.UpdateSystem
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
+import io.novafoundation.nova.feature_account_api.data.model.FeeBase
 import io.novafoundation.nova.feature_swap_api.domain.model.ReQuoteTrigger
 import io.novafoundation.nova.feature_swap_api.domain.model.SlippageConfig
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFeeArgs
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgress
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapRouteEdgeId
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapSession
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuoteArgs
-import io.novafoundation.nova.feature_swap_api.domain.model.SwapSubmissionResult
 import io.novafoundation.nova.feature_swap_api.domain.model.allBasicFees
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapService
 import io.novafoundation.nova.feature_swap_impl.data.network.blockhain.updaters.SwapUpdateSystemFactory
 import io.novafoundation.nova.feature_swap_impl.domain.swap.PriceImpactThresholds
 import io.novafoundation.nova.feature_swap_impl.domain.SwapInputReserve
+import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationSystem
 import io.novafoundation.nova.feature_swap_impl.domain.validation.availableSlippage
 import io.novafoundation.nova.feature_swap_impl.domain.validation.canPayAllFees
@@ -38,21 +41,17 @@ import io.novafoundation.nova.feature_swap_impl.domain.validation.validations.in
 import io.novafoundation.nova.feature_swap_impl.domain.validation.validations.sufficientBalanceConsideringNonSufficientAssetsValidation
 import io.novafoundation.nova.feature_swap_impl.domain.validation.validations.sufficientNativeBalanceToPayFeeConsideringED
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
-import io.novafoundation.nova.feature_wallet_api.domain.model.FiatAmount
-import io.novafoundation.nova.feature_wallet_api.domain.model.Token
-import io.novafoundation.nova.feature_wallet_api.domain.model.planksToFiatOrNull
+import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
 import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
 import io.novafoundation.nova.runtime.ext.fullId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
-import kotlinx.coroutines.CoroutineScope
+import android.util.Log
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.onEach
-import io.novafoundation.nova.feature_wallet_api.domain.interfaces.ShowReceivedAssetUseCase
 import kotlinx.coroutines.withContext
-import java.math.BigDecimal
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 
 class SwapInteractor internal constructor(
     private val priceImpactThresholds: PriceImpactThresholds,
@@ -62,78 +61,44 @@ class SwapInteractor internal constructor(
     private val swapInputReserve: SwapInputReserve,
     private val assetsValidationContextFactory: AssetsValidationContext.Factory,
     private val canReceiveAssetOutValidationFactory: CanReceiveAssetOutValidationFactory,
-    private val showReceivedAssetUseCase: ShowReceivedAssetUseCase,
 ) {
 
-    suspend fun getAllFeeTokens(swapFee: SwapFee): Map<FullChainAssetId, Token> {
-        val basicFees = swapFee.allBasicFees()
-        val chainAssets = basicFees.map { it.asset }
+    fun amountInputConstraints(pay: Chain.Asset?, receive: Chain.Asset?, scope: CoroutineScope) =
+        swapService.amountInputConstraints(pay, receive, scope)
 
-        return tokenRepository.getTokens(chainAssets)
+    internal suspend fun calculateFeePrices(swapFee: SwapFee): SwapFeePrices {
+        return calculateFeePrices(swapFee.segments.map { it.fee.allBasicFees() })
     }
 
-    suspend fun calculateSegmentFiatPrices(swapFee: SwapFee): List<FiatAmount?> {
-        val tokens = getAllFeeTokens(swapFee)
-
-        return swapFee.segments.map { segment ->
-            val currency = tokens[segment.fee.submissionFee.asset.fullId]?.currency ?: return@map null
-            val total = segment.fee.allBasicFees().sumOf { fee ->
-                tokens[fee.asset.fullId]?.planksToFiatOrNull(fee.amount) ?: return@map null
-            }
-            FiatAmount(currency, total)
+    internal suspend fun calculateFeePrices(feesBySegment: List<List<FeeBase>>): SwapFeePrices {
+        val assets = feesBySegment.flatten().map { it.asset }
+        val tokens = runCatchingCancellable {
+            withContext(Dispatchers.Default) { tokenRepository.getTokens(assets) }
+        }.getOrElse { error ->
+            Log.w("Swaps", "Could not price network fees, showing token amounts", error)
+            emptyMap()
         }
-    }
 
-    suspend fun calculateTotalFiatPrice(swapFee: SwapFee): FiatAmount {
-        return withContext(Dispatchers.Default) {
-            val basicFees = swapFee.allBasicFees()
-            val chainAssets = basicFees.map { it.asset }
-            val tokens = tokenRepository.getTokens(chainAssets)
-
-            val totalFiat = basicFees.sumOf { basicFee ->
-                val token = tokens[basicFee.asset.fullId] ?: return@sumOf BigDecimal.ZERO
-                token.planksToFiat(basicFee.amount)
-            }
-
-            FiatAmount(
-                currency = tokens.values.first().currency,
-                price = totalFiat
-            )
+        val segments = feesBySegment.map { fees ->
+            fees.map { it.asset.fullId.withAmount(it.displayAmount) }.totalFeeInFiat(tokens)
         }
+        return SwapFeePrices(tokens = tokens, segments = segments)
     }
 
     suspend fun sync(coroutineScope: CoroutineScope) {
         swapService.sync(coroutineScope)
     }
 
-    suspend fun getUpdateSystem(
-        chainFlow: Flow<Chain>,
-        state: SwapSettingsState,
-        coroutineScope: CoroutineScope
-    ): UpdateSystem {
-        return swapUpdateSystemFactory.create(chainFlow, state, coroutineScope)
+    fun getUpdateSystem(state: SwapSettingsState): UpdateSystem {
+        return swapUpdateSystemFactory.create(state)
+    }
+
+    suspend fun resolveRoute(route: List<SwapRouteEdgeId>, scope: CoroutineScope): List<SwapGraphEdge> {
+        return swapService.resolveRoute(route, scope)
     }
 
     suspend fun quote(quoteArgs: SwapQuoteArgs, computationalScope: CoroutineScope): Result<SwapQuote> {
         return swapService.quote(quoteArgs, computationalScope)
-    }
-
-    suspend fun executeSwap(calculatedFee: SwapFee): Flow<SwapProgress> {
-        return swapService.swap(calculatedFee)
-            .onEach { progress -> if (progress is SwapProgress.Done) showAssetOut(calculatedFee) }
-    }
-
-    suspend fun submitFirstSwapStep(calculatedFee: SwapFee): Result<SwapSubmissionResult> {
-        return swapService.submitFirstSwapStep(calculatedFee)
-            .onSuccess { showAssetOut(calculatedFee) }
-    }
-
-    /**
-     * A swap always delivers to the user's own account, so the token being bought has to be visible
-     * afterwards - including when it is one the user had hidden before deciding to buy it.
-     */
-    private suspend fun showAssetOut(calculatedFee: SwapFee) {
-        showReceivedAssetUseCase.onOwnFundsReceivedBySelectedWallet(calculatedFee.segments.last().operation.assetOut)
     }
 
     suspend fun warmUpSwapCommonlyUsedChains(computationalScope: CoroutineScope) {
@@ -152,13 +117,17 @@ class SwapInteractor internal constructor(
         return swapService.runSubscriptions(metaAccount)
     }
 
-    suspend fun isDeepSwapAvailable(metaAccountId: Long? = null): Boolean {
-        return swapService.isDeepSwapAllowed(metaAccountId)
+    fun validationSystem(metaAccountId: Long, acknowledged: Set<SwapValidationFailure> = emptySet()): SwapValidationSystem {
+        return validationSystem(metaAccountId, acknowledged, SwapSession.Start.New)
     }
 
-    fun validationSystem(metaAccountId: Long? = null): SwapValidationSystem {
+    internal fun validationSystem(
+        metaAccountId: Long,
+        acknowledged: Set<SwapValidationFailure>,
+        start: SwapSession.Start,
+    ): SwapValidationSystem {
         val assetsValidationContext = assetsValidationContextFactory.create(metaAccountId)
-        val sharedQuoteValidationRetriever = SharedQuoteValidationRetriever(swapService, assetsValidationContext, metaAccountId)
+        val unpaidOrder = start is SwapSession.Start.Continue && start.order == SwapSession.Order.Unpaid
 
         return ValidationSystem {
             positiveAmountIn()
@@ -177,11 +146,13 @@ class SwapInteractor internal constructor(
 
             availableSlippage(swapService)
 
-            enoughLiquidity(sharedQuoteValidationRetriever)
-
-            poolTradeLimits(assetsValidationContext)
-
-            rateNotExceedSlippage(sharedQuoteValidationRetriever)
+            // An unpaid order is checked against its own GET terms on Review and again immediately before signing.
+            if (!unpaidOrder) {
+                val freshQuote = SharedQuoteValidationRetriever(swapService, assetsValidationContext, metaAccountId)
+                enoughLiquidity(freshQuote)
+                poolTradeLimits(assetsValidationContext)
+                rateNotExceedSlippage(freshQuote)
+            }
 
             intermediateReceivesMeetEDValidation(assetsValidationContext)
 
@@ -191,11 +162,11 @@ class SwapInteractor internal constructor(
 
             sufficientBalanceConsideringConsumersValidation(assetsValidationContext, swapInputReserve)
 
-            swapSmallRemainingBalance(assetsValidationContext)
+            swapSmallRemainingBalance(assetsValidationContext, acknowledged)
 
             sufficientAmountOutToStayAboveED(assetsValidationContext)
 
-            priceImpactValidation(priceImpactThresholds)
+            priceImpactValidation(priceImpactThresholds, acknowledged)
         }
     }
 }

@@ -1,11 +1,13 @@
 package io.novafoundation.nova.feature_assets.data.repository
 
+import io.novafoundation.nova.runtime.ext.usesOpStackFees
 import io.novafoundation.nova.common.data.model.DataPage
 import io.novafoundation.nova.common.data.model.PageOffset
 import io.novafoundation.nova.common.utils.Filter
 import io.novafoundation.nova.common.utils.applyFilters
 import io.novafoundation.nova.core_db.dao.OperationDao
 import io.novafoundation.nova.core_db.model.AssetAndChainId
+import io.novafoundation.nova.core_db.model.operation.EvmTransferTrackingLocal
 import io.novafoundation.nova.core_db.model.operation.OperationBaseLocal
 import io.novafoundation.nova.core_db.model.operation.OperationJoin
 import io.novafoundation.nova.core_db.model.operation.SwapOperationJoin
@@ -127,7 +129,7 @@ class RealTransactionHistoryRepository(
     ): DataPage<Operation> = withContext(Dispatchers.Default) {
         val historySource = historySourceFor(chainAsset)
 
-        historySource.getFilteredOperations(
+        val page = historySource.getFilteredOperations(
             pageSize = pageSize,
             pageOffset = pageOffset,
             filters = filters,
@@ -135,6 +137,47 @@ class RealTransactionHistoryRepository(
             chain = chain,
             chainAsset = chainAsset,
             currency = currency
+        )
+        applyTrackedEvmOutcomes(page, chain, chainAsset)
+    }
+
+    private suspend fun applyTrackedEvmOutcomes(page: DataPage<Operation>, chain: Chain, asset: Chain.Asset): DataPage<Operation> {
+        val assetType = asset.type
+        if (assetType != Chain.Asset.Type.EvmNative && assetType !is Chain.Asset.Type.EvmErc20) return page
+
+        val hashes = page.items.mapNotNull { it.extrinsicHash?.lowercase() }.distinct()
+        if (hashes.isEmpty()) return page
+
+        // The indexer reports only execution gas. Keep the Base tracker alive until the receipt supplies L1 fees.
+        val confirmedFees = if (chain.usesOpStackFees) emptyMap() else page.confirmedTransferFees()
+        val outcomes = hashes.chunked(500).flatMap { chunk ->
+            operationDao.reconcileIndexedPage(chainId = asset.chainId, hashes = chunk, confirmedFees = confirmedFees)
+        }.associateBy { it.hash }
+        val adjusted = page.items.map { operation ->
+            val resolution = outcomes[operation.extrinsicHash?.lowercase()]
+            if (resolution == null) operation else operation.withTrackedOutcome(resolution)
+        }
+        return page.copy(items = adjusted)
+    }
+
+    private fun DataPage<Operation>.confirmedTransferFees(): Map<String, BigInteger?> = buildMap {
+        for (operation in items) {
+            if (operation.status != Operation.Status.COMPLETED) continue
+            val transfer = operation.type as? Operation.Type.Transfer ?: continue
+            val hash = operation.extrinsicHash?.lowercase() ?: continue
+            if (get(hash) == null) put(hash, transfer.fee)
+        }
+    }
+
+    private fun Operation.withTrackedOutcome(outcome: EvmTransferTrackingLocal): Operation {
+        val transfer = type as? Operation.Type.Transfer ?: return this
+        if (status == Operation.Status.COMPLETED && outcome.dropped) return this
+
+        return copy(
+            status = Operation.Status.fromSuccess(outcome.status == OperationBaseLocal.Status.COMPLETED),
+            type = transfer.copy(fee = outcome.fee ?: transfer.fee),
+            evmBlockHash = outcome.blockHash,
+            evmBlockNumber = outcome.blockNumber
         )
     }
 

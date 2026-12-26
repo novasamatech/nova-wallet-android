@@ -1,6 +1,7 @@
 package io.novafoundation.nova.feature_settings_impl.di
 
 import dagger.Module
+import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.feature_account_api.data.cloudBackup.LocalAccountsCloudBackupFacade
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_cloud_backup_api.domain.CloudBackupService
@@ -76,9 +77,16 @@ class SettingsFeatureModule {
         chainRegistry: ChainRegistry,
         nodeHealthStateTesterFactory: NodeHealthStateTesterFactory,
         chainRepository: ChainRepository,
-        accountInteractor: AccountInteractor
+        accountInteractor: AccountInteractor,
+        analyticsService: AnalyticsService
     ): NetworkManagementChainInteractor {
-        return RealNetworkManagementChainInteractor(chainRegistry, nodeHealthStateTesterFactory, chainRepository, accountInteractor)
+        return RealNetworkManagementChainInteractor(
+            chainRegistry = chainRegistry,
+            nodeHealthStateTesterFactory = nodeHealthStateTesterFactory,
+            chainRepository = chainRepository,
+            accountInteractor = accountInteractor,
+            analyticsService = analyticsService
+        )
     }
 
     @Provides

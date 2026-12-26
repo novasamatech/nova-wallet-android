@@ -1,9 +1,11 @@
 package io.novafoundation.nova.app.root.di
 
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapOnChainTracking
 import android.content.Context
 import coil.ImageLoader
 import io.novafoundation.nova.common.data.legal.LegalConsentRepository
 import io.novafoundation.nova.common.data.network.AppLinksProvider
+import io.novafoundation.nova.common.data.repository.AssetsViewModeRepository
 import io.novafoundation.nova.common.mixin.actionAwaitable.ActionAwaitableMixin
 import io.novafoundation.nova.common.mixin.api.NetworkStateMixin
 import io.novafoundation.nova.common.resources.ContextManager
@@ -29,10 +31,8 @@ import io.novafoundation.nova.feature_account_api.domain.account.common.Encrypti
 import io.novafoundation.nova.feature_account_api.domain.cloudBackup.ApplyLocalSnapshotToCloudBackupUseCase
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_account_migration.di.deeplinks.AccountMigrationDeepLinks
-import io.novafoundation.nova.feature_ahm_api.data.repository.ChainMigrationRepository
 import io.novafoundation.nova.feature_ahm_api.data.repository.MigrationInfoRepository
 import io.novafoundation.nova.feature_ahm_api.di.deeplinks.ChainMigrationDeepLinks
-import io.novafoundation.nova.feature_ahm_api.domain.ChainMigrationDetailsSelectToShowUseCase
 import io.novafoundation.nova.feature_assets.data.network.BalancesUpdateSystem
 import io.novafoundation.nova.feature_assets.di.modules.deeplinks.AssetDeepLinks
 import io.novafoundation.nova.feature_buy_api.di.deeplinks.BuyDeepLinks
@@ -62,6 +62,7 @@ import io.novafoundation.nova.feature_wallet_connect_api.di.deeplinks.WalletConn
 import io.novafoundation.nova.feature_wallet_connect_api.domain.sessions.WalletConnectSessionsUseCase
 import io.novafoundation.nova.feature_wallet_connect_api.presentation.WalletConnectService
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapExecutionTracking
 import io.novafoundation.nova.runtime.multiNetwork.connection.ChainConnection
 import kotlinx.coroutines.flow.MutableStateFlow
 import io.novafoundation.nova.analytics.AnalyticsOptOutManager
@@ -92,6 +93,10 @@ interface RootDependencies {
     val systemCallExecutor: SystemCallExecutor
 
     val contextManager: ContextManager
+
+    val swapOnChainTracking: SwapOnChainTracking
+
+    val swapExecutionTracking: SwapExecutionTracking
 
     val walletConnectService: WalletConnectService
 
@@ -138,8 +143,6 @@ interface RootDependencies {
     val actionBottomSheetLauncher: ActionBottomSheetLauncher
 
     val multisigPushNotificationsAlertMixinFactory: MultisigPushNotificationsAlertMixinFactory
-
-    val chainMigrationDetailsSelectToShowUseCase: ChainMigrationDetailsSelectToShowUseCase
 
     val deviceNetworkStateObserver: DeviceNetworkStateObserver
 
@@ -193,11 +196,11 @@ interface RootDependencies {
 
     fun dialogMessageManager(): DialogMessageManager
 
-    fun chainMigrationRepository(): ChainMigrationRepository
-
     fun migrationInfoRepository(): MigrationInfoRepository
 
     fun analyticsService(): AnalyticsService
 
     fun analyticsOptOutManager(): AnalyticsOptOutManager
+
+    fun assetsViewModeRepository(): AssetsViewModeRepository
 }

@@ -71,7 +71,9 @@ dependencies {
     implementation bouncyCastleDep
 
     testImplementation jUnitDep
+    testImplementation project(':test-shared')
     testImplementation mockitoDep
+    testImplementation coroutinesTestDep
 
     implementation substrateSdkDep
 

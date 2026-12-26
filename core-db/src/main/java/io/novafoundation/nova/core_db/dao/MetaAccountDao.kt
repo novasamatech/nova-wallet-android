@@ -102,8 +102,9 @@ interface MetaAccountDao {
     @Insert
     suspend fun insertMetaAccount(metaAccount: MetaAccountLocal): Long
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun updateMetaAccount(metaAccount: MetaAccountLocal): Long
+    // REPLACE would delete the existing row first and cascade to everything that references the wallet, including swaps in progress
+    @Update
+    suspend fun updateMetaAccount(metaAccount: MetaAccountLocal)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChainAccount(chainAccount: ChainAccountLocal)

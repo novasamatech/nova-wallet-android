@@ -1,10 +1,14 @@
 package io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers
 
+import java.net.SocketTimeoutException
+import io.novafoundation.nova.runtime.ethereum.EvmRpcException
+import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import android.util.Log
 import io.novafoundation.nova.common.address.AccountIdKey
 import io.novafoundation.nova.common.address.intoKey
 import io.novafoundation.nova.common.utils.LOG_TAG
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentCurrency
 import io.novafoundation.nova.feature_account_api.data.model.Fee
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
@@ -155,15 +159,39 @@ fun AssetTransfer.recipientOrNull(): AccountId? {
 val AssetTransfer.senderAccountId: AccountIdKey
     get() = sender.requireAccountIdKeyIn(originChain)
 
+fun Chain.Asset.usesEvmTransfers(): Boolean = type == Chain.Asset.Type.EvmNative || type is Chain.Asset.Type.EvmErc20
+
 interface AssetTransfers {
 
     fun getValidationSystem(coroutineScope: CoroutineScope): AssetTransfersValidationSystem
 
     suspend fun calculateFee(transfer: AssetTransfer, coroutineScope: CoroutineScope): Fee
 
+    /** Recheck a concrete transfer before signing, without an estimated fallback on RPC failure. */
+    @Throws(SocketTimeoutException::class, EvmRpcException::class)
+    suspend fun calculateFeeForSubmission(transfer: AssetTransfer, coroutineScope: CoroutineScope): Fee {
+        return calculateFee(transfer, coroutineScope)
+    }
+
     suspend fun performTransfer(transfer: WeightedAssetTransfer, coroutineScope: CoroutineScope): Result<ExtrinsicSubmission>
 
-    suspend fun performTransferAndAwaitExecution(transfer: WeightedAssetTransfer, coroutineScope: CoroutineScope): Result<TransactionExecution>
+    /** A guard must see the signed transaction before the asset source hands it to the network. */
+    suspend fun performTransfer(
+        transfer: WeightedAssetTransfer,
+        coroutineScope: CoroutineScope,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
+    ): Result<ExtrinsicSubmission> {
+        if (submissionCallbacks != null) {
+            return Result.failure(UnsupportedOperationException("This asset source cannot journal a signed transfer before broadcast"))
+        }
+        return performTransfer(transfer, coroutineScope)
+    }
+
+    suspend fun performTransferAndAwaitExecution(
+        transfer: WeightedAssetTransfer,
+        coroutineScope: CoroutineScope,
+        purpose: TransferPurpose = TransferPurpose.STANDARD
+    ): Result<TransactionExecution>
 
     suspend fun totalCanDropBelowMinimumBalance(chainAsset: Chain.Asset): Boolean {
         return true

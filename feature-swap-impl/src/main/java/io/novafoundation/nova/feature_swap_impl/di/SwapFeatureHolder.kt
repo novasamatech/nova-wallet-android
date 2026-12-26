@@ -12,15 +12,18 @@ import io.novafoundation.nova.feature_buy_api.di.BuyFeatureApi
 import io.novafoundation.nova.feature_swap_api.presentation.navigation.SlippageSettingsCommunicator
 import io.novafoundation.nova.feature_swap_core_api.di.SwapCoreApi
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
+import io.novafoundation.nova.feature_swap_impl.presentation.history.filters.SwapHistoryFiltersCommunicator
 import io.novafoundation.nova.feature_wallet_api.di.WalletFeatureApi
 import io.novafoundation.nova.feature_xcm_api.di.XcmFeatureApi
 import io.novafoundation.nova.runtime.di.RuntimeApi
+import io.novafoundation.nova.infrastructure.di.InfrastructureApi
 import javax.inject.Inject
 
 @ApplicationScope
 class SwapFeatureHolder @Inject constructor(
     featureContainer: FeatureContainer,
     private val router: SwapRouter,
+    private val swapHistoryFiltersCommunicator: SwapHistoryFiltersCommunicator,
     private val slippageSettingsCommunicator: SlippageSettingsCommunicator,
     private val swapTokenSelectionCommunicator: SwapTokenSelectionCommunicator,
 ) : FeatureApiHolder(featureContainer) {
@@ -29,6 +32,7 @@ class SwapFeatureHolder @Inject constructor(
         val accountFeatureDependencies = DaggerSwapFeatureComponent_SwapFeatureDependenciesComponent.builder()
             .commonApi(commonApi())
             .analyticsFeatureApi(getFeature(AnalyticsFeatureApi::class.java))
+            .infrastructureApi(getFeature(InfrastructureApi::class.java))
             .dbApi(getFeature(DbApi::class.java))
             .runtimeApi(getFeature(RuntimeApi::class.java))
             .swapCoreApi(getFeature(SwapCoreApi::class.java))
@@ -40,6 +44,12 @@ class SwapFeatureHolder @Inject constructor(
             .build()
 
         return DaggerSwapFeatureComponent.factory()
-            .create(accountFeatureDependencies, router, slippageSettingsCommunicator, swapTokenSelectionCommunicator)
+            .create(
+                deps = accountFeatureDependencies,
+                router = router,
+                swapHistoryFiltersCommunicator = swapHistoryFiltersCommunicator,
+                slippageSettingsCommunicator = slippageSettingsCommunicator,
+                swapTokenSelectionCommunicator = swapTokenSelectionCommunicator,
+            )
     }
 }

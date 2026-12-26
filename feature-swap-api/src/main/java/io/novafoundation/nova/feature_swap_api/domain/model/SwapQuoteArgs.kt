@@ -15,6 +15,8 @@ data class SwapQuoteArgs(
     val amount: Balance,
     val swapDirection: SwapDirection,
     val metaAccountId: Long? = null,
+    /** When supplied, quote this exact route in its original order. */
+    val route: List<SwapRouteEdgeId>? = null,
 )
 
 open class SwapFeeArgs(
@@ -23,7 +25,8 @@ open class SwapFeeArgs(
     val executionPath: Path<SegmentExecuteArgs>,
     val direction: SwapDirection,
     val firstSegmentFees: FeePaymentCurrency,
-    val metaAccountId: Long? = null
+    val metaAccountId: Long? = null,
+    val depositAddress: String? = null,
 )
 
 class SegmentExecuteArgs(

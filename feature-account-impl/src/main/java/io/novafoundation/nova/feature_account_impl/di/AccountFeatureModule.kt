@@ -66,6 +66,7 @@ import io.novafoundation.nova.feature_account_api.presenatation.actions.External
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActionsProvider
 import io.novafoundation.nova.feature_account_api.presenatation.addressActions.AddressActionsMixin
 import io.novafoundation.nova.feature_account_api.presenatation.language.LanguageUseCase
+import io.novafoundation.nova.feature_account_api.presenatation.mixin.addAccountChooser.AddAccountLauncherPresentationFactory
 import io.novafoundation.nova.feature_account_api.presenatation.mixin.addressInput.AddressInputMixinFactory
 import io.novafoundation.nova.feature_account_api.presenatation.mixin.identity.IdentityMixin
 import io.novafoundation.nova.feature_account_api.presenatation.mixin.importType.ImportTypeChooserMixin
@@ -79,6 +80,7 @@ import io.novafoundation.nova.feature_account_api.presenatation.mixin.selectWall
 import io.novafoundation.nova.feature_account_api.presenatation.navigation.ExtrinsicNavigationWrapper
 import io.novafoundation.nova.feature_account_impl.RealBiometricServiceFactory
 import io.novafoundation.nova.feature_account_impl.data.cloudBackup.CloudBackupAccountsModificationsTracker
+import io.novafoundation.nova.feature_account_impl.data.ethereum.transaction.EvmTransactionWatcher
 import io.novafoundation.nova.feature_account_impl.data.ethereum.transaction.RealEvmTransactionService
 import io.novafoundation.nova.feature_account_impl.data.events.RealMetaAccountChangesEventBus
 import io.novafoundation.nova.feature_account_impl.data.extrinsic.RealExtrinsicService
@@ -150,7 +152,6 @@ import io.novafoundation.nova.feature_account_impl.presentation.account.mixin.Se
 import io.novafoundation.nova.feature_account_impl.presentation.account.wallet.WalletUiUseCaseImpl
 import io.novafoundation.nova.feature_account_impl.presentation.common.RealSelectedAccountUseCase
 import io.novafoundation.nova.feature_account_impl.presentation.common.address.RealCopyAddressMixin
-import io.novafoundation.nova.feature_account_impl.presentation.common.mixin.addAccountChooser.AddAccountLauncherPresentationFactory
 import io.novafoundation.nova.feature_account_impl.presentation.common.mixin.addAccountChooser.RealAddAccountLauncherPresentationFactory
 import io.novafoundation.nova.feature_account_impl.presentation.common.sign.notSupported.RealSigningNotSupportedPresentable
 import io.novafoundation.nova.feature_account_impl.presentation.common.sign.notSupported.SigningNotSupportedPresentable
@@ -647,16 +648,18 @@ class AccountFeatureModule {
 
     @Provides
     @FeatureScope
-    fun provideEvmTransactionService(
+    internal fun provideEvmTransactionService(
         accountRepository: AccountRepository,
         chainRegistry: ChainRegistry,
         signerProvider: SignerProvider,
         gasPriceProviderFactory: GasPriceProviderFactory,
+        watcher: EvmTransactionWatcher
     ): EvmTransactionService = RealEvmTransactionService(
         accountRepository = accountRepository,
         chainRegistry = chainRegistry,
         signerProvider = signerProvider,
-        gasPriceProviderFactory = gasPriceProviderFactory
+        gasPriceProviderFactory = gasPriceProviderFactory,
+        watcher = watcher
     )
 
     @Provides

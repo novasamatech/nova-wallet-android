@@ -6,17 +6,13 @@ import androidx.lifecycle.ViewModelProvider
 import dagger.Module
 import dagger.Provides
 import dagger.multibindings.IntoMap
+import io.novafoundation.nova.common.data.network.AppLinksProvider
 import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
-import io.novafoundation.nova.common.presentation.AssetIconProvider
-import io.novafoundation.nova.common.resources.ResourceManager
-import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.FiatFormatter
-import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.TokenFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.route.SwapRouteDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
-import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapOperationLoader
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.SwapBreakdownLoader
 import io.novafoundation.nova.feature_swap_impl.presentation.route.SwapRouteViewModel
-import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 
 @Module(includes = [ViewModelModule::class])
 class SwapRouteModule {
@@ -24,25 +20,17 @@ class SwapRouteModule {
     @Provides
     @IntoMap
     @ViewModelKey(SwapRouteViewModel::class)
-    fun provideViewModel(
-        tokenFormatter: TokenFormatter,
-        fiatFormatter: FiatFormatter,
-        swapInteractor: SwapInteractor,
-        operationLoader: SwapOperationLoader,
-        chainRegistry: ChainRegistry,
-        assetIconProvider: AssetIconProvider,
-        resourceManager: ResourceManager,
+    internal fun provideViewModel(
+        breakdownLoader: SwapBreakdownLoader,
+        formatter: SwapRouteDetailsFormatter,
         router: SwapRouter,
+        appLinksProvider: AppLinksProvider,
     ): ViewModel {
         return SwapRouteViewModel(
-            tokenFormatter = tokenFormatter,
-            fiatFormatter = fiatFormatter,
-            swapInteractor = swapInteractor,
-            operationLoader = operationLoader,
-            chainRegistry = chainRegistry,
-            assetIconProvider = assetIconProvider,
+            breakdownLoader = breakdownLoader,
+            formatter = formatter,
             router = router,
-            resourceManager = resourceManager
+            appLinksProvider = appLinksProvider,
         )
     }
 

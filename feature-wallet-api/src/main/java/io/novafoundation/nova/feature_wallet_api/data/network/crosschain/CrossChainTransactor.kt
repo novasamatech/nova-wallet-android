@@ -1,6 +1,8 @@
 package io.novafoundation.nova.feature_wallet_api.data.network.crosschain
 
+import java.io.IOException
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicExecutionResult
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.model.Fee
@@ -23,8 +25,17 @@ interface CrossChainTransactor {
     suspend fun performTransfer(
         configuration: CrossChainTransferConfiguration,
         transfer: AssetTransferBase,
-        crossChainFee: Balance
+        crossChainFee: Balance,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
     ): Result<ExtrinsicSubmission>
+
+    /** Waits for the origin only. With a delayed signer the transfer itself is executed later by another extrinsic. */
+    context(ExtrinsicService)
+    suspend fun performTransferAwaitingOrigin(
+        configuration: CrossChainTransferConfiguration,
+        transfer: AssetTransferBase,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
+    ): Result<ExtrinsicExecutionResult>
 
     suspend fun requiredRemainingAmountAfterTransfer(configuration: CrossChainTransferConfiguration): Balance
 
@@ -36,7 +47,16 @@ interface CrossChainTransactor {
         configuration: CrossChainTransferConfiguration,
         transfer: AssetTransferBase,
         onOriginExecuted: suspend (ExtrinsicExecutionResult) -> Unit = {},
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
+        onTracking: suspend (CrossChainTransferTracking) -> Unit = {},
     ): Result<Balance>
+
+    @Throws(IllegalArgumentException::class, IllegalStateException::class, IOException::class)
+    suspend fun findArrival(
+        transfer: AssetTransferBase,
+        tracking: CrossChainTransferTracking,
+        onTracking: suspend (CrossChainTransferTracking) -> Unit = {},
+    ): CrossChainTransferArrival?
 
     suspend fun supportsXcmExecute(
         originChainId: ChainId,

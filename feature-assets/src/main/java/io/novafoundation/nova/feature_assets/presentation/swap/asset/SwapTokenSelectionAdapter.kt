@@ -36,10 +36,12 @@ internal class SwapTokenSelectionAdapter(
             swapTokenNetworkBadge.setIcon(child.networkIcon, imageLoader)
             swapTokenName.text = child.title
             swapTokenNetwork.text = child.network
+            swapTokenAddAccount.isVisible = child.needsAccount
             swapTokenBalance.isVisible = child.amount != null
             swapTokenAmount.text = child.amount?.token
             swapTokenFiat.setTextOrHide(child.amount?.fiat)
             swapTokenSelectionBar.isVisible = child.selected
+            root.alpha = if (child.isRestricted) 0.5f else 1f
             root.isSelected = child.selected
             swapTokenIcon.isSelected = false
             root.setOnClickListener { onClick(child) }

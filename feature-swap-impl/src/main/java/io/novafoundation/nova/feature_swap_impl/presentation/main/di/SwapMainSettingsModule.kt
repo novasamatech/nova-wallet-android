@@ -1,5 +1,8 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main.di
 
+import io.novafoundation.nova.feature_swap_impl.presentation.common.analytics.SwapExchangerQuoteAnalytics
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fee.SwapFeeFormatter
+import io.novafoundation.nova.common.data.storage.DebugSettings
 import io.novafoundation.nova.feature_swap_impl.presentation.main.chart.SwapChartMixinFactory
 import androidx.lifecycle.ViewModelStoreOwner
 import io.novafoundation.nova.feature_swap_api.presentation.state.SwapSettingsState
@@ -28,9 +31,12 @@ import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBot
 import io.novafoundation.nova.feature_account_api.domain.interfaces.SelectedAccountUseCase
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapSettingsPayload
+import io.novafoundation.nova.feature_swap_impl.domain.history.SwapHistoryInteractor
 import io.novafoundation.nova.feature_swap_impl.domain.interactor.SwapInteractor
 import io.novafoundation.nova.feature_swap_impl.presentation.SwapRouter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.PriceImpactFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.SwapExecutionTimeFormatter
+import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.DepositLimitFieldValidator
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.LiquidityFieldValidatorFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.common.fieldValidation.SwapReceiveAmountAboveEDFieldValidatorFactory
 import io.novafoundation.nova.feature_swap_impl.presentation.main.input.SwapMaxActionProviderFactory
@@ -64,12 +70,6 @@ class SwapMainSettingsModule {
 
     @Provides
     @ScreenScope
-    fun provideSwapInputMixinPriceImpactFiatFormatterFactory(
-        priceImpactFormatter: PriceImpactFormatter
-    ) = SwapInputMixinPriceImpactFiatFormatterFactory(priceImpactFormatter)
-
-    @Provides
-    @ScreenScope
     fun provideLiquidityFieldValidatorFactory(resourceManager: ResourceManager): LiquidityFieldValidatorFactory {
         return LiquidityFieldValidatorFactory(resourceManager)
     }
@@ -87,11 +87,13 @@ class SwapMainSettingsModule {
     @Provides
     @IntoMap
     @ViewModelKey(SwapMainSettingsViewModel::class)
-    fun provideViewModel(
+    internal fun provideViewModel(
         swapRouter: SwapRouter,
         swapInteractor: SwapInteractor,
+        swapHistoryInteractor: SwapHistoryInteractor,
         resourceManager: ResourceManager,
         swapSettingsState: SwapSettingsState,
+        debugSettings: DebugSettings,
         selectionInteractor: SwapSelectionInteractor,
         chartMixinFactory: SwapChartMixinFactory,
         tokenSelectionCommunicator: SwapTokenSelectionCommunicator,
@@ -101,6 +103,8 @@ class SwapMainSettingsModule {
         chainRegistry: ChainRegistry,
         assetUseCase: ArbitraryAssetUseCase,
         feeLoaderMixinFactory: FeeLoaderMixinV2.Factory,
+        swapFeeFormatter: SwapFeeFormatter,
+        depositLimitFieldValidatorFactory: DepositLimitFieldValidator.Factory,
         liquidityFieldValidatorFactory: LiquidityFieldValidatorFactory,
         swapReceiveAmountAboveEDFieldValidatorFactory: SwapReceiveAmountAboveEDFieldValidatorFactory,
         payload: SwapSettingsPayload,
@@ -112,18 +116,22 @@ class SwapMainSettingsModule {
         maxActionProviderFactory: SwapMaxActionProviderFactory,
         operationMapper: SwapOperationPayloadMapper,
         tokenFormatter: TokenFormatter,
+        executionTimeFormatter: SwapExecutionTimeFormatter,
         priceImpactFormatter: PriceImpactFormatter,
         priceImpactThresholds: PriceImpactThresholds,
         swapRouteFormatter: SwapRouteFormatter,
         enoughAmountValidatorFactory: EnoughAmountValidatorFactory,
         getAssetOptionsMixinFactory: GetAssetOptionsMixin.Factory,
         analyticsService: AnalyticsService,
+        exchangerQuoteAnalytics: SwapExchangerQuoteAnalytics,
         usdRateRepository: UsdRateRepository,
     ): ViewModel {
         return SwapMainSettingsViewModel(
             swapRouter = swapRouter,
             swapInteractor = swapInteractor,
+            swapHistoryInteractor = swapHistoryInteractor,
             swapSettingsState = swapSettingsState,
+            debugSettings = debugSettings,
             selectionInteractor = selectionInteractor,
             chartMixinFactory = chartMixinFactory,
             tokenSelectionCommunicator = tokenSelectionCommunicator,
@@ -134,9 +142,11 @@ class SwapMainSettingsModule {
             chainRegistry = chainRegistry,
             assetUseCase = assetUseCase,
             feeLoaderMixinFactory = feeLoaderMixinFactory,
+            swapFeeFormatter = swapFeeFormatter,
             payload = payload,
             swapInputMixinPriceImpactFiatFormatterFactory = swapInputMixinPriceImpactFiatFormatterFactory,
             validationExecutor = validationExecutor,
+            depositLimitFieldValidatorFactory = depositLimitFieldValidatorFactory,
             liquidityFieldValidatorFactory = liquidityFieldValidatorFactory,
             swapReceiveAmountAboveEDFieldValidatorFactory = swapReceiveAmountAboveEDFieldValidatorFactory,
             descriptionBottomSheetLauncher = descriptionBottomSheetLauncher,
@@ -146,11 +156,13 @@ class SwapMainSettingsModule {
             enoughAmountValidatorFactory = enoughAmountValidatorFactory,
             operationMapper = operationMapper,
             tokenFormatter = tokenFormatter,
+            executionTimeFormatter = executionTimeFormatter,
             priceImpactFormatter = priceImpactFormatter,
             priceImpactThresholds = priceImpactThresholds,
             maxActionProviderFactory = maxActionProviderFactory,
             swapRouteFormatter = swapRouteFormatter,
             analyticsService = analyticsService,
+            exchangerQuoteAnalytics = exchangerQuoteAnalytics,
             usdRateRepository = usdRateRepository
         )
     }
