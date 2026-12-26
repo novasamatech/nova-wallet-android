@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:parentTag="android.widget.LinearLayout">
+
+    <io.novafoundation.nova.common.view.ExpandableView
+        android:id="@+id/swapTimelineCompleted"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_swap_timeline_card"
+        android:clipToOutline="true"
+        android:visibility="gone"
+        app:chevronId="@id/swapTimelineCompletedChevron"
+        app:collapsedByDefault="true"
+        app:expandableId="@id/swapTimelineCompletedContent"
+        app:supportAnimation="false"
+        app:toggleViewId="@id/swapTimelineCompletedHeader">
+
+        <LinearLayout
+            android:id="@+id/swapTimelineCompletedHeader"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:minHeight="56dp"
+            android:background="@drawable/bg_swap_timeline_header"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="12dp"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_marginEnd="12dp"
+                android:background="@drawable/bg_common_circle"
+                android:backgroundTint="@color/icon_positive"
+                android:importantForAccessibility="no"
+                android:padding="5dp"
+                android:src="@drawable/ic_checkmark_16"
+                app:tint="@color/icon_primary" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:importantForAccessibility="noHideDescendants"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/swapTimelineCompletedTitle"
+                    style="@style/TextAppearance.NovaFoundation.Regular.SubHeadline"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/text_primary"
+                    tools:text="On Hydration and Polkadot" />
+
+                <TextView
+                    android:id="@+id/swapTimelineCompletedSummary"
+                    style="@style/TextAppearance.NovaFoundation.Regular.Caption1"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:textColor="@color/text_secondary"
+                    tools:text="50,000 HDX → 118.2 DOT · 2 operations" />
+
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/swapTimelineCompletedTime"
+                style="@style/TextAppearance.NovaFoundation.Regular.Caption1.Secondary"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:layout_marginStart="4dp"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/swapTimelineCompletedChevron"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:layout_marginStart="8dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_chevron_up"
+                app:tint="@color/icon_secondary" />
+
+        </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/swapTimelineCompletedContent"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/swapTimelineCompletedHeader">
+
+            <io.novafoundation.nova.common.view.TableView
+                android:id="@+id/swapTimelineCompletedRows"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:childrenPaddingBottom="0dp"
+                app:childrenPaddingEnd="12dp"
+                app:childrenPaddingStart="12dp"
+                app:childrenPaddingTop="0dp"
+                app:drawDividers="true"
+                app:showBackground="false" />
+
+        </FrameLayout>
+
+    </io.novafoundation.nova.common.view.ExpandableView>
+
+    <io.novafoundation.nova.common.view.TableView
+        android:id="@+id/swapTimelineStages"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone"
+        app:childrenPaddingBottom="0dp"
+        app:childrenPaddingEnd="12dp"
+        app:childrenPaddingStart="12dp"
+        app:childrenPaddingTop="0dp"
+        app:drawDividers="true"
+        app:showBackground="false" />
+
+</merge>

@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_swap_impl.data.assetExchange.hydraDx
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
+import io.novafoundation.nova.common.data.network.runtime.binding.bindNumberOrNull
 import io.novafoundation.nova.common.data.network.runtime.binding.bindNumber
 import io.novafoundation.nova.common.utils.Modules
 import io.novafoundation.nova.common.utils.atLeastZero
@@ -41,6 +43,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.NovaSwapCommission
 import io.novafoundation.nova.feature_swap_api.domain.model.ReQuoteTrigger
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionCorrection
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee.SwapSegment.SegmentNetFlow
+import io.novafoundation.nova.feature_swap_api.domain.model.OnChainSwapEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapPoolId
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
@@ -262,9 +265,9 @@ internal class HydraDxAssetExchange(
 
     private inner class HydraDxSwapEdge(
         private val sourceQuotableEdge: HydraDxSourceEdge,
-    ) : SwapGraphEdge, HydraDxQuotableEdge by sourceQuotableEdge, NovaFeeChargingSwapEdge {
+    ) : OnChainSwapEdge, HydraDxQuotableEdge by sourceQuotableEdge, NovaFeeChargingSwapEdge {
 
-        override val exchangeId: String = "hydration"
+        override val exchangeType: SwapExchangeType = SwapExchangeType.HYDRATION
 
         override val poolId: SwapPoolId
             get() = sourceQuotableEdge.poolId
@@ -426,7 +429,10 @@ internal class HydraDxAssetExchange(
                     } else {
                         grossReceived
                     }
-                    SwapExecutionCorrection(actualReceivedAmount = netReceived)
+                    SwapExecutionCorrection(
+                        actualReceivedAmount = netReceived,
+                        actualSpentAmount = it.requireOutcomeOk().emittedEvents.determineActualSpentAmount(),
+                    )
                 }
         }
 
@@ -441,6 +447,7 @@ internal class HydraDxAssetExchange(
         ): Result<ExtrinsicExecutionResult> {
             return swapHost.extrinsicService().submitExtrinsicAndAwaitExecution(
                 chain = chain,
+                submissionCallbacks = args.submissionCallbacks,
                 origin = metaAccountId?.let(TransactionOrigin::WalletWithId) ?: TransactionOrigin.SelectedWallet,
                 submissionOptions = ExtrinsicService.SubmissionOptions(
                     batchMode = BatchMode.BATCH_ALL,
@@ -492,6 +499,13 @@ internal class HydraDxAssetExchange(
             val commissionCall: GenericCall.Instance = assetSourceRegistry.sourceFor(assetOut).transfers
                 .constructTransferCall(transferBase)
             call(commissionCall)
+        }
+
+        private fun List<GenericEvent.Instance>.determineActualSpentAmount(): Balance? {
+            val router = findEvent(Modules.ROUTER, "RouteExecuted") ?: findEvent(Modules.ROUTER, "Executed")
+            if (router != null) return bindNumberOrNull(router.arguments.getOrNull(2))
+            val omnipool = findEvent(Modules.OMNIPOOL, "BuyExecuted") ?: findEvent(Modules.OMNIPOOL, "SellExecuted")
+            return bindNumberOrNull(omnipool?.arguments?.getOrNull(3))
         }
 
         private fun List<GenericEvent.Instance>.determineActualSwappedAmount(): Balance {

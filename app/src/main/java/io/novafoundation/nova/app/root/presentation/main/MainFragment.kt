@@ -9,6 +9,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.children
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination
 import androidx.navigation.NavOptions
@@ -25,6 +28,7 @@ import io.novafoundation.nova.app.root.navigation.navigators.swap.SwapTabNavigat
 import io.novafoundation.nova.common.base.BaseFragment
 import io.novafoundation.nova.common.di.FeatureUtils
 
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 class MainFragment : BaseFragment<MainViewModel, FragmentMainBinding>() {
@@ -133,7 +137,11 @@ class MainFragment : BaseFragment<MainViewModel, FragmentMainBinding>() {
     }
 
     override fun subscribe(viewModel: MainViewModel) {
-        // Nothing to observe: analytics consent is its own screen now
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.trackActiveSwaps()
+            }
+        }
     }
 
     private fun showMoreNavigation() {

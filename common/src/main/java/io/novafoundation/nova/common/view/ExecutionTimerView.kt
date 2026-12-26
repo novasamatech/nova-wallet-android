@@ -19,6 +19,7 @@ import io.novafoundation.nova.common.databinding.ViewExecutionTimerBinding
 import io.novafoundation.nova.common.utils.WithContextExtensions
 import io.novafoundation.nova.common.utils.inflater
 import io.novafoundation.nova.common.utils.makeGone
+import io.novafoundation.nova.common.utils.makeInvisible
 import io.novafoundation.nova.common.utils.makeVisible
 import io.novafoundation.nova.common.utils.setTextColorRes
 import kotlin.math.cos
@@ -36,11 +37,17 @@ class ExecutionTimerView @JvmOverloads constructor(
 
     sealed interface State {
 
+        object Indeterminate : State
+
         object Success : State
 
         object Error : State
 
-        class CountdownTimer(val duration: Duration, val repeatInterval: Duration? = null) : State
+        class CountdownTimer(
+            val duration: Duration,
+            val repeatInterval: Duration? = null,
+            val indeterminateOnFinish: Boolean = false,
+        ) : State
     }
 
     private val binder = ViewExecutionTimerBinding.inflate(inflater(), this)
@@ -74,11 +81,16 @@ class ExecutionTimerView @JvmOverloads constructor(
                 binder.executionResult.fadeInWithScale()
             }
 
-            is State.CountdownTimer -> {
-                binder.executionResult.fadeOutWithScale()
-                showTimerWithAnimation()
+            State.Indeterminate -> {
+                showProgressWithAnimation()
+                hideCountdown()
+            }
 
-                binder.executionProgress.runInfinityRotationAnimation()
+            is State.CountdownTimer -> {
+                showProgressWithAnimation()
+                binder.executionBackground.makeVisible()
+                binder.executionTimeSwitcher.fadeInWithScale()
+                binder.executionTimeSeconds.fadeInWithScale()
 
                 // We add delay to match progress animation perfectly
                 // Text should be switched in the middle of a progress animation with small offset
@@ -87,30 +99,39 @@ class ExecutionTimerView @JvmOverloads constructor(
                 val delay = middleOfAnimation - switchAnimationOffset
                 val repeatInterval = state.repeatInterval?.takeIf { it.isPositive() }
                 val duration = if (state.duration.isPositive()) state.duration else repeatInterval ?: state.duration
-                currentTimer = countdownTimer(duration, repeatInterval)
+                currentTimer = countdownTimer(duration, repeatInterval, state.indeterminateOnFinish)
                 runTimerWithDelay(delay, currentTimer!!)
             }
         }
     }
 
-    private fun countdownTimer(duration: Duration, repeatInterval: Duration?): CountDownTimer {
+    private fun countdownTimer(duration: Duration, repeatInterval: Duration?, indeterminateOnFinish: Boolean = false): CountDownTimer {
         return CountdownSwitcherTimer(binder.executionTimeSwitcher, duration, repeatInterval != null) {
             if (repeatInterval != null) {
                 currentTimer = countdownTimer(repeatInterval, repeatInterval).also { it.start() }
+            } else if (indeterminateOnFinish) {
+                hideCountdown()
             }
         }
     }
 
+    private fun hideCountdown() {
+        binder.executionBackground.makeInvisible()
+        binder.executionTimeSwitcher.makeGone()
+        binder.executionTimeSeconds.makeGone()
+    }
+
     private fun hideTimerWithAnimation() {
+        binder.executionBackground.makeVisible()
         binder.executionProgress.fadeOut()
         binder.executionTimeSwitcher.fadeOutWithScale()
         binder.executionTimeSeconds.fadeOutWithScale()
     }
 
-    private fun showTimerWithAnimation() {
+    private fun showProgressWithAnimation() {
+        binder.executionResult.fadeOutWithScale()
         binder.executionProgress.fadeIn()
-        binder.executionTimeSwitcher.fadeInWithScale()
-        binder.executionTimeSeconds.fadeInWithScale()
+        binder.executionProgress.runInfinityRotationAnimation()
     }
 
     private fun runTimerWithDelay(
@@ -122,6 +143,7 @@ class ExecutionTimerView @JvmOverloads constructor(
     }
 
     fun stopTimer() {
+        binder.executionProgress.clearAnimation()
         pendingTimerStart?.let(::removeCallbacks)
         pendingTimerStart = null
         currentTimer?.cancel()

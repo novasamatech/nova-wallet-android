@@ -7,6 +7,8 @@ import io.novafoundation.nova.feature_account_api.domain.account.common.forChain
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novasama.substrate_sdk_android.encrypt.seed.SeedCreator
 import io.novasama.substrate_sdk_android.scale.EncodableStruct
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.bouncycastle.crypto.generators.SCrypt
 
 private const val GIFT_SEED_SIZE_BYTES = 10
@@ -39,8 +41,8 @@ class GiftSecretsUseCase(
         return SeedCreator.randomSeed(sizeBytes = GIFT_SEED_SIZE_BYTES)
     }
 
-    private fun getGiftSeedHash(seed: ByteArray): ByteArray {
+    private suspend fun getGiftSeedHash(seed: ByteArray): ByteArray = withContext(Dispatchers.Default) {
         val saltBytes = GIFT_SALT.toByteArray()
-        return SCrypt.generate(seed, saltBytes, N, r, p, SCRYPT_KEY_SIZE)
+        SCrypt.generate(seed, saltBytes, N, r, p, SCRYPT_KEY_SIZE)
     }
 }

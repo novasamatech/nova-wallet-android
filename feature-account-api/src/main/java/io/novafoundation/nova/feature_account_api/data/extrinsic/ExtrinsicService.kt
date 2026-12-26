@@ -19,16 +19,47 @@ import io.novasama.substrate_sdk_android.runtime.extrinsic.BatchMode
 import io.novasama.substrate_sdk_android.runtime.extrinsic.builder.ExtrinsicBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import java.math.BigInteger
 
 typealias FormExtrinsicWithOrigin = suspend ExtrinsicBuilder.(context: ExtrinsicBuildingContext) -> Unit
 typealias FormMultiExtrinsicWithOrigin = suspend CallBuilder.(context: ExtrinsicBuildingContext) -> Unit
 
-class ExtrinsicSubmission(
-    val hash: String,
-    val submissionOrigin: SubmissionOrigin,
-    val callExecutionType: CallExecutionType,
+/** Runs after signing and before submission to the node. Throwing prevents broadcast. */
+fun interface ExtrinsicSubmissionCallbacks {
+
+    /** Signing can take minutes on a hardware wallet. Runs outside any database transaction, so it can use the network. */
+    suspend fun onSigned() = Unit
+
+    suspend fun onBeforeBroadcast(submission: ExtrinsicSubmission)
+}
+
+sealed interface ExtrinsicSubmission {
+
+    val hash: String
+
+    val submissionOrigin: SubmissionOrigin
+
+    val callExecutionType: CallExecutionType
+
     val submissionHierarchy: SubmissionHierarchy
-)
+
+    class Substrate(
+        override val hash: String,
+        override val submissionOrigin: SubmissionOrigin,
+        override val callExecutionType: CallExecutionType,
+        override val submissionHierarchy: SubmissionHierarchy
+    ) : ExtrinsicSubmission
+
+    class Evm(
+        override val hash: String,
+        override val submissionOrigin: SubmissionOrigin,
+        override val submissionHierarchy: SubmissionHierarchy,
+        val nonce: BigInteger
+    ) : ExtrinsicSubmission {
+
+        override val callExecutionType = CallExecutionType.IMMEDIATE
+    }
+}
 
 class ExtrinsicBuildingContext(
     val submissionOrigin: SubmissionOrigin,
@@ -71,6 +102,7 @@ interface ExtrinsicService {
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions = SubmissionOptions(),
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
         formExtrinsic: FormExtrinsicWithOrigin
     ): Result<ExtrinsicSubmission>
 
@@ -78,6 +110,7 @@ interface ExtrinsicService {
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions = SubmissionOptions(),
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
         formExtrinsic: FormExtrinsicWithOrigin
     ): Result<Flow<ExtrinsicWatchResult<ExtrinsicStatus>>>
 
@@ -85,6 +118,7 @@ interface ExtrinsicService {
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions = SubmissionOptions(),
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
         formExtrinsic: FormExtrinsicWithOrigin
     ): Result<ExtrinsicExecutionResult>
 

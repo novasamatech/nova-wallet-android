@@ -9,7 +9,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
 import io.novafoundation.nova.feature_swap_api.domain.model.buildSwapSegments
 import io.novafoundation.nova.feature_swap_api.domain.model.fee.AtomicSwapOperationFee
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.assetConversion.AssetHubCommissionResolver
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.validation.validations.SwapIntermediateReceivesMeetEDValidation
 import io.novafoundation.nova.feature_swap_impl.domain.validation.validations.SwapSufficientAmountOutToStayAboveEDValidation
 import io.novafoundation.nova.feature_wallet_api.domain.model.Asset
@@ -41,7 +41,7 @@ class SwapOutputEdValidationTest {
 
     private val operation = mock(AtomicSwapOperation::class.java)
 
-    private val payload = mock(SwapValidationPayload::class.java)
+    private val payload = mock(SwapPayload::class.java)
 
     private val commission = NovaSwapCommission()
 

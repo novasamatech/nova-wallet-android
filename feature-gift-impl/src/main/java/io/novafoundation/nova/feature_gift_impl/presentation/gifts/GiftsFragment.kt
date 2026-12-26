@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.gifts
 
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.ConcatAdapter
 import coil.ImageLoader
 import io.novafoundation.nova.common.base.BaseFragment
@@ -15,6 +16,8 @@ import io.novafoundation.nova.feature_gift_impl.databinding.FragmentGiftsBinding
 import io.novafoundation.nova.feature_gift_impl.di.GiftFeatureComponent
 import io.novafoundation.nova.feature_gift_impl.presentation.gifts.list.GiftsHeaderAdapter
 import io.novafoundation.nova.feature_gift_impl.presentation.gifts.list.GiftsInstructionsAdapter
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 class GiftsFragment : BaseFragment<GiftsViewModel, FragmentGiftsBinding>(), GiftsHeaderAdapter.ItemHandler, GiftsListAdapter.Handler {
@@ -31,6 +34,8 @@ class GiftsFragment : BaseFragment<GiftsViewModel, FragmentGiftsBinding>(), Gift
     private val instructionsAdapter = GiftsInstructionsAdapter()
 
     private val giftsTitleAdapter = CustomPlaceholderAdapter(R.layout.item_gifts_title)
+
+    private var giftSync: Job? = null
 
     private val giftsAdapter by lazy(LazyThreadSafetyMode.NONE) { GiftsListAdapter(this, imageLoader) }
 
@@ -65,6 +70,17 @@ class GiftsFragment : BaseFragment<GiftsViewModel, FragmentGiftsBinding>(), Gift
             giftsTitleAdapter.show(it.isNotEmpty())
             giftsAdapter.submitList(it)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        giftSync = viewLifecycleOwner.lifecycleScope.launch { viewModel.syncGiftsState() }
+    }
+
+    override fun onStop() {
+        giftSync?.cancel()
+        giftSync = null
+        super.onStop()
     }
 
     override fun onLearnMoreClicked() {

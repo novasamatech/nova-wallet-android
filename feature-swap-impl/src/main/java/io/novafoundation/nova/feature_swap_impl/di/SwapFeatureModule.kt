@@ -1,19 +1,19 @@
 package io.novafoundation.nova.feature_swap_impl.di
 
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapOnChainTracking
+import io.novafoundation.nova.feature_swap_impl.domain.history.RealSwapOnChainTracking
 import io.novafoundation.nova.feature_currency_api.domain.interfaces.CurrencyRepository
 import io.novafoundation.nova.feature_wallet_api.data.repository.CoinPriceRepository
 import io.novafoundation.nova.feature_wallet_api.domain.price.ChartsInteractor
 import io.novafoundation.nova.feature_wallet_api.domain.price.RealChartsInteractor
 import dagger.Module
 import dagger.Provides
-import io.novafoundation.nova.feature_wallet_api.domain.interfaces.ShowReceivedAssetUseCase
 import io.novafoundation.nova.common.data.memory.ComputationalCache
 import io.novafoundation.nova.common.di.scope.FeatureScope
 import io.novafoundation.nova.common.presentation.AssetIconProvider
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.Fraction.Companion.percents
 import io.novafoundation.nova.core.storage.StorageCache
-import io.novafoundation.nova.core_db.dao.OperationDao
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentProviderRegistry
 import io.novafoundation.nova.feature_account_api.data.signer.SignerProvider
@@ -27,13 +27,12 @@ import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateF
 import io.novafoundation.nova.feature_swap_api.presentation.navigation.SwapFlowScopeAggregator
 import io.novafoundation.nova.feature_swap_api.presentation.state.SwapSettingsStateProvider
 import io.novafoundation.nova.feature_swap_core_api.data.paths.PathQuoter
+import io.novafoundation.nova.feature_swap_impl.data.assetExchange.exchangerA.ExchangerAAssetExchange
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.assetConversion.AssetConversionExchangeFactory
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.crossChain.CrossChainTransferAssetExchangeFactory
 import io.novafoundation.nova.feature_swap_impl.data.assetExchange.hydraDx.HydraDxExchangeFactory
 import io.novafoundation.nova.feature_swap_impl.data.history.RealSwapTransferFilterFactory
 import io.novafoundation.nova.feature_swap_impl.data.network.blockhain.updaters.SwapUpdateSystemFactory
-import io.novafoundation.nova.feature_swap_impl.data.repository.RealSwapTransactionHistoryRepository
-import io.novafoundation.nova.feature_swap_impl.data.repository.SwapTransactionHistoryRepository
 import io.novafoundation.nova.feature_swap_impl.di.exchanges.AssetConversionExchangeModule
 import io.novafoundation.nova.feature_swap_impl.di.exchanges.CrossChainTransferExchangeModule
 import io.novafoundation.nova.feature_swap_impl.di.exchanges.HydraDxExchangeModule
@@ -48,6 +47,7 @@ import io.novafoundation.nova.feature_swap_impl.presentation.common.PriceImpactF
 import io.novafoundation.nova.feature_swap_impl.presentation.common.RealPriceImpactFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.RealSwapRateFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.SlippageAlertMixinFactory
+import io.novafoundation.nova.feature_swap_impl.presentation.common.SwapExecutionTimeFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.RealSwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.details.SwapConfirmationDetailsFormatter
 import io.novafoundation.nova.feature_swap_impl.presentation.common.navigation.RealSwapFlowScopeAggregator
@@ -68,6 +68,9 @@ import io.novafoundation.nova.runtime.repository.ChainStateRepository
 class SwapFeatureModule {
 
     @Provides
+    fun provideSwapOnChainTracking(tracking: RealSwapOnChainTracking): SwapOnChainTracking = tracking
+
+    @Provides
     fun provideChartsInteractor(
         coinPriceRepository: CoinPriceRepository,
         currencyRepository: CurrencyRepository
@@ -80,6 +83,7 @@ class SwapFeatureModule {
     internal fun provideSwapService(
         assetConversionFactory: AssetConversionExchangeFactory,
         hydraDxExchangeFactory: HydraDxExchangeFactory,
+        exchangerA: ExchangerAAssetExchange,
         crossChainTransferAssetExchangeFactory: CrossChainTransferAssetExchangeFactory,
         computationalCache: ComputationalCache,
         chainRegistry: ChainRegistry,
@@ -96,6 +100,7 @@ class SwapFeatureModule {
         return RealSwapService(
             assetConversionFactory = assetConversionFactory,
             hydraDxExchangeFactory = hydraDxExchangeFactory,
+            externalExchange = exchangerA,
             crossChainTransferFactory = crossChainTransferAssetExchangeFactory,
             computationalCache = computationalCache,
             chainRegistry = chainRegistry,
@@ -119,15 +124,6 @@ class SwapFeatureModule {
 
     @Provides
     @FeatureScope
-    fun provideSwapTransactionHistoryRepository(
-        operationDao: OperationDao,
-        chainRegistry: ChainRegistry,
-    ): SwapTransactionHistoryRepository {
-        return RealSwapTransactionHistoryRepository(operationDao, chainRegistry)
-    }
-
-    @Provides
-    @FeatureScope
     internal fun provideSwapInteractor(
         priceImpactThresholds: PriceImpactThresholds,
         swapService: SwapService,
@@ -136,7 +132,6 @@ class SwapFeatureModule {
         swapInputReserve: SwapInputReserve,
         assetsValidationContextFactory: AssetsValidationContext.Factory,
         canReceiveAssetOutValidationFactory: CanReceiveAssetOutValidationFactory,
-        showReceivedAssetUseCase: ShowReceivedAssetUseCase,
     ): SwapInteractor {
         return SwapInteractor(
             priceImpactThresholds = priceImpactThresholds,
@@ -146,7 +141,6 @@ class SwapFeatureModule {
             swapInputReserve = swapInputReserve,
             assetsValidationContextFactory = assetsValidationContextFactory,
             tokenRepository = tokenRepository,
-            showReceivedAssetUseCase = showReceivedAssetUseCase
         )
     }
 
@@ -230,8 +224,9 @@ class SwapFeatureModule {
         swapRouteFormatter: SwapRouteFormatter,
         swapRateFormatter: SwapRateFormatter,
         priceImpactFormatter: PriceImpactFormatter,
+        executionTimeFormatter: SwapExecutionTimeFormatter,
+        amountFormatter: AmountFormatter,
         resourceManager: ResourceManager,
-        amountFormatter: AmountFormatter
     ): SwapConfirmationDetailsFormatter {
         return RealSwapConfirmationDetailsFormatter(
             chainRegistry = chainRegistry,
@@ -240,8 +235,9 @@ class SwapFeatureModule {
             swapRouteFormatter = swapRouteFormatter,
             swapRateFormatter = swapRateFormatter,
             priceImpactFormatter = priceImpactFormatter,
-            resourceManager = resourceManager,
-            amountFormatter = amountFormatter
+            executionTimeFormatter = executionTimeFormatter,
+            amountFormatter = amountFormatter,
+            resourceManager = resourceManager
         )
     }
 

@@ -5,6 +5,16 @@ sealed class AnalyticsEvent(
     val properties: Map<String, Any>
 ) {
 
+    object NetworkNodeSelected : AnalyticsEvent(
+        name = "network_node_selected",
+        properties = mapOf()
+    )
+
+    class NetworkAutoBalanceChanged(enabled: Boolean) : AnalyticsEvent(
+        name = "network_auto_balance_changed",
+        properties = mapOf("enabled" to enabled)
+    )
+
     // App lifecycle
     class AppOpened(isFirstLaunch: Boolean, assetListStyle: AssetListStyle) : AnalyticsEvent(
         name = "app_opened",
@@ -82,6 +92,29 @@ sealed class AnalyticsEvent(
         )
     )
 
+    class SwapNetworkFilterChanged(source: SwapNetworkFilterSource, mode: SwapNetworkFilterMode) : AnalyticsEvent(
+        name = "swap_network_filter_changed",
+        properties = mapOf(
+            "source" to source.value,
+            "mode" to mode.value
+        )
+    )
+
+    class SwapTokenPickerLoadFailed(side: SwapTokenPickerSide, reason: SwapLoadFailureReason) : AnalyticsEvent(
+        name = "swap_token_picker_load_failed",
+        properties = mapOf(
+            "side" to side.value,
+            "reason" to reason.value
+        )
+    )
+
+    class SwapQuoteFailed(reason: SwapLoadFailureReason) : AnalyticsEvent(
+        name = "swap_quote_failed",
+        properties = mapOf(
+            "reason" to reason.value
+        )
+    )
+
     class SwapInitiated(
         source: SwapSource,
         assetInCategory: AssetCategory,
@@ -90,7 +123,8 @@ sealed class AnalyticsEvent(
         assetOut: String,
         networkIn: String,
         networkOut: String,
-        amountBucket: AmountBucket
+        amountBucket: AmountBucket,
+        routeKind: SwapRouteKind
     ) : AnalyticsEvent(
         name = "swap_initiated",
         properties = mapOf(
@@ -101,7 +135,8 @@ sealed class AnalyticsEvent(
             "asset_out" to assetOut,
             "network_in" to networkIn,
             "network_out" to networkOut,
-            "amount_bucket" to amountBucket.value
+            "amount_bucket" to amountBucket.value,
+            "route_kind" to routeKind.value
         )
     )
 
@@ -111,7 +146,8 @@ sealed class AnalyticsEvent(
         assetIn: String,
         assetOut: String,
         networkIn: String,
-        networkOut: String
+        networkOut: String,
+        routeKind: SwapRouteKind
     ) : AnalyticsEvent(
         name = "swap_confirmed",
         properties = mapOf(
@@ -120,7 +156,8 @@ sealed class AnalyticsEvent(
             "asset_in" to assetIn,
             "asset_out" to assetOut,
             "network_in" to networkIn,
-            "network_out" to networkOut
+            "network_out" to networkOut,
+            "route_kind" to routeKind.value
         )
     )
 
@@ -130,7 +167,8 @@ sealed class AnalyticsEvent(
         assetIn: String,
         assetOut: String,
         networkIn: String,
-        networkOut: String
+        networkOut: String,
+        routeKind: SwapRouteKind
     ) : AnalyticsEvent(
         name = "swap_completed",
         properties = mapOf(
@@ -139,14 +177,16 @@ sealed class AnalyticsEvent(
             "asset_in" to assetIn,
             "asset_out" to assetOut,
             "network_in" to networkIn,
-            "network_out" to networkOut
+            "network_out" to networkOut,
+            "route_kind" to routeKind.value
         )
     )
 
-    class SwapFailed(reason: SwapFailureReason) : AnalyticsEvent(
+    class SwapFailed(reason: SwapFailureReason, routeKind: SwapRouteKind) : AnalyticsEvent(
         name = "swap_failed",
         properties = mapOf(
-            "reason" to reason.value
+            "reason" to reason.value,
+            "route_kind" to routeKind.value
         )
     )
 
@@ -155,6 +195,84 @@ sealed class AnalyticsEvent(
         properties = mapOf(
             "stage" to stage.value
         )
+    )
+
+    class SwapExchangerQuoteShown(
+        assetIn: String,
+        assetOut: String,
+        networkIn: String,
+        networkOut: String,
+        routeKind: SwapRouteKind
+    ) : AnalyticsEvent(
+        name = "swap_exchanger_quote_shown",
+        properties = mapOf(
+            "asset_in" to assetIn,
+            "asset_out" to assetOut,
+            "network_in" to networkIn,
+            "network_out" to networkOut,
+            "route_kind" to routeKind.value
+        )
+    )
+
+    class SwapExchangerOrderCreated(
+        assetIn: String,
+        assetOut: String,
+        networkIn: String,
+        networkOut: String,
+        amountBucket: AmountBucket,
+        routeKind: SwapRouteKind
+    ) : AnalyticsEvent(
+        name = "swap_exchanger_order_created",
+        properties = mapOf(
+            "asset_in" to assetIn,
+            "asset_out" to assetOut,
+            "network_in" to networkIn,
+            "network_out" to networkOut,
+            "amount_bucket" to amountBucket.value,
+            "route_kind" to routeKind.value
+        )
+    )
+
+    class SwapExchangerDepositSent(
+        assetIn: String,
+        assetOut: String,
+        networkIn: String,
+        networkOut: String,
+        amountBucket: AmountBucket,
+        routeKind: SwapRouteKind
+    ) : AnalyticsEvent(
+        name = "swap_exchanger_deposit_sent",
+        properties = mapOf(
+            "asset_in" to assetIn,
+            "asset_out" to assetOut,
+            "network_in" to networkIn,
+            "network_out" to networkOut,
+            "amount_bucket" to amountBucket.value,
+            "route_kind" to routeKind.value
+        )
+    )
+
+    class SwapExchangerOrderFinal(
+        assetIn: String,
+        assetOut: String,
+        networkIn: String,
+        networkOut: String,
+        amountBucket: AmountBucket,
+        durationBucket: DurationBucket?,
+        status: SwapExchangerOrderStatus,
+        routeKind: SwapRouteKind
+    ) : AnalyticsEvent(
+        name = "swap_exchanger_order_final",
+        properties = buildMap {
+            put("asset_in", assetIn)
+            put("asset_out", assetOut)
+            put("network_in", networkIn)
+            put("network_out", networkOut)
+            put("amount_bucket", amountBucket.value)
+            if (durationBucket != null) put("duration_bucket", durationBucket.value)
+            put("status", status.value)
+            put("route_kind", routeKind.value)
+        }
     )
 
     // Staking
@@ -275,6 +393,11 @@ sealed class AnalyticsEvent(
             put("amount_bucket", amountBucket.value)
             if (destinationNetwork != null) put("destination_network", destinationNetwork)
         }
+    )
+
+    object SendPending : AnalyticsEvent(
+        name = "send_pending",
+        properties = mapOf()
     )
 
     class SendFailed(asset: String, network: String, reason: String, destinationNetwork: String? = null) : AnalyticsEvent(

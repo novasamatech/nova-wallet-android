@@ -1,51 +1,63 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.execution
 
 import android.os.Bundle
-import io.novafoundation.nova.feature_swap_impl.databinding.ItemSwapExecutionStepBinding
-import io.novafoundation.nova.common.utils.setVisible
-import io.novafoundation.nova.common.utils.setImageTint
-import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
-import io.novafoundation.nova.feature_account_api.presenatation.actions.setupExternalActions
-import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
-import io.novafoundation.nova.common.mixin.impl.observeRetries
 import android.view.Gravity
 import android.view.animation.AnimationUtils
 import android.widget.TextSwitcher
 import android.widget.TextView
 import io.novafoundation.nova.common.base.BaseFragment
 import io.novafoundation.nova.common.di.FeatureUtils
-import io.novafoundation.nova.common.utils.makeGone
-import io.novafoundation.nova.common.utils.makeVisible
+import io.novafoundation.nova.common.mixin.impl.observeRetries
+import io.novafoundation.nova.common.mixin.impl.observeValidations
+import io.novafoundation.nova.common.utils.FragmentPayloadCreator
+import io.novafoundation.nova.common.utils.PayloadCreator
+import io.novafoundation.nova.common.utils.letOrHide
+import io.novafoundation.nova.common.utils.payload
 import io.novafoundation.nova.common.utils.setCurrentText
-import io.novafoundation.nova.common.utils.setText
+import io.novafoundation.nova.common.utils.setImageResourceOrHide
+import io.novafoundation.nova.common.utils.setImageTint
 import io.novafoundation.nova.common.utils.setTextColorRes
+import io.novafoundation.nova.common.utils.setTextOrHide
+import io.novafoundation.nova.common.utils.setVisible
 import io.novafoundation.nova.common.view.ExecutionTimerView
+import io.novafoundation.nova.common.view.PrimaryButtonV2
 import io.novafoundation.nova.common.view.bottomSheet.description.observeDescription
-import io.novafoundation.nova.common.view.shape.getBlockDrawable
+import io.novafoundation.nova.common.view.setMessageOrHide
 import io.novafoundation.nova.common.view.shape.getRoundedCornerDrawable
+import io.novafoundation.nova.feature_account_api.presenatation.actions.setupExternalActions
 import io.novafoundation.nova.feature_swap_api.di.SwapFeatureApi
+import io.novafoundation.nova.feature_swap_api.presentation.model.SwapOperationPayload
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.databinding.FragmentSwapExecutionBinding
+import io.novafoundation.nova.feature_swap_impl.databinding.ItemSwapExecutionStepBinding
 import io.novafoundation.nova.feature_swap_impl.di.SwapFeatureComponent
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapSession
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.showExchangeId
+import io.novafoundation.nova.feature_swap_impl.presentation.common.details.showSwapDetailValue
+import io.novafoundation.nova.feature_swap_impl.presentation.common.state.restoreSwapSession
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionButton
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionProgressModel
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionRecipient
+import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapExecutionSavedState
 import io.novafoundation.nova.feature_swap_impl.presentation.execution.model.SwapProgressModel
 import io.novafoundation.nova.feature_wallet_api.presentation.mixin.fee.v2.setupFeeLoading
 
 class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapExecutionBinding>() {
 
-    companion object {
+    companion object : PayloadCreator<SwapOperationPayload> by FragmentPayloadCreator() {
 
-        private const val KEY_PAYLOAD = "swap_operation"
         private const val KEY_EXECUTION = "swap_execution_checkpoint"
-
-        fun getBundle(payload: SwapOperationPayload) = Bundle().apply { putParcelable(KEY_PAYLOAD, payload) }
     }
+
+    private lateinit var session: SwapSession
 
     private lateinit var restoredExecution: SwapExecutionSavedState
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        session = restoreSwapSession(payload<SwapOperationPayload>().start)
         restoredExecution = savedInstanceState?.getParcelable(KEY_EXECUTION) ?: SwapExecutionSavedState(
-            if (savedInstanceState == null) SwapExecutionSavedState.Status.NEW else SwapExecutionSavedState.Status.RUNNING
+            status = if (savedInstanceState == null) SwapExecutionSavedState.Status.NEW else SwapExecutionSavedState.Status.RUNNING
         )
     }
 
@@ -57,52 +69,138 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
     override fun createBinding() = FragmentSwapExecutionBinding.inflate(layoutInflater)
 
     override fun initViews() {
-        binder.swapExecutionAssets.setArrowBackgroundTint(R.color.swap_pair_arrow_background)
+        binder.swapExecutionSimulation.setMessageOrHide(viewModel.simulationMessage)
+        binder.swapExecutionAssets.applySwapArrowStyle()
+        binder.swapExecutionSupportId.setBackgroundResource(R.drawable.bg_swap_timeline_card)
+        binder.swapExecutionAttention.background = requireContext().getRoundedCornerDrawable(R.color.warning_block_background, cornerSizeInDp = 36)
+        binder.swapExecutionClose.setOnClickListener { viewModel.backClicked() }
+        binder.swapExecutionRecipient.setOnClickListener { viewModel.recipientClicked() }
         binder.swapExecutionRate.setOnClickListener { viewModel.rateClicked() }
         binder.swapExecutionNetworkFee.setOnClickListener { viewModel.networkFeeClicked() }
         binder.swapExecutionRoute.setOnClickListener { viewModel.routeClicked() }
 
-        onBackPressed { /* suppress back presses */ }
+        onBackPressed(viewModel::backClicked)
+        binder.swapExecutionToolbar.setHomeButtonListener { viewModel.backClicked() }
 
         binder.swapExecutionTitleSwitcher.applyTitleFactory()
         binder.swapExecutionSubtitleSwitcher.applySubtitleFactory()
 
         binder.swapExecutionTitleSwitcher.applyAnimators()
         binder.swapExecutionSubtitleSwitcher.applyAnimators()
-
-        binder.swapExecutionToolbar.setHomeButtonVisibility(false)
     }
 
     override fun inject() {
         FeatureUtils.getFeature<SwapFeatureComponent>(requireContext(), SwapFeatureApi::class.java)
             .swapExecution()
-            .create(this, argument(KEY_PAYLOAD), restoredExecution)
+            .create(this, payload(), restoredExecution, session)
             .inject(this)
     }
 
     override fun subscribe(viewModel: SwapExecutionViewModel) {
         setupExternalActions(viewModel)
-        observeRetries(viewModel)
-
         observeDescription(viewModel)
+        observeRetries(viewModel)
+        observeValidations(viewModel)
 
-        viewModel.swapProgressModel.observe(::setSwapProgress)
-
-        viewModel.feeMixin.setupFeeLoading(binder.swapExecutionNetworkFee)
-
-        viewModel.confirmationDetailsFlow.observe {
+        viewModel.feeMixin.setupFeeLoading(
+            setFeeStatus = { renderReviewedFee() },
+            setUserCanChangeFeeAsset = { editable ->
+                binder.swapExecutionNetworkFee.setFeeEditable(editable) { viewModel.feeMixin.changePaymentCurrencyClicked() }
+            }
+        )
+        viewModel.confirmationDetailsFlow.observeAndResume {
             binder.swapExecutionAssets.setModel(it.assets)
             binder.swapExecutionRate.showValue(it.rate)
             binder.swapExecutionRoute.setSwapRouteModel(it.swapRouteModel)
+            binder.swapExecutionTime.letOrHide(it.estimatedExecutionTime) { time -> binder.swapExecutionTime.showValue(time) }
+            binder.swapExecutionDetailsRows.invalidateChildrenVisibility()
+        }
+        viewModel.progress.observeAndResume(::render)
+    }
+
+    private fun renderReviewedFee() {
+        viewModel.reviewedFeeStatus?.let(binder.swapExecutionNetworkFee::setFeeStatus)
+    }
+
+    private fun render(model: SwapExecutionProgressModel) {
+        binder.root.keepScreenOn = model.keepScreenOn
+        binder.swapExecutionToolbar.setHomeButtonVisibility(model.showBack)
+        binder.swapExecutionToolbar.titleView.setVisible(!model.showCloseIcon)
+        binder.swapExecutionClose.setVisible(model.showCloseIcon)
+        binder.swapExecutionResultIcon.setImageResourceOrHide(model.resultIcon)
+        binder.swapExecutionAttention.setVisible(model.showAttention)
+        binder.swapExecutionTitleSwitcher.setCurrentText(model.title, colorRes = model.titleColor)
+        binder.swapExecutionSubtitleSwitcher.setVisible(model.subtitle != null)
+        model.subtitle?.let { binder.swapExecutionSubtitleSwitcher.setCurrentText(it, colorRes = model.subtitleColor) }
+        setTimerState(model.timer)
+
+        binder.swapExecutionStepContainer.setVisible(model.progress != null)
+        binder.swapExecutionStepLabel.text = model.progress
+        binder.swapExecutionStepLabel.setTextColorRes(model.progressColor)
+        binder.swapExecutionStepContainer.background = if (model.errorBackground) {
+            requireContext().getRoundedCornerDrawable(R.color.error_block_background, cornerSizeInDp = 12)
+        } else {
+            requireContext().getRoundedCornerDrawable(R.color.block_background, R.color.container_border, cornerSizeInDp = 12)
+        }
+        if (model.shimmer) binder.swapExecutionStepShimmer.showShimmer(true) else binder.swapExecutionStepShimmer.hideShimmer()
+        showSteps(model.steps)
+
+        if (model.parts.isEmpty()) {
+            binder.swapExecutionTimeline.setProgress(model.completedOperations, model.stages)
+        } else {
+            binder.swapExecutionTimeline.setParts(model.parts, viewModel::partRouteClicked, viewModel::partRowClicked)
+        }
+        binder.swapExecutionWarning.setMessageOrHide(model.warning)
+        binder.swapExecutionResultMessage.setTextOrHide(model.message)
+        showDetails(model)
+
+        showButton(binder.swapExecutionActionButton, model.primaryButton)
+        showButton(binder.swapExecutionSecondaryButton, model.secondaryButton)
+        binder.swapExecutionActionSpace.setVisible(model.primaryButton != null && model.secondaryButton != null)
+        binder.swapExecutionActions.setVisible(model.primaryButton != null || model.secondaryButton != null)
+    }
+
+    private fun showDetails(model: SwapExecutionProgressModel) {
+        binder.swapExecutionSupportId.showExchangeId(model.supportExchangeId, viewModel::partRowClicked)
+        binder.swapExecutionExchangeId.showExchangeId(model.detailsExchangeId, viewModel::partRowClicked)
+        binder.swapExecutionResultTransaction.showSwapDetailValue(
+            primary = model.transaction.takeIf { model.parts.isEmpty() },
+            onClick = model.transaction?.let { hash -> { viewModel.externalTransactionClicked(hash) } },
+        )
+        binder.swapExecutionProviderTransaction.showSwapDetailValue(
+            primary = model.providerTransaction.takeIf { model.parts.isEmpty() },
+            onClick = model.providerTransaction?.let { hash -> { viewModel.externalTransactionClicked(hash) } },
+        )
+        binder.swapExecutionAssets.setVisible(model.showReviewedTerms || model.assets != null)
+        model.assets?.let(binder.swapExecutionAssets::setModel)
+        binder.swapExecutionDetails.setVisible(model.showOperationDetails)
+        if (!model.showReviewedTerms) binder.swapExecutionTime.setVisible(model.details?.executionTime != null)
+        binder.swapExecutionRecipient.letOrHide(model.details?.recipient, ::showRecipient)
+        binder.swapExecutionRate.setVisible(model.showReviewedTerms || model.details?.rate != null)
+        renderReviewedFee()
+        model.details?.let { details ->
+            details.rate?.let { binder.swapExecutionRate.showValue(it) }
+            binder.swapExecutionRoute.setSwapRouteModel(details.route)
+            binder.swapExecutionNetworkFee.setFeeDisplay(details.fee)
+            details.executionTime?.let(binder.swapExecutionTime::showValue)
+        }
+        binder.swapExecutionRoute.setVisible(model.parts.isEmpty())
+        binder.swapExecutionDetailsRows.invalidateChildrenVisibility()
+    }
+
+    private fun showRecipient(recipient: SwapExecutionRecipient) {
+        with(binder.swapExecutionRecipient) {
+            showValue(primary = recipient.primary, secondary = recipient.secondary)
+            valueSecondary.contentDescription = recipient.address
+            image.letOrHide(recipient.icon) { setImage(it) }
         }
     }
 
-    private fun setSwapProgress(model: SwapProgressModel) {
-        when (model) {
-            is SwapProgressModel.Completed -> setSwapCompleted(model)
-            is SwapProgressModel.Failed -> setSwapFailed(model)
-            is SwapProgressModel.InProgress -> setSwapInProgress(model)
-            is SwapProgressModel.Interrupted -> setSwapInterrupted(model)
+    private fun showButton(view: PrimaryButtonV2, button: SwapExecutionButton?) {
+        view.setVisible(button != null)
+        button?.let { model ->
+            view.text = model.label
+            view.setOnClickListener { viewModel.actionClicked(model.action) }
         }
     }
 
@@ -132,67 +230,9 @@ class SwapExecutionFragment : BaseFragment<SwapExecutionViewModel, FragmentSwapE
         }
     }
 
-    private fun setSwapInterrupted(model: SwapProgressModel.Interrupted) {
-        binder.swapExecutionTimer.setState(ExecutionTimerView.State.Error)
-        binder.swapExecutionTitleSwitcher.setText(getString(R.string.swap_execution_unknown_title), colorRes = R.color.text_warning)
-        binder.swapExecutionSubtitleSwitcher.setText(model.at, colorRes = R.color.text_secondary)
-        binder.swapExecutionStepLabel.text = model.reason
-        binder.swapExecutionStepShimmer.hideShimmer()
-        binder.swapExecutionStepContainer.background = requireContext().getBlockDrawable()
-        showSteps(model.steps)
-        binder.swapExecutionActionButton.makeVisible()
-        binder.swapExecutionActionButton.setText(R.string.common_done)
-        binder.swapExecutionActionButton.setOnClickListener { viewModel.doneClicked() }
-    }
-
-    private fun setSwapCompleted(model: SwapProgressModel.Completed) {
-        binder.swapExecutionTimer.setState(ExecutionTimerView.State.Success)
-
-        binder.swapExecutionTitleSwitcher.setText(getString(R.string.common_completed), colorRes = R.color.text_positive)
-        binder.swapExecutionSubtitleSwitcher.setText(model.at, colorRes = R.color.text_secondary)
-
-        binder.swapExecutionStepLabel.text = model.operationsLabel
-        binder.swapExecutionStepLabel.setTextColorRes(R.color.text_secondary)
-
-        binder.swapExecutionStepShimmer.hideShimmer()
-        binder.swapExecutionStepContainer.background = requireContext().getBlockDrawable()
-
-        binder.swapExecutionActionButton.makeVisible()
-        binder.swapExecutionActionButton.setText(R.string.common_done)
-        binder.swapExecutionActionButton.setOnClickListener { viewModel.doneClicked() }
-    }
-
-    private fun setSwapFailed(model: SwapProgressModel.Failed) {
-        showSteps(model.steps)
-        binder.swapExecutionTimer.setState(ExecutionTimerView.State.Error)
-
-        binder.swapExecutionTitleSwitcher.setText(getString(R.string.common_failed), colorRes = R.color.text_negative)
-        binder.swapExecutionSubtitleSwitcher.setText(model.at, colorRes = R.color.text_secondary)
-
-        binder.swapExecutionStepLabel.text = model.reason
-        binder.swapExecutionStepLabel.setTextColorRes(R.color.text_primary)
-
-        binder.swapExecutionStepShimmer.hideShimmer()
-        binder.swapExecutionStepContainer.background = requireContext().getRoundedCornerDrawable(R.color.error_block_background)
-
-        binder.swapExecutionActionButton.makeVisible()
-        binder.swapExecutionActionButton.setText(R.string.common_try_again)
-        binder.swapExecutionActionButton.setOnClickListener { viewModel.retryClicked() }
-    }
-
-    private fun setSwapInProgress(model: SwapProgressModel.InProgress) {
-        binder.swapExecutionTimer.setState(ExecutionTimerView.State.CountdownTimer(model.remainingTime))
-
-        binder.swapExecutionTitleSwitcher.setCurrentText(getString(R.string.common_do_not_close_app), colorRes = R.color.text_primary)
-        binder.swapExecutionSubtitleSwitcher.setCurrentText(model.stepDescription, colorRes = R.color.button_text_accent)
-
-        binder.swapExecutionStepLabel.text = model.operationsLabel
-        binder.swapExecutionStepLabel.setTextColorRes(R.color.text_secondary)
-
-        binder.swapExecutionStepShimmer.showShimmer(true)
-        binder.swapExecutionStepContainer.background = requireContext().getBlockDrawable()
-
-        binder.swapExecutionActionButton.makeGone()
+    private fun setTimerState(state: ExecutionTimerView.State?) {
+        binder.swapExecutionTimer.setVisible(state != null)
+        if (state == null) binder.swapExecutionTimer.stopTimer() else binder.swapExecutionTimer.setState(state)
     }
 
     private fun TextSwitcher.applyTitleFactory() {

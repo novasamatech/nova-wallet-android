@@ -5,6 +5,6 @@ import io.novafoundation.nova.feature_account_api.data.signer.SubmissionHierarch
 
 class EthereumTransactionExecution(
     val extrinsicHash: String,
-    val blockHash: BlockHash,
+    val blockHash: BlockHash?,
     val submissionHierarchy: SubmissionHierarchy
 )

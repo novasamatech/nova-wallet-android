@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_assets.presentation.swap.asset
 
+import io.novafoundation.nova.feature_account_api.presenatation.mixin.addAccountChooser.ui.setupAddAccountLauncher
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
@@ -41,6 +42,7 @@ class AssetSwapFlowFragment : BaseBottomSheetFragment<AssetSwapFlowViewModel, Fr
     private val chipsAdapter by lazy { SwapNetworkChipAdapter(imageLoader, ::chipClicked) }
     private val loadingAdapter = CustomPlaceholderAdapter(R.layout.item_swap_tokens_loading)
     private var model: SwapTokenSelectionModel? = null
+    private var accountWarning: SwapAccountWarningBottomSheet? = null
     private var networksSheet: SwapNetworksBottomSheet? = null
     private var bottomInset = 0
     private var availableHeight = 0
@@ -89,6 +91,17 @@ class AssetSwapFlowFragment : BaseBottomSheetFragment<AssetSwapFlowViewModel, Fr
 
     override fun subscribe(viewModel: AssetSwapFlowViewModel) {
         binder.swapTokenSearch.content.bindTo(viewModel.query, viewLifecycleOwner.lifecycleScope)
+        setupAddAccountLauncher(viewModel.addAccountLauncher)
+        viewModel.walletChanged.observeWhenVisible { viewModel.close() }
+        viewModel.addedAccountAsset.observeWhenVisible(viewModel::accountAdded)
+        viewModel.accountWarning.observeEvent { warning ->
+            accountWarning?.dismiss()
+            accountWarning = SwapAccountWarningBottomSheet(
+                context = requireContext(),
+                warning = warning,
+                onDismiss = { accountWarning = null }
+            ).also { it.show() }
+        }
         viewModel.screen.observeWhenVisible(::render)
     }
 
@@ -121,7 +134,7 @@ class AssetSwapFlowFragment : BaseBottomSheetFragment<AssetSwapFlowViewModel, Fr
 
     private fun tokenClicked(row: SwapTokenRow) {
         finishSearch()
-        viewModel.rowClicked(row)
+        viewModel.select(row.id)
     }
 
     private fun chipClicked(chip: SwapNetworkChip) {
@@ -144,6 +157,7 @@ class AssetSwapFlowFragment : BaseBottomSheetFragment<AssetSwapFlowViewModel, Fr
     }
 
     override fun onDestroyView() {
+        accountWarning?.dismiss()
         networksSheet?.dismiss()
         networksSheet = null
         binder.swapTokenChips.adapter = null

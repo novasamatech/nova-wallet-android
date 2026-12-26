@@ -89,10 +89,9 @@
     <fragment
         android:id="@+id/shareGiftFragment"
         android:name="io.novafoundation.nova.feature_gift_impl.presentation.share.ShareGiftFragment"
-        android:label="ShareGiftFragment">
+        android:label="ShareGiftFragment" />
 
-        <action
-            android:id="@+id/action_finishCreateGift"
-            app:popUpTo="@id/giftsFragment" />
-    </fragment>
+    <action
+        android:id="@+id/action_finishCreateGift"
+        app:popUpTo="@id/giftsFragment" />
 </navigation>

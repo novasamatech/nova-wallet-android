@@ -25,10 +25,16 @@ interface GiftsRepository {
         accountIdKey: AccountIdKey,
         amount: BigInteger,
         creatorMetaId: Long,
-        fullChainAssetId: FullChainAssetId
+        fullChainAssetId: FullChainAssetId,
+        status: Gift.Status = Gift.Status.PENDING,
+        expectedFundingAmount: BigInteger? = null
     ): Long
 
     suspend fun setGiftState(id: Long, status: Gift.Status)
+
+    suspend fun updateGiftState(id: Long, expected: Gift.Status, updated: Gift.Status)
+
+    suspend fun removeUnfundedGift(id: Long): Boolean
 }
 
 class RealGiftsRepository(
@@ -57,23 +63,34 @@ class RealGiftsRepository(
         accountIdKey: AccountIdKey,
         amount: BigInteger,
         creatorMetaId: Long,
-        fullChainAssetId: FullChainAssetId
+        fullChainAssetId: FullChainAssetId,
+        status: Gift.Status,
+        expectedFundingAmount: BigInteger?
     ): Long {
         return giftsDao.createNewGift(
             GiftLocal(
                 amount = amount,
+                expectedFundingAmount = expectedFundingAmount,
                 giftAccountId = accountIdKey.value,
                 creatorMetaId = creatorMetaId,
                 chainId = fullChainAssetId.chainId,
                 assetId = fullChainAssetId.assetId,
-                status = GiftLocal.Status.PENDING,
+                status = status.toLocal(),
                 creationDate = Date().time
             )
         )
     }
 
     override suspend fun setGiftState(id: Long, status: Gift.Status) {
-        giftsDao.setGiftState(id, status.toDomain())
+        giftsDao.setGiftState(id, status.toLocal())
+    }
+
+    override suspend fun updateGiftState(id: Long, expected: Gift.Status, updated: Gift.Status) {
+        giftsDao.updateGiftState(id, expected.toLocal(), updated.toLocal())
+    }
+
+    override suspend fun removeUnfundedGift(id: Long): Boolean {
+        return giftsDao.deleteGiftWithStatus(id, GiftLocal.Status.AWAITING_FUNDING) != 0
     }
 
     private fun GiftLocal.toDomain() = Gift(
@@ -83,19 +100,22 @@ class RealGiftsRepository(
         giftAccountId = giftAccountId,
         assetId = assetId,
         amount = amount,
+        expectedFundingAmount = expectedFundingAmount ?: amount,
         status = when (status) {
             GiftLocal.Status.PENDING -> Gift.Status.PENDING
             GiftLocal.Status.CLAIMED -> Gift.Status.CLAIMED
             GiftLocal.Status.RECLAIMED -> Gift.Status.RECLAIMED
+            GiftLocal.Status.AWAITING_FUNDING -> Gift.Status.AWAITING_FUNDING
         },
         creationDate = Date(this.creationDate)
     )
 
-    private fun Gift.Status.toDomain(): GiftLocal.Status {
+    private fun Gift.Status.toLocal(): GiftLocal.Status {
         return when (this) {
             Gift.Status.PENDING -> GiftLocal.Status.PENDING
             Gift.Status.CLAIMED -> GiftLocal.Status.CLAIMED
             Gift.Status.RECLAIMED -> GiftLocal.Status.RECLAIMED
+            Gift.Status.AWAITING_FUNDING -> GiftLocal.Status.AWAITING_FUNDING
         }
     }
 }

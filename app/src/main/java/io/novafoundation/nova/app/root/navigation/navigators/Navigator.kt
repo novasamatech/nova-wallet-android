@@ -77,6 +77,7 @@ import io.novafoundation.nova.feature_assets.presentation.transaction.detail.ext
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.reward.direct.RewardDetailFragment
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.reward.pool.PoolRewardDetailFragment
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap.SwapDetailFragment
+import io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap.SwapDetailPayload
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.transfer.TransferDetailFragment
 import io.novafoundation.nova.feature_assets.presentation.transaction.filter.TransactionHistoryFilterFragment
 import io.novafoundation.nova.feature_assets.presentation.transaction.filter.TransactionHistoryFilterPayload
@@ -111,7 +112,7 @@ import io.novafoundation.nova.splash.SplashRouter
 import kotlinx.coroutines.flow.Flow
 
 class Navigator(
-    navigationHoldersRegistry: NavigationHoldersRegistry,
+    private val navigationHoldersRegistry: NavigationHoldersRegistry,
     private val walletConnectDelegate: WalletConnectRouter,
     private val analyticsPromptState: AnalyticsPromptState,
     private val swapTabNavigator: SwapTabNavigator,
@@ -149,6 +150,10 @@ class Navigator(
     override fun openMain() {
         navigationBuilder().action(R.id.action_open_split_screen)
             .navigateInRoot()
+    }
+
+    override fun finishChainAccountAddition() {
+        navigationHoldersRegistry.rootNavigationHolder.navController?.popBackStack(R.id.splitScreenFragment, false)
     }
 
     override fun openAfterPinCode(delayedNavigation: DelayedNavigation) {
@@ -227,6 +232,14 @@ class Navigator(
     }
 
     override fun openImportAccountScreen(payload: ImportAccountPayload) {
+        val account = payload.addAccountPayload
+        if (account is AddAccountPayload.ChainAccount && account.returnToCaller) {
+            navigationBuilder().action(R.id.action_import_nav_graph)
+                .setArgs(ImportAccountFragment.getBundle(payload))
+                .navigateInRoot()
+            return
+        }
+
         navigationBuilder().cases()
             .addCase(R.id.splashFragment, R.id.action_splashFragment_to_import_nav_graph)
             .setFallbackCase(R.id.action_import_nav_graph)
@@ -236,6 +249,14 @@ class Navigator(
 
     override fun openMnemonicScreen(accountName: String?, addAccountPayload: AddAccountPayload) {
         val payload = BackupMnemonicPayload.Create(accountName, addAccountPayload)
+
+        // A full-screen destination in the picker's controller would pop the token selection dialog.
+        if (addAccountPayload is AddAccountPayload.ChainAccount && addAccountPayload.returnToCaller) {
+            navigationBuilder().action(R.id.action_open_mnemonic_nav_graph)
+                .setArgs(BackupMnemonicFragment.getBundle(payload))
+                .navigateInRoot()
+            return
+        }
 
         navigationBuilder().cases()
             .addCase(R.id.welcomeFragment, R.id.action_welcomeFragment_to_mnemonic_nav_graph)
@@ -350,10 +371,8 @@ class Navigator(
     }
 
     override fun openSwapDetail(swap: OperationParcelizeModel.Swap) {
-        val bundle = SwapDetailFragment.getBundle(swap)
-
         navigationBuilder().action(R.id.open_swap_detail)
-            .setArgs(bundle)
+            .setArgs(SwapDetailFragment.createPayload(SwapDetailPayload(swap)))
             .navigateInFirstAttachedContext()
     }
 
@@ -651,6 +670,7 @@ class Navigator(
             .addCase(R.id.assetSearchFragment, R.id.action_assetSearchFragment_to_balanceDetailFragment)
             .addCase(R.id.confirmTransferFragment, R.id.action_confirmTransferFragment_to_balanceDetailFragment)
             .addCase(R.id.tradeWebFragment, R.id.action_tradeWebFragment_to_balanceDetailFragment)
+            .addCase(R.id.swapExecutionFragment, R.id.action_swapExecutionFragment_to_balanceDetailFragment)
             .addCase(R.id.balanceDetailFragment, R.id.action_balanceDetailFragment_to_balanceDetailFragment)
             .setArgs(bundle)
             .navigateInFirstAttachedContext()

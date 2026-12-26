@@ -1,16 +1,27 @@
 package io.novafoundation.nova.core_db
 
 import android.content.Context
+import io.novafoundation.nova.core_db.dao.SwapDao
+import io.novafoundation.nova.core_db.model.SwapLocal
+import io.novafoundation.nova.core_db.model.SwapStepLocal
+import io.novafoundation.nova.core_db.model.SwapExchangerAOrderLinkLocal
 import androidx.room.AutoMigration
+import io.novafoundation.nova.core_db.migrations.AddExchangerAAssetIds_81_82
+import io.novafoundation.nova.core_db.migrations.RenameExchangerAOrderAttemptId
+import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
+import io.novafoundation.nova.core_db.model.ExchangerAOrderLocal
+import io.novafoundation.nova.core_db.model.ExchangerAOrderStatusLocal
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import io.novafoundation.nova.core_db.converters.SwapConverters
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import io.novafoundation.nova.core_db.converters.AssetConverters
 import io.novafoundation.nova.core_db.converters.ChainConverters
 import io.novafoundation.nova.core_db.converters.CryptoTypeConverters
 import io.novafoundation.nova.core_db.converters.CurrencyConverters
+import io.novafoundation.nova.core_db.converters.ExchangerAOrderStateConverters
 import io.novafoundation.nova.core_db.converters.ExternalApiConverters
 import io.novafoundation.nova.core_db.converters.ExternalBalanceTypeConverters
 import io.novafoundation.nova.core_db.converters.LongMathConverters
@@ -171,6 +182,7 @@ import io.novafoundation.nova.core_db.model.chain.account.MetaAccountLocal
 import io.novafoundation.nova.core_db.model.chain.account.ProxyAccountLocal
 import io.novafoundation.nova.core_db.model.AnalyticsEventLocal
 import io.novafoundation.nova.core_db.model.operation.DirectRewardTypeLocal
+import io.novafoundation.nova.core_db.model.operation.EvmTransferTrackingLocal
 import io.novafoundation.nova.core_db.model.operation.ExtrinsicTypeLocal
 import io.novafoundation.nova.core_db.model.operation.OperationBaseLocal
 import io.novafoundation.nova.core_db.model.operation.PoolRewardTypeLocal
@@ -178,8 +190,16 @@ import io.novafoundation.nova.core_db.model.operation.SwapTypeLocal
 import io.novafoundation.nova.core_db.model.operation.TransferTypeLocal
 
 @Database(
-    version = 76,
-    autoMigrations = [AutoMigration(from = 75, to = 76)],
+    version = 83,
+    autoMigrations = [
+        AutoMigration(from = 75, to = 76),
+        AutoMigration(from = 76, to = 77),
+        AutoMigration(from = 77, to = 78),
+        AutoMigration(from = 78, to = 79, spec = RenameExchangerAOrderAttemptId::class),
+        AutoMigration(from = 79, to = 80),
+        AutoMigration(from = 80, to = 81),
+        AutoMigration(from = 82, to = 83)
+    ],
     entities = [
         AccountLocal::class,
         NodeLocal::class,
@@ -190,6 +210,7 @@ import io.novafoundation.nova.core_db.model.operation.TransferTypeLocal
         AccountStakingLocal::class,
         TotalRewardLocal::class,
         OperationBaseLocal::class,
+        EvmTransferTrackingLocal::class,
         TransferTypeLocal::class,
         DirectRewardTypeLocal::class,
         PoolRewardTypeLocal::class,
@@ -228,10 +249,16 @@ import io.novafoundation.nova.core_db.model.operation.TransferTypeLocal
         MultisigOperationCallLocal::class,
         GiftLocal::class,
         ResponseCacheLocal::class,
+        SwapLocal::class,
+        SwapStepLocal::class,
+        SwapExchangerAOrderLinkLocal::class,
+        ExchangerAOrderLocal::class,
+        ExchangerAOrderStatusLocal::class,
         AnalyticsEventLocal::class
     ],
 )
 @TypeConverters(
+    SwapConverters::class,
     LongMathConverters::class,
     NetworkTypeConverters::class,
     OperationConverters::class,
@@ -244,6 +271,7 @@ import io.novafoundation.nova.core_db.model.operation.TransferTypeLocal
     ChainConverters::class,
     ExternalBalanceTypeConverters::class,
     ProxyAccountConverters::class,
+    ExchangerAOrderStateConverters::class,
 )
 abstract class AppDatabase : RoomDatabase() {
 
@@ -326,11 +354,13 @@ abstract class AppDatabase : RoomDatabase() {
             AddFieldsToContributions,
             AddAnalyticsEvents_73_74,
             PerWalletTokenState_74_75,
+            AddExchangerAAssetIds_81_82,
         )
 
         @Synchronized
         fun get(
-            context: Context
+            context: Context,
+            swapConverters: SwapConverters,
         ): AppDatabase {
             if (instance == null) {
                 instance = Room.databaseBuilder(
@@ -338,6 +368,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "app.db"
                 )
+                    .addTypeConverter(swapConverters)
                     .addMigrations(*migrations)
                     .build()
             }
@@ -354,6 +385,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun assetDao(): AssetDao
 
     abstract fun operationDao(): OperationDao
+
+    abstract fun swapDao(): SwapDao
+
+    abstract fun exchangerAOrderDao(): ExchangerAOrderDao
 
     abstract fun phishingAddressesDao(): PhishingAddressDao
 

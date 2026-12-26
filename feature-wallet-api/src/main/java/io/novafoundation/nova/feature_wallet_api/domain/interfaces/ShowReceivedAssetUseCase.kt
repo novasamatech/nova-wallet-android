@@ -25,17 +25,17 @@ class ShowReceivedAssetUseCase(
     suspend fun onOwnFundsReceived(recipientAccountId: AccountId, chain: Chain, assetId: FullChainAssetId) {
         accountRepository.getActiveMetaAccounts()
             .filter { it.accountIdIn(chain)?.contentEquals(recipientAccountId) == true }
-            .forEach { show(it.id, assetId) }
+            .forEach { onOwnFundsReceivedByWallet(it.id, assetId) }
     }
 
     /**
      * For operations that can only ever deliver into the wallet performing them, such as a swap.
      */
     suspend fun onOwnFundsReceivedBySelectedWallet(assetId: FullChainAssetId) {
-        show(accountRepository.getSelectedMetaAccount().id, assetId)
+        onOwnFundsReceivedByWallet(accountRepository.getSelectedMetaAccount().id, assetId)
     }
 
-    private suspend fun show(metaId: Long, assetId: FullChainAssetId) {
+    suspend fun onOwnFundsReceivedByWallet(metaId: Long, assetId: FullChainAssetId) {
         assetVisibilityRepository.setVisibility(metaId, mapOf(assetId to true))
     }
 }

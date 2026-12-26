@@ -10,8 +10,8 @@ import io.novafoundation.nova.common.utils.fromJson
 import io.novafoundation.nova.feature_external_sign_api.domain.sign.evm.EvmTypedMessageParser
 import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.EvmPersonalSignMessage
 import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.EvmTransaction
+import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.EvmTransactionJson
 import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.EvmTypedMessage
-import io.novafoundation.nova.feature_wallet_connect_impl.data.model.evm.WalletConnectEvmTransaction
 import io.novafoundation.nova.feature_wallet_connect_impl.domain.session.requests.WalletConnectRequest
 
 class EvmWalletConnectRequestFactory(
@@ -68,19 +68,8 @@ class EvmWalletConnectRequestFactory(
     }
 
     private fun parseStructTransaction(params: String): EvmTransaction.Struct {
-        val parsed: WalletConnectEvmTransaction = parseSingleEvmParameter(params)
-
-        return with(parsed) {
-            EvmTransaction.Struct(
-                gas = gasLimit,
-                gasPrice = gasPrice,
-                from = from,
-                to = to,
-                data = data,
-                value = value,
-                nonce = nonce
-            )
-        }
+        val parsed: EvmTransactionJson = parseSingleEvmParameter(params)
+        return parsed.toTransaction()
     }
 
     private fun parseEvmSignTypedDataParams(params: String): Pair<String, EvmTypedMessage> {

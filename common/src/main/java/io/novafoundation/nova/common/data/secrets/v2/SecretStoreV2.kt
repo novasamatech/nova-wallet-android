@@ -35,6 +35,14 @@ class SecretStoreV2(
         encryptedPreferences.putEncryptedString(chainAccountKey(metaId, accountId, ACCESS_SECRETS), secrets.toHexString())
     }
 
+    @Throws(IllegalStateException::class)
+    suspend fun commitChainAccountSecrets(metaId: Long, accountId: ByteArray, secrets: EncodableStruct<ChainAccountSecrets>) = withContext(Dispatchers.IO) {
+        val key = chainAccountKey(metaId, accountId, ACCESS_SECRETS)
+        val encoded = secrets.toHexString()
+        encryptedPreferences.putEncryptedStringAndCommit(key, encoded)
+        check(encryptedPreferences.getDecryptedString(key) == encoded) { "Could not verify stored chain account" }
+    }
+
     suspend fun getChainAccountSecrets(metaId: Long, accountId: ByteArray): EncodableStruct<ChainAccountSecrets>? = withContext(Dispatchers.IO) {
         encryptedPreferences.getDecryptedString(chainAccountKey(metaId, accountId, ACCESS_SECRETS))?.let(ChainAccountSecrets::read)
     }

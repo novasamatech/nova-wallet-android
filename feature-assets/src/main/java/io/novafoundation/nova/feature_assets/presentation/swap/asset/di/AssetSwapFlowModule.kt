@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_assets.presentation.swap.asset.di
 
+import io.novafoundation.nova.feature_account_api.presenatation.mixin.addAccountChooser.AddAccountLauncherPresentationFactory
+import io.novafoundation.nova.analytics.AnalyticsService
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -13,7 +15,6 @@ import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
 import io.novafoundation.nova.common.presentation.AssetIconProvider
 import io.novafoundation.nova.common.resources.ResourceManager
-import io.novafoundation.nova.feature_account_api.domain.account.SelectedMetaAccountChangeObserver
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_assets.domain.assets.search.AssetSearchUseCase
 import io.novafoundation.nova.feature_assets.domain.swap.SwapTokenSelectionInteractor
@@ -46,11 +47,6 @@ class AssetSwapFlowModule {
     fun provideNetworkSelectionRepository(preferences: Preferences): SwapNetworkSelectionRepository = PreferencesSwapNetworkSelectionRepository(preferences)
 
     @Provides
-    fun provideSelectedMetaAccountChangeObserver(accountRepository: AccountRepository): SelectedMetaAccountChangeObserver {
-        return SelectedMetaAccountChangeObserver(accountRepository)
-    }
-
-    @Provides
     fun provideFormatter(resourceManager: ResourceManager, assetIconProvider: AssetIconProvider, amountFormatter: AmountFormatter) =
         SwapTokenSelectionFormatter(resourceManager, assetIconProvider, amountFormatter)
 
@@ -69,8 +65,9 @@ class AssetSwapFlowModule {
         router: AssetsRouter,
         resourceManager: ResourceManager,
         accountRepository: AccountRepository,
-        selectedMetaAccountChangeObserver: SelectedMetaAccountChangeObserver,
+        addAccountLauncherFactory: AddAccountLauncherPresentationFactory,
         communicator: SwapTokenSelectionCommunicator,
+        analyticsService: AnalyticsService,
         request: SwapTokenSelectionCommunicator.Request
     ): ViewModel = AssetSwapFlowViewModel(
         interactor = interactor,
@@ -79,8 +76,9 @@ class AssetSwapFlowModule {
         router = router,
         resourceManager = resourceManager,
         accountRepository = accountRepository,
-        selectedMetaAccountChangeObserver = selectedMetaAccountChangeObserver,
+        addAccountLauncherFactory = addAccountLauncherFactory,
         communicator = communicator,
+        analyticsService = analyticsService,
         request = request
     )
 }

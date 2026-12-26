@@ -479,6 +479,8 @@ object ChainGeneses {
 object ChainIds {
 
     const val ETHEREUM = "$EIP_155_PREFIX:1"
+    const val BASE = "$EIP_155_PREFIX:8453"
+    const val BASE_SEPOLIA = "$EIP_155_PREFIX:84532"
 
     const val MOONBEAM = ChainGeneses.MOONBEAM
     const val MOONRIVER = ChainGeneses.MOONRIVER
@@ -546,6 +548,9 @@ fun Type.Orml.currencyId(runtime: RuntimeSnapshot): Any? {
 
 val Chain.Asset.fullId: FullChainAssetId
     get() = FullChainAssetId(chainId, id)
+
+val Chain.usesOpStackFees: Boolean
+    get() = id == ChainIds.BASE || id == ChainIds.BASE_SEPOLIA
 
 fun evmChainIdFrom(chainId: Int) = "$EIP_155_PREFIX:$chainId"
 

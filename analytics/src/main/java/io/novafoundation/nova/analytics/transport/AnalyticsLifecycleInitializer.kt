@@ -9,7 +9,7 @@ import io.novafoundation.nova.analytics.AnalyticsOptOutManager
 import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.analytics.DurationBucket
 import io.novafoundation.nova.analytics.analyticsLog
-import io.novafoundation.nova.common.interfaces.ExternalServiceInitializer
+import io.novafoundation.nova.common.interfaces.AppInitializer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -18,7 +18,7 @@ class AnalyticsLifecycleInitializer(
     private val scope: CoroutineScope,
     private val analyticsService: AnalyticsService,
     private val optOutManager: AnalyticsOptOutManager
-) : ExternalServiceInitializer, DefaultLifecycleObserver {
+) : AppInitializer, DefaultLifecycleObserver {
 
     private var sessionStartedAt: Long = 0L
 

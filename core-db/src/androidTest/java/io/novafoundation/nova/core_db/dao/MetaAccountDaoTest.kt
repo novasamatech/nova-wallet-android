@@ -57,6 +57,24 @@ class MetaAccountDaoTest : DaoTest<MetaAccountDao>(AppDatabase::metaAccountDao) 
     }
 
     @Test
+    fun failedSecretWriteDoesNotPublishNewAddress() = runBlocking {
+        val metaId = dao.insertMetaAccount(testMetaAccount())
+        val original = byteArrayOf(1)
+        dao.insertChainAccount(testChainAccount(metaId, CHAIN_ID, accountId = original))
+
+        val result = runCatching {
+            dao.runInTransaction {
+                dao.insertChainAccount(testChainAccount(metaId, CHAIN_ID, accountId = byteArrayOf(2)))
+                error("Secret storage unavailable")
+            }
+        }
+
+        assertTrue(result.isFailure)
+        val account = dao.getJoinedMetaAccountInfo(metaId).chainAccounts.single()
+        assertArrayEquals(original, account.accountId)
+    }
+
+    @Test
     fun shouldReplaceChainAccounts() {
         runBlocking {
             val metaId = dao.insertMetaAccount(testMetaAccount())

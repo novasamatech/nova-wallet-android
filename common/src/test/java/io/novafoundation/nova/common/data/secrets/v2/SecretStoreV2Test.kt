@@ -1,5 +1,6 @@
 package io.novafoundation.nova.common.data.secrets.v2
 
+import io.novafoundation.nova.common.data.storage.encrypt.EncryptedPreferences
 import io.novafoundation.nova.common.data.secrets.v1.Keypair
 import io.novafoundation.nova.common.data.secrets.v2.KeyPairSchema.PrivateKey
 import io.novafoundation.nova.common.data.secrets.v2.MetaAccountSecrets.SubstrateDerivationPath
@@ -34,6 +35,19 @@ class SecretStoreV2Test {
 
         requireNotNull(secretsFromStore)
         assertArrayEquals(secrets[SubstrateKeypair][PrivateKey], secretsFromStore[SubstrateKeypair][PrivateKey])
+    }
+
+    @Test
+    fun `new chain account requires readable committed key material`() = runBlocking {
+        val secrets = createChainSecrets()
+        secretStore.commitChainAccountSecrets(META_ID, ACCOUNT_ID, secrets)
+        assertTrue(secretStore.hasChainSecrets(META_ID, ACCOUNT_ID))
+
+        val storage = object : EncryptedPreferences by HashMapEncryptedPreferences() {
+            override fun putEncryptedStringAndCommit(field: String, value: String) = Unit
+        }
+        val result = runCatching { SecretStoreV2(storage).commitChainAccountSecrets(META_ID, ACCOUNT_ID, secrets) }
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
     }
 
     @Test

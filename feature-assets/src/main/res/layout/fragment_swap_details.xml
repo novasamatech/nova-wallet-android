@@ -15,7 +15,7 @@
         app:dividerVisible="false"
         app:homeButtonIcon="@drawable/ic_close"
         app:layout_constraintTop_toTopOf="parent"
-        app:titleText="Apr 10, 2022, 22:36"
+        tools:titleText="Apr 10, 2022, 22:36"
         app:titleTextAppearance="@style/TextAppearance.NovaFoundation.TransactionDetailToolbar" />
 
     <ScrollView

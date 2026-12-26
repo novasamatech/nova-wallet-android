@@ -1,19 +1,24 @@
 package io.novafoundation.nova.feature_wallet_impl.data.network.crosschain
 
-import android.util.Log
-import io.novafoundation.nova.common.utils.Modules
-import io.novafoundation.nova.common.utils.flatMap
-import io.novafoundation.nova.common.utils.instanceOf
-import io.novafoundation.nova.common.utils.transformResult
-import io.novafoundation.nova.common.utils.wrapInResult
+import io.novafoundation.nova.common.utils.runCatchingCancellable
+import io.novafoundation.nova.runtime.network.rpc.RpcCalls
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainDeliveryFailedException
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainTransferTracking
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainTransferArrival
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.sentXcmMessageId
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.XcmMessageResult
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.processedXcmEvents
+import kotlinx.coroutines.delay
+import java.math.BigInteger
+import io.novasama.substrate_sdk_android.hash.isPositive
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.TransactionOrigin
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicExecutionResult
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.requireOk
 import io.novafoundation.nova.feature_account_api.data.model.Fee
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
-import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.balances.model.TransferableBalanceUpdatePoint
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.events.tryDetectDeposit
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransferBase
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
@@ -28,20 +33,12 @@ import io.novafoundation.nova.feature_wallet_impl.data.network.crosschain.legacy
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 import io.novafoundation.nova.runtime.multiNetwork.findRelayChainOrThrow
-import io.novafoundation.nova.runtime.multiNetwork.runtime.repository.BlockEvents
 import io.novafoundation.nova.runtime.multiNetwork.runtime.repository.EventsRepository
-import io.novafoundation.nova.runtime.multiNetwork.runtime.repository.hasEvent
 import io.novafoundation.nova.runtime.repository.ChainStateRepository
 import io.novafoundation.nova.runtime.repository.expectedBlockTime
-import io.novasama.substrate_sdk_android.runtime.definitions.types.generics.GenericEvent
 import io.novasama.substrate_sdk_android.runtime.extrinsic.builder.ExtrinsicBuilder
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.shareIn
-import kotlinx.coroutines.withTimeout
-import kotlin.coroutines.coroutineContext
+import java.io.IOException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.Duration.Companion.seconds
@@ -53,6 +50,7 @@ class RealCrossChainTransactor(
     private val chainRegistry: ChainRegistry,
     private val dynamic: DynamicCrossChainTransactor,
     private val legacy: LegacyCrossChainTransactor,
+    private val rpcCalls: RpcCalls,
 ) : CrossChainTransactor {
 
     context(ExtrinsicService)
@@ -75,10 +73,12 @@ class RealCrossChainTransactor(
     override suspend fun performTransfer(
         configuration: CrossChainTransferConfiguration,
         transfer: AssetTransferBase,
-        crossChainFee: Balance
+        crossChainFee: Balance,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
     ): Result<ExtrinsicSubmission> {
         return submitExtrinsic(
             chain = transfer.originChain,
+            submissionCallbacks = submissionCallbacks,
             origin = transfer.metaAccountId?.let(TransactionOrigin::WalletWithId) ?: TransactionOrigin.SelectedWallet,
             submissionOptions = ExtrinsicService.SubmissionOptions(
                 feePaymentCurrency = transfer.feePaymentCurrency
@@ -100,22 +100,79 @@ class RealCrossChainTransactor(
         configuration: CrossChainTransferConfiguration,
         transfer: AssetTransferBase,
         onOriginExecuted: suspend (ExtrinsicExecutionResult) -> Unit,
-    ): Result<Balance> {
-        // Start balances updates eagerly to not to miss events in case tx has been included to block right after submission
-        val balancesUpdates = observeTransferableBalance(transfer)
-            .wrapInResult()
-            .shareIn(CoroutineScope(coroutineContext), SharingStarted.Eagerly, replay = 100)
-
-        Log.d("CrossChain", "Starting cross-chain transfer")
-
-        return performTransferOfExactAmount(configuration, transfer)
-            .onSuccess { onOriginExecuted(it) }
-            .requireOk()
-            .flatMap {
-                Log.d("CrossChain", "Cross chain transfer for successfully executed on origin, waiting for destination")
-
-                balancesUpdates.awaitCrossChainArrival(transfer)
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
+        onTracking: suspend (CrossChainTransferTracking) -> Unit,
+    ): Result<Balance> = runCatchingCancellable {
+        val destination = transfer.destinationChain.id
+        val head = rpcCalls.getFinalizedHead(destination)
+        var tracking = CrossChainTransferTracking(
+            destinationChainId = destination,
+            nextBlock = rpcCalls.getBlockHeader(destination, head).number.toBigInteger() + BigInteger.ONE,
+            messageId = null,
+        )
+        onTracking(tracking)
+        val receipt = performTransferAwaitingOrigin(configuration, transfer, submissionCallbacks).getOrThrow()
+        onOriginExecuted(receipt)
+        receipt.requireOk()
+        val events = (receipt.outcome as io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicDispatch.Ok).emittedEvents
+        tracking = tracking.copy(messageId = checkNotNull(sentXcmMessageId(events)) { "The transfer has no unique XCM message ID" })
+        onTracking(tracking)
+        val received = withTimeoutOrNull(60.seconds) {
+            var arrival: CrossChainTransferArrival? = null
+            while (arrival == null) {
+                arrival = findArrival(transfer, tracking) { updated ->
+                    onTracking(updated)
+                    tracking = updated
+                }
+                if (arrival == null) delay(3.seconds)
             }
+            onTracking(tracking.copy(arrival = arrival))
+            when (arrival) {
+                is CrossChainTransferArrival.Received -> arrival.amount
+                is CrossChainTransferArrival.Failed -> throw CrossChainDeliveryFailedException()
+            }
+        }
+        received ?: throw IOException("The XCM destination has not confirmed receipt yet")
+    }
+
+    @Throws(IllegalArgumentException::class, IllegalStateException::class, IOException::class)
+    override suspend fun findArrival(
+        transfer: AssetTransferBase,
+        tracking: CrossChainTransferTracking,
+        onTracking: suspend (CrossChainTransferTracking) -> Unit,
+    ): CrossChainTransferArrival? {
+        require(tracking.destinationChainId == transfer.destinationChain.id)
+        val messageId = tracking.messageId ?: return null
+        val chainId = tracking.destinationChainId
+        val finalizedHash = rpcCalls.getFinalizedHead(chainId)
+        val finalizedNumber = rpcCalls.getBlockHeader(chainId, finalizedHash).number.toBigInteger()
+        // Each refresh is bounded. Persisting the cursor makes later refreshes continue the same search.
+        val lastBlock = minOf(finalizedNumber, tracking.nextBlock + BigInteger.valueOf(63))
+        var blockNumber = tracking.nextBlock
+        while (blockNumber <= lastBlock) {
+            val hash = rpcCalls.getBlockHash(chainId, blockNumber)
+            val block = eventsRepository.getBlockEvents(chainId, hash)
+            val groups = listOf(block.initialization) + block.applyExtrinsic.map { it.events } + listOf(block.finalization)
+            val detector = assetSourceRegistry.getEventDetector(transfer.destinationChainAsset)
+            for (events in groups) {
+                val messageEvents = when (val result = processedXcmEvents(events, messageId)) {
+                    null -> continue
+                    XcmMessageResult.Failed -> return CrossChainTransferArrival.Failed(blockHash = hash)
+                    is XcmMessageResult.Success -> result.events
+                }
+                val deposits = messageEvents.mapNotNull { detector.tryDetectDeposit(it) }
+                    .filter { it.destination == transfer.recipientAccountId }
+                check(deposits.size <= 1) { "The message contains ambiguous deposits for the beneficiary" }
+                val deposit = deposits.singleOrNull()
+                if (deposit != null) {
+                    check(deposit.amount.isPositive() && deposit.amount <= transfer.amountPlanks) { "Unexpected destination transfer amount" }
+                    return CrossChainTransferArrival.Received(amount = deposit.amount, blockHash = hash)
+                }
+            }
+            blockNumber += BigInteger.ONE
+            onTracking(tracking.copy(nextBlock = blockNumber))
+        }
+        return null
     }
 
     override suspend fun supportsXcmExecute(
@@ -152,64 +209,15 @@ class RealCrossChainTransactor(
         return toProduceBlockOnOrigin + toProduceBlockOnRelay + toProduceBlockOnDestination
     }
 
-    private suspend fun Flow<Result<TransferableBalanceUpdatePoint>>.awaitCrossChainArrival(transfer: AssetTransferBase): Result<Balance> {
-        return runCatching {
-            withTimeout(60.seconds) {
-                transformResult { balanceUpdate ->
-                    Log.d("CrossChain", "Destination balance update detected: $balanceUpdate")
-
-                    val updatedAt = balanceUpdate.updatedAt
-
-                    val blockEvents = eventsRepository.getBlockEvents(transfer.destinationChain.id, updatedAt)
-
-                    val xcmArrivedDeposit = searchForXcmArrival(blockEvents.initialization, transfer)
-                        ?: searchForXcmArrival(blockEvents.finalization, transfer)
-                        ?: searchForXcmArrival(blockEvents.findSetValidationDataEvents(), transfer)
-
-                    if (xcmArrivedDeposit != null) {
-                        Log.d("CrossChain", "Found destination xcm arrival event, amount is $xcmArrivedDeposit")
-
-                        emit(xcmArrivedDeposit)
-                    } else {
-                        Log.d("CrossChain", "No destination xcm arrival event found for the received balance update")
-                    }
-                }
-                    .first()
-                    .getOrThrow()
-            }
-        }
-    }
-
-    private fun BlockEvents.findSetValidationDataEvents(): List<GenericEvent.Instance> {
-        val setValidationDataExtrinsic = applyExtrinsic.find { it.extrinsic.call.instanceOf(Modules.PARACHAIN_SYSTEM, "set_validation_data") }
-
-        return setValidationDataExtrinsic?.events.orEmpty()
-    }
-
-    private suspend fun searchForXcmArrival(
-        events: List<GenericEvent.Instance>,
-        transfer: AssetTransferBase
-    ): Balance? {
-        if (!events.hasXcmArrivalEvent()) return null
-
-        val eventDetector = assetSourceRegistry.getEventDetector(transfer.destinationChainAsset)
-
-        val depositEvent = events.mapNotNull { event -> eventDetector.tryDetectDeposit(event) }
-            .find { it.destination == transfer.recipientAccountId }
-
-        return depositEvent?.amount
-    }
-
-    private fun List<GenericEvent.Instance>.hasXcmArrivalEvent(): Boolean {
-        return hasEvent("MessageQueue", "Processed") or hasEvent("XcmpQueue", "Success")
-    }
-
-    private suspend fun ExtrinsicService.performTransferOfExactAmount(
+    context(ExtrinsicService)
+    override suspend fun performTransferAwaitingOrigin(
         configuration: CrossChainTransferConfiguration,
         transfer: AssetTransferBase,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
     ): Result<ExtrinsicExecutionResult> {
         return submitExtrinsicAndAwaitExecution(
             chain = transfer.originChain,
+            submissionCallbacks = submissionCallbacks,
             origin = transfer.metaAccountId?.let(TransactionOrigin::WalletWithId) ?: TransactionOrigin.SelectedWallet,
             submissionOptions = ExtrinsicService.SubmissionOptions(
                 feePaymentCurrency = transfer.feePaymentCurrency
@@ -218,16 +226,6 @@ class RealCrossChainTransactor(
             // We are transferring the exact amount, so we should add nothing on top of the transfer amount
             crossChainTransfer(configuration, transfer, crossChainFee = Balance.ZERO)
         }
-    }
-
-    private suspend fun observeTransferableBalance(transfer: AssetTransferBase): Flow<TransferableBalanceUpdatePoint> {
-        val destinationAssetBalances = assetSourceRegistry.sourceFor(transfer.destinationChainAsset)
-
-        return destinationAssetBalances.balance.subscribeAccountBalanceUpdatePoint(
-            chain = transfer.destinationChain,
-            chainAsset = transfer.destinationChainAsset,
-            accountId = transfer.recipientAccountId.value,
-        )
     }
 
     private suspend fun ExtrinsicBuilder.crossChainTransfer(

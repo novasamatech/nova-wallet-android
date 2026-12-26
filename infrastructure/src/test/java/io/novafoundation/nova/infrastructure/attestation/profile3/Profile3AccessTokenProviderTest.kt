@@ -1,5 +1,6 @@
 package io.novafoundation.nova.infrastructure.attestation.profile3
 
+import com.google.gson.Gson
 import io.novafoundation.nova.infrastructure.attestation.AttestationRefusedException
 import io.novafoundation.nova.infrastructure.attestation.AttestationUnavailableException
 import io.novafoundation.nova.infrastructure.attestation.AttestationUnsupportedException
@@ -106,6 +107,105 @@ class Profile3AccessTokenProviderTest {
         fixture.clock.now += 30_000
         provider.beforeNetwork(fixture.configuredOrigin)
         assertEquals(1, fixture.api.tokenRequests.size)
+    }
+
+    @Test
+    fun `RPC capacity errors do not pause other protected services`() = runTest {
+        val fixture = Profile3Fixture(backgroundScope)
+        val provider = fixture.provider()
+        val gson = Gson()
+        val authenticator = Profile3Authenticator(provider = provider, gson = gson)
+        val endpoint = "https://infra.test/v1/erpc/evm/1".toHttpUrl()
+        val otherEndpoint = "https://infra.test/v1/bittensor/subnets".toHttpUrl()
+        val record = authenticator.authorizeNetwork(endpoint)
+        val headers = mapOf("Content-Type" to listOf("application/json"))
+        val body = """{"jsonrpc":"2.0","id":1,"error":{"code":-32005,"message":"capacity exhausted"}}""".toByteArray()
+
+        listOf(headers, headers + ("Retry-After" to listOf("30"))).forEach { responseHeaders ->
+            assertFalse(authenticator.recordResponse(record, 429, responseHeaders, body))
+            assertSame(record, authenticator.authorizeNetwork(otherEndpoint))
+        }
+        assertEquals(1, fixture.api.tokenRequests.size)
+        assertEquals(1, fixture.api.registrationRequests.size)
+    }
+
+    @Test
+    fun `ordinary and ambiguous 429 responses retain the fallback cooldown`() = runTest {
+        val rpc = """{"jsonrpc":"2.0","error":{"code":-32005}}"""
+        val responses = listOf(
+            "application/json" to """{"error":{"code":"rate_limited"}}""",
+            "application/json" to """{"error":{"code":"other_limit"}}""",
+            "application/json" to null,
+            "application/json" to "{}",
+            "application/json" to "{broken",
+            "application/json" to """{"error":{"code":-32005}}""",
+            "application/json" to """{"jsonrpc":"2.0","error":{"code":"-32005"}}""",
+            "application/json" to """{"jsonrpc":2.0,"error":{"code":-32005}}""",
+            "application/json" to """{"jsonrpc":"2.0","error":{"code":-32005.5}}""",
+            "application/json" to (rpc + " trailing"),
+            "application/json" to rpc.padEnd(4097),
+            "text/html" to rpc
+        )
+        responses.forEach { (contentType, body) ->
+            val fixture = Profile3Fixture(backgroundScope)
+            val provider = fixture.provider()
+            val gson = Gson()
+            val authenticator = Profile3Authenticator(provider = provider, gson = gson)
+            val record = authenticator.authorizeNetwork(fixture.configuredOrigin)
+            val headers = mapOf("Content-Type" to listOf(contentType))
+            val otherEndpoint = "https://infra.test/v1/bittensor/subnets".toHttpUrl()
+
+            assertFalse(authenticator.recordResponse(record, 429, headers, body?.toByteArray()))
+            assertSame(record, provider.token(otherEndpoint))
+            assertTrue(runCatching { provider.beforeNetwork(otherEndpoint) }.exceptionOrNull() is IOException)
+            fixture.clock.now += 29_999
+            assertTrue(runCatching { provider.beforeNetwork(otherEndpoint) }.exceptionOrNull() is IOException)
+            fixture.clock.now += 1
+            provider.beforeNetwork(otherEndpoint)
+            assertEquals(1, fixture.api.tokenRequests.size)
+        }
+    }
+
+    @Test
+    fun `authentication 429 honors Retry-After without renewing the bearer`() = runTest {
+        val fixture = Profile3Fixture(backgroundScope)
+        val provider = fixture.provider()
+        val gson = Gson()
+        val authenticator = Profile3Authenticator(provider = provider, gson = gson)
+        val record = authenticator.authorizeNetwork(fixture.configuredOrigin)
+        val headers = mapOf("Content-Type" to listOf("application/json"), "Retry-After" to listOf("17"))
+        val body = """{"error":{"code":"rate_limited"}}""".toByteArray()
+
+        assertFalse(authenticator.recordResponse(record, 429, headers, body))
+        assertSame(record, provider.token(fixture.configuredOrigin))
+        fixture.clock.now += 16_999
+        assertTrue(runCatching { provider.beforeNetwork(fixture.configuredOrigin) }.exceptionOrNull() is IOException)
+        fixture.clock.now += 1
+        provider.beforeNetwork(fixture.configuredOrigin)
+        assertEquals(1, fixture.api.tokenRequests.size)
+    }
+
+    @Test
+    fun `only an attestation outage blocks other services after a 503`() = runTest {
+        val fixture = Profile3Fixture(backgroundScope)
+        val provider = fixture.provider()
+        val gson = Gson()
+        val authenticator = Profile3Authenticator(provider = provider, gson = gson)
+        val endpoint = "https://infra.test/v1/resource".toHttpUrl()
+        val otherEndpoint = "https://infra.test/v1/bittensor/subnets".toHttpUrl()
+        val record = authenticator.authorizeNetwork(endpoint)
+        val headers = mapOf("Content-Type" to listOf("application/json"))
+        val upstream = """{"error":{"code":"upstream_unavailable"}}"""
+        val dataset = """{"error":{"code":"dataset_unavailable"}}"""
+        val unavailable = """{"error":{"code":"attestation_unavailable"}}"""
+
+        authenticator.recordResponse(record, 503, headers, null)
+        authenticator.recordResponse(record, 503, headers, upstream.toByteArray())
+        authenticator.recordResponse(record, 503, headers, dataset.toByteArray())
+        provider.beforeNetwork(otherEndpoint)
+        authenticator.recordResponse(record, 503, headers, unavailable.toByteArray())
+        assertTrue(runCatching { provider.beforeNetwork(otherEndpoint) }.exceptionOrNull() is IOException)
+        assertSame(record, provider.token(otherEndpoint))
     }
 
     @Test
