@@ -37,6 +37,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
 
+private const val NOW = 1_700_000_000_000L
+
 class SwapHistoryDetailsFormatterTest {
 
     private val resourceManager = mock(ResourceManager::class.java) { call ->
@@ -371,7 +373,7 @@ class SwapHistoryDetailsFormatterTest {
         val completed = SwapHistoryStep.OnChain(route = listOf(edge("DOT", "HDX")), execution = execution("completed"))
         val pending = SwapHistoryStep.OnChain(
             route = listOf(edge("HDX", "USDT")),
-            execution = execution("pending").copy(state = SwapStepExecution.State.AwaitingExecution, createdAt = System.currentTimeMillis()),
+            execution = execution("pending").copy(state = SwapStepExecution.State.AwaitingExecution, createdAt = NOW),
         )
         val external = SwapHistoryStep.ExchangerA(route = listOf(edge("USDT", "DOT")), attempts = emptyList())
 
@@ -385,7 +387,7 @@ class SwapHistoryDetailsFormatterTest {
     @Test
     fun `a delayed swap stops looking pending after an hour without offering a second swap`() = runTest {
         fun swap(ageMinutes: Long, state: SwapStepExecution.State): SwapHistoryRecord {
-            val createdAt = System.currentTimeMillis() - ageMinutes * 60_000
+            val createdAt = NOW - ageMinutes * 60_000
             val execution = execution("hash").copy(state = state, createdAt = createdAt)
             return record(SwapHistoryStep.OnChain(route = listOf(edge("DOT", "USDT")), execution = execution))
         }
@@ -502,7 +504,7 @@ class SwapHistoryDetailsFormatterTest {
     }
 
     private suspend fun format(record: SwapHistoryRecord, chains: Map<String, Chain>): SwapHistoryDetailsModel {
-        return formatter.format(record = record, chains = chains, accounts = emptyList(), prices = emptyMap())
+        return formatter.format(record = record, chains = chains, accounts = emptyList(), prices = emptyMap(), now = NOW)
     }
 
     private fun externalExecution(status: ExternalSwapExecution.Status) = ExternalSwapExecution(

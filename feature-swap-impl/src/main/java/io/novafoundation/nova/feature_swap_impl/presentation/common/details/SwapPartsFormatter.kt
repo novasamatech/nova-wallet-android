@@ -34,6 +34,7 @@ internal class SwapPartsFormatter @Inject constructor(
         record: SwapHistoryRecord,
         chains: Map<ChainId, Chain>,
         external: ExternalSwapDetails?,
+        now: Long,
         endExclusive: Int = record.steps.size,
     ): List<SwapPartModel> {
         val ranges = mutableListOf<IntRange>()
@@ -66,7 +67,7 @@ internal class SwapPartsFormatter @Inject constructor(
             } else {
                 name
             }
-            val unknownResult = (last as? SwapHistoryStep.OnChain)?.execution?.hasUnknownResult(System.currentTimeMillis()) == true
+            val unknownResult = (last as? SwapHistoryStep.OnChain)?.execution?.hasUnknownResult(now) == true
             val status = if (unknownResult) SwapStageStatus.UNKNOWN else last.status.stageStatus()
             val timestamp = when (last) {
                 is SwapHistoryStep.OnChain -> last.execution?.createdAt
@@ -79,7 +80,7 @@ internal class SwapPartsFormatter @Inject constructor(
                 route = steps.route().toRouteModel(chains),
                 breakdown = SwapBreakdownPayload.History(swapId = record.id.swapId, firstStep = range.first, lastStep = range.last),
                 stages = if (showStages) external?.stages.orEmpty() else emptyList(),
-                rows = if (exchange) external?.rows.orEmpty() else transactions(steps, chains),
+                rows = if (exchange) external?.rows.orEmpty() else transactions(steps, chains, now),
             )
         }
     }
@@ -139,6 +140,7 @@ internal class SwapPartsFormatter @Inject constructor(
     private fun transactions(
         steps: List<SwapHistoryStep>,
         chains: Map<ChainId, Chain>,
+        now: Long,
     ): List<Row> = buildList {
         steps.filterIsInstance<SwapHistoryStep.OnChain>().forEach { step ->
             val execution = step.execution ?: return@forEach
@@ -155,20 +157,20 @@ internal class SwapPartsFormatter @Inject constructor(
                 Row(
                     title = title,
                     value = hash.ellipsizeMiddle(4),
-                    secondary = stateLabel(execution),
+                    secondary = stateLabel(execution, now),
                     action = action,
                 )
             )
         }
     }
 
-    private fun stateLabel(execution: SwapStepExecution): String? {
+    private fun stateLabel(execution: SwapStepExecution, now: Long): String? {
         val label = when (execution.state) {
             SwapStepExecution.State.Signing -> R.string.swap_history_signing
             SwapStepExecution.State.NotSubmitted -> R.string.swap_history_not_submitted
             SwapStepExecution.State.SubmissionUnknown -> R.string.swap_execution_unknown_title
             SwapStepExecution.State.AwaitingExecution -> {
-                val unknownResult = execution.hasUnknownResult(System.currentTimeMillis())
+                val unknownResult = execution.hasUnknownResult(now)
                 if (unknownResult) R.string.swap_history_result_unknown else R.string.swap_history_awaiting_execution
             }
             SwapStepExecution.State.OriginExecuted -> R.string.swap_history_origin_executed

@@ -153,7 +153,7 @@ class ExternalSwapExecutionFormatterTest {
         whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
         whenever(rateFormatter.format(BigDecimal("0.2"), requireNotNull(from.chainAsset), requireNotNull(to.chainAsset))).thenReturn("rate")
 
-        val model = formatter.format(SwapExecutionProgress.Order(record = record), operation(), depositMillisRemaining = null)
+        val model = formatter.format(SwapExecutionProgress.Order(record = record), operation(), depositMillisRemaining = null, now = 0)
 
         assertEquals("rate", model.rate)
         assertNull(model.executedRate)
@@ -178,13 +178,13 @@ class ExternalSwapExecutionFormatterTest {
             whenever(rateFormatter.format(BigDecimal("0.1"), input, output, isEstimate = false)).thenReturn("1 DOT = 0.1 TAO")
             whenever(rateFormatter.format(BigDecimal("0.1"), input, output, isEstimate = true)).thenReturn("1 DOT ≈ 0.1 TAO")
 
-            val model = formatter.format(SwapExecutionProgress.Order(record = record), operation(), depositMillisRemaining = null)
+            val model = formatter.format(SwapExecutionProgress.Order(record = record), operation(), depositMillisRemaining = null, now = 0)
 
             assertEquals("1 DOT = 0.1 TAO", model.executedRate)
             assertEquals("1 DOT ≈ 0.1 TAO", model.rate)
         }
         val incomplete = record(completed.copy(actualReceiveAmount = null), mixed = false)
-        val model = formatter.format(SwapExecutionProgress.Order(record = incomplete), operation(), depositMillisRemaining = null)
+        val model = formatter.format(SwapExecutionProgress.Order(record = incomplete), operation(), depositMillisRemaining = null, now = 0)
         assertNull(model.executedRate)
     }
 
@@ -194,7 +194,7 @@ class ExternalSwapExecutionFormatterTest {
         val order = execution.copy(status = Status.CONFIRMING, signedHash = "deposit", depositTxHash = "deposit")
         val progress = SwapExecutionProgress.Order(record = record(order = order, mixed = true))
 
-        val model = formatter.format(progress, operation(), depositMillisRemaining = null)
+        val model = formatter.format(progress, operation(), depositMillisRemaining = null, now = 0)
         val provider = model.parts.last()
         assertEquals(SwapStageStatus.ACTIVE, provider.stages[1].status)
         assertEquals(execution.orderId, provider.rows.first().value)
@@ -211,7 +211,7 @@ class ExternalSwapExecutionFormatterTest {
             for (mixed in listOf(false, true)) {
                 val progress = SwapExecutionProgress.Order(record = record(order = order, mixed = mixed))
 
-                val model = formatter.format(progress = progress, operation = operation(), depositMillisRemaining = null)
+                val model = formatter.format(progress = progress, operation = operation(), depositMillisRemaining = null, now = 0)
                 val content = model.content as Content.Result
 
                 assertEquals(if (mixed) List(3) { SwapStageStatus.COMPLETED } else emptyList(), content.stages.map { it.status })
@@ -235,7 +235,7 @@ class ExternalSwapExecutionFormatterTest {
                 val order = terminalOrder(status = status, simulated = simulated)
                 val progress = SwapExecutionProgress.Order(record = record(order = order, mixed = true))
 
-                val model = formatter.format(progress = progress, operation = operation(), depositMillisRemaining = null)
+                val model = formatter.format(progress = progress, operation = operation(), depositMillisRemaining = null, now = 0)
                 val content = model.content as Content.Result
 
                 assertEquals(3, content.stages.size)
@@ -264,7 +264,7 @@ class ExternalSwapExecutionFormatterTest {
             val order = execution.copy(status = status, signedHash = null, depositState = DepositState.Closed)
             val progress = SwapExecutionProgress.Order(record = record(order = order, mixed = true))
 
-            val model = formatter.format(progress = progress, operation = operation(), depositMillisRemaining = null)
+            val model = formatter.format(progress = progress, operation = operation(), depositMillisRemaining = null, now = 0)
             val content = model.content as Content.Result
 
             assertEquals(listOf(SwapStageStatus.FAILED, SwapStageStatus.UPCOMING, SwapStageStatus.UPCOMING), content.stages.map { it.status })
@@ -278,9 +278,9 @@ class ExternalSwapExecutionFormatterTest {
         val progress = SwapExecutionProgress.Order(record = record(order = execution, mixed = true))
         val start = SwapStartPayload.Continue(swapId = "swap", orderAttemptId = "order", firstStep = 1, order = SwapStartPayload.Order.New)
 
-        assertNull(formatter.format(progress, operation(), null).fee.subtitle)
-        assertNull(formatter.format(progress, operation(start.copy(firstStep = 0)), null).fee.subtitle)
-        val resumedFee = formatter.format(progress, operation(start), null).fee
+        assertNull(formatter.format(progress, operation(), depositMillisRemaining = null, now = 0).fee.subtitle)
+        assertNull(formatter.format(progress, operation(start.copy(firstStep = 0)), depositMillisRemaining = null, now = 0).fee.subtitle)
+        val resumedFee = formatter.format(progress, operation(start), depositMillisRemaining = null, now = 0).fee
         assertEquals("estimated fee", resumedFee.title)
         assertEquals(R.string.swap_execution_resumed_fees.toString(), resumedFee.subtitle)
     }
@@ -292,8 +292,8 @@ class ExternalSwapExecutionFormatterTest {
         val unknown = record(order = order, mixed = false)
         val hold = record(order = order.copy(status = Status.ON_HOLD), mixed = false).copy(isTrackingUnavailable = true)
 
-        val running = formatter.format(SwapExecutionProgress.Order(unknown), operation(), null).content as Content.Running
-        val result = formatter.format(SwapExecutionProgress.Order(hold), operation(), null).content as Content.Result
+        val running = formatter.format(SwapExecutionProgress.Order(unknown), operation(), depositMillisRemaining = null, now = 0).content as Content.Running
+        val result = formatter.format(SwapExecutionProgress.Order(hold), operation(), depositMillisRemaining = null, now = 0).content as Content.Result
 
         assertTrue(running.canClose)
         assertEquals(Action.ShowHistory(unknown.id), running.action)
@@ -306,7 +306,7 @@ class ExternalSwapExecutionFormatterTest {
         whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
         val expired = execution.copy(status = Status.EXPIRED, depositState = DepositState.Closed)
         val record = record(order = expired, mixed = true)
-        val model = formatter.format(SwapExecutionProgress.Order(record), operation(), depositMillisRemaining = null)
+        val model = formatter.format(SwapExecutionProgress.Order(record), operation(), depositMillisRemaining = null, now = 0)
         val result = model.content as Content.Result
 
         assertEquals(SwapExecutionOutcome.EXPIRED, result.outcome)
@@ -320,7 +320,7 @@ class ExternalSwapExecutionFormatterTest {
         whenever(chainRegistry.chainsById).thenReturn(MutableStateFlow(emptyMap()))
         val expired = execution.copy(status = Status.EXPIRED, depositTxHash = "provider", depositState = DepositState.Closed)
         val progress = SwapExecutionProgress.Order(record = record(order = expired, mixed = false))
-        val model = formatter.format(progress, operation(), depositMillisRemaining = null)
+        val model = formatter.format(progress, operation(), depositMillisRemaining = null, now = 0)
         val result = model.content as Content.Result
 
         assertEquals(Action.ContactSupport, result.action)
@@ -348,13 +348,13 @@ class ExternalSwapExecutionFormatterTest {
         val order = execution.copy(depositState = DepositState.Submitted)
         val progress = SwapExecutionProgress.Order(record = record(order = order, mixed = false))
 
-        val model = formatter.format(progress = progress, operation = operation, depositMillisRemaining = 6_000L)
+        val model = formatter.format(progress = progress, operation = operation, depositMillisRemaining = 6_000L, now = 0)
 
         assertEquals("${R.string.swap_execution_time_range_minutes} 1 15", model.executionTime)
         assertEquals(6.seconds, (model.content as Content.Running).countdown)
 
         whenever(terminal.executionTime).thenReturn(null)
-        val withoutRange = formatter.format(progress = progress, operation = operation, depositMillisRemaining = 5_000L)
+        val withoutRange = formatter.format(progress = progress, operation = operation, depositMillisRemaining = 5_000L, now = 0)
         assertNull(withoutRange.executionTime)
         assertEquals(5.seconds, (withoutRange.content as Content.Running).countdown)
     }

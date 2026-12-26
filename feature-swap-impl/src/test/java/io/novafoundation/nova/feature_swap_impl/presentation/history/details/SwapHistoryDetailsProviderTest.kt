@@ -7,6 +7,7 @@ import io.novafoundation.nova.feature_wallet_api.domain.model.HistoricalToken
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountModel
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.test_shared.eq
 import io.novafoundation.nova.test_shared.whenever
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -21,6 +22,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
+import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
@@ -40,7 +42,7 @@ class SwapHistoryDetailsProviderTest {
 
     private val priceSource = mock(SwapHistoryPriceSource::class.java)
 
-    private val record = mock(SwapHistoryRecord::class.java)
+    private val record: SwapHistoryRecord = mock(SwapHistoryRecord::class.java)
 
     private val asset = mock(Chain.Asset::class.java)
 
@@ -76,8 +78,8 @@ class SwapHistoryDetailsProviderTest {
         whenever(accountsFormatter.format(record, chains)).thenReturn(accounts)
         whenever(amountsFormatter.requests(record, chains)).thenReturn(listOf(request))
         whenever(priceSource.observe(listOf(request))).thenReturn(prices)
-        whenever(detailsFormatter.format(record, chains, accounts, emptyMap())).thenReturn(initial)
-        whenever(detailsFormatter.format(record, chains, accounts, mapOf(request to token))).thenReturn(priced)
+        whenever(detailsFormatter.format(eq(record), eq(chains), eq(accounts), eq(emptyMap()), anyLong())).thenReturn(initial)
+        whenever(detailsFormatter.format(eq(record), eq(chains), eq(accounts), eq(mapOf(request to token)), anyLong())).thenReturn(priced)
         whenever(initial.amount).thenReturn(AmountModel(token = "1 DOT", fiat = null))
         whenever(priced.amount).thenReturn(AmountModel(token = "1 DOT", fiat = "$2"))
     }
@@ -102,7 +104,7 @@ class SwapHistoryDetailsProviderTest {
 
         assertEquals(listOf(initial, priced), states)
         assertEquals("$2", states.last()?.amount?.fiat)
-        verify(detailsFormatter).format(record, chains, accounts, mapOf(request to token))
+        verify(detailsFormatter).format(eq(record), eq(chains), eq(accounts), eq(mapOf(request to token)), anyLong())
     }
 
     @Test
@@ -126,7 +128,7 @@ class SwapHistoryDetailsProviderTest {
 
     @Test
     fun `a newer snapshot owns its price stream and rejects updates from the previous snapshot`() = runTest {
-        val replacement = mock(SwapHistoryRecord::class.java)
+        val replacement: SwapHistoryRecord = mock(SwapHistoryRecord::class.java)
         val replacementRequest = SwapHistoryPriceSource.Request(asset = asset, timestampMillis = 2_000)
         val replacementPrices = MutableSharedFlow<Map<SwapHistoryPriceSource.Request, HistoricalToken>>(extraBufferCapacity = 1)
         val replacementInitial = mock(SwapHistoryDetailsModel::class.java)
@@ -134,8 +136,9 @@ class SwapHistoryDetailsProviderTest {
         whenever(accountsFormatter.format(replacement, chains)).thenReturn(accounts)
         whenever(amountsFormatter.requests(replacement, chains)).thenReturn(listOf(replacementRequest))
         whenever(priceSource.observe(listOf(replacementRequest))).thenReturn(replacementPrices)
-        whenever(detailsFormatter.format(replacement, chains, accounts, emptyMap())).thenReturn(replacementInitial)
-        whenever(detailsFormatter.format(replacement, chains, accounts, mapOf(replacementRequest to token))).thenReturn(replacementPriced)
+        whenever(detailsFormatter.format(eq(replacement), eq(chains), eq(accounts), eq(emptyMap()), anyLong())).thenReturn(replacementInitial)
+        whenever(detailsFormatter.format(eq(replacement), eq(chains), eq(accounts), eq(mapOf(replacementRequest to token)), anyLong()))
+            .thenReturn(replacementPriced)
         val states = mutableListOf<SwapHistoryDetailsModel?>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             provider.observeDetails(metaAccountId = 7, swapId = "swap").toList(states)
@@ -156,7 +159,7 @@ class SwapHistoryDetailsProviderTest {
         runCurrent()
 
         assertEquals(listOf(initial, replacementInitial, replacementPriced), states)
-        verify(detailsFormatter).format(replacement, chains, accounts, mapOf(replacementRequest to token))
+        verify(detailsFormatter).format(eq(replacement), eq(chains), eq(accounts), eq(mapOf(replacementRequest to token)), anyLong())
     }
 
     @Test
@@ -170,6 +173,6 @@ class SwapHistoryDetailsProviderTest {
 
         assertEquals(listOf(initial), states)
         verifyNoInteractions(priceSource)
-        verify(detailsFormatter).format(record, chains, accounts, emptyMap())
+        verify(detailsFormatter).format(eq(record), eq(chains), eq(accounts), eq(emptyMap()), anyLong())
     }
 }

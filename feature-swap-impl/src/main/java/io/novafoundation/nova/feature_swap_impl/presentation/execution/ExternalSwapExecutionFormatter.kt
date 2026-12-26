@@ -59,6 +59,7 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
         progress: SwapExecutionProgress.Order,
         operation: SwapOperationPayload,
         depositMillisRemaining: Long?,
+        now: Long,
     ): ExternalSwapExecutionModel {
         val record = progress.record
         val execution = progress.execution
@@ -135,6 +136,7 @@ internal class ExternalSwapExecutionFormatter @Inject constructor(
                 record = record,
                 chains = chains,
                 external = externalDetailsFormatter.format(execution, chains, includeExchangeId = content is Content.Running),
+                now = now,
             ),
             content = content,
             depositTransaction = if (execution.isSimulated) null else execution.signedHash ?: execution.depositTxHash,

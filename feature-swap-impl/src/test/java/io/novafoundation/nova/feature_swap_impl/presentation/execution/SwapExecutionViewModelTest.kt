@@ -264,7 +264,7 @@ class SwapExecutionViewModelTest {
         whenever(part.breakdown).thenReturn(route)
         val shown = SwapExecutionProgressModel(title = "Waiting", parts = listOf(part))
         val updates = MutableStateFlow<SwapExecutionProgress>(mock(SwapExecutionProgress.Order::class.java))
-        whenever(progressFormatter.order(any(), eq(operation), anyLong())).thenReturn(shown)
+        whenever(progressFormatter.order(any(), eq(operation), anyLong(), anyLong())).thenReturn(shown)
         whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(updates)
 
         withViewModel(status = Status.RUNNING) { viewModel ->
@@ -290,7 +290,7 @@ class SwapExecutionViewModelTest {
         whenever(details.recipient).thenReturn(SwapExecutionRecipient(address = address, primary = "Wallet", secondary = "0x12…5678", icon = null))
         val chains = MutableStateFlow(mapOf(receive.chainId to chain))
         whenever(chainRegistry.chainsById).thenReturn(chains)
-        whenever(progressFormatter.order(any(), eq(operation), anyLong())).thenReturn(shown)
+        whenever(progressFormatter.order(any(), eq(operation), anyLong(), anyLong())).thenReturn(shown)
         whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(updates)
 
         withViewModel(status = Status.RUNNING) { viewModel ->
@@ -589,7 +589,7 @@ class SwapExecutionViewModelTest {
             canClose = true,
         )
         val updates = MutableStateFlow<SwapExecutionProgress>(order)
-        whenever(progressFormatter.order(any(), eq(operation), anyLong())).thenReturn(waiting, completed)
+        whenever(progressFormatter.order(any(), eq(operation), anyLong(), anyLong())).thenReturn(waiting, completed)
         whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any())).thenReturn(updates)
 
         withViewModel(status = Status.RUNNING) { viewModel ->
@@ -618,7 +618,7 @@ class SwapExecutionViewModelTest {
         val action = Action.ShowHistory(id)
         val button = SwapExecutionButton(label = "History", action = action)
         val unavailable = SwapExecutionProgressModel(title = "Status unavailable", primaryButton = button)
-        whenever(progressFormatter.order(any(), eq(operation), anyLong())).thenReturn(unavailable)
+        whenever(progressFormatter.order(any(), eq(operation), anyLong(), anyLong())).thenReturn(unavailable)
         whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any()))
             .thenReturn(flowOf(order))
 
@@ -638,7 +638,7 @@ class SwapExecutionViewModelTest {
     fun `retry opens a new swap form while confirm actions outside the pending state are ignored`() = runTest {
         val order = mock(SwapExecutionProgress.Order::class.java)
         val retry = SwapExecutionProgressModel(title = "Expired", primaryButton = SwapExecutionButton(label = "Retry", action = Action.Retry), canClose = true)
-        whenever(progressFormatter.order(any(), eq(operation), anyLong())).thenReturn(retry)
+        whenever(progressFormatter.order(any(), eq(operation), anyLong(), anyLong())).thenReturn(retry)
         whenever(executionInteractor.restoreProgress(org.mockito.ArgumentMatchers.eq(operation.metaAccountId), any()))
             .thenReturn(flowOf(order))
         withViewModel(status = Status.RUNNING) { viewModel ->

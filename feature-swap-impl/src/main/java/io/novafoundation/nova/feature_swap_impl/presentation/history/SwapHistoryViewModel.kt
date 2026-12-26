@@ -84,10 +84,11 @@ class SwapHistoryViewModel internal constructor(
         chains: Map<ChainId, Chain>,
         filters: SwapHistoryFilters,
     ): Flow<Content> {
+        val now = System.currentTimeMillis()
         val rows = records.filter(filters::matches).map { record ->
             Row(
                 record = record,
-                item = historyFormatter.format(record, chains),
+                item = historyFormatter.format(record, chains, now),
                 request = historyFormatter.priceRequest(record, chains),
             )
         }

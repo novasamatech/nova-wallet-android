@@ -30,12 +30,14 @@ internal class SwapHistoryDetailsProvider @Inject constructor(
 
             val accounts = accountsFormatter.format(record, chains)
             val requests = amountsFormatter.requests(record, chains)
-            if (requests.isEmpty()) return@flatMapLatest flowOf(detailsFormatter.format(record, chains, accounts, emptyMap()))
+            if (requests.isEmpty()) {
+                return@flatMapLatest flowOf(detailsFormatter.format(record, chains, accounts, prices = emptyMap(), now = System.currentTimeMillis()))
+            }
 
             priceSource.observe(requests)
                 .onStart { emit(emptyMap()) }
                 .distinctUntilChanged()
-                .map { prices -> detailsFormatter.format(record, chains, accounts, prices) }
+                .map { prices -> detailsFormatter.format(record, chains, accounts, prices, now = System.currentTimeMillis()) }
         }
     }
 }

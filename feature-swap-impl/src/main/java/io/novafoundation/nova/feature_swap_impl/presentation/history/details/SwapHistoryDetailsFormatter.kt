@@ -42,6 +42,7 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
         chains: Map<ChainId, Chain>,
         accounts: List<Row>,
         prices: Map<SwapHistoryPriceSource.Request, HistoricalToken>,
+        now: Long,
     ): SwapHistoryDetailsModel {
         val orderState = record.latestOrderAttempt?.state
         val external = record.externalExecution?.let { externalDetailsFormatter.format(it, chains) }
@@ -49,7 +50,7 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
             ExternalSwapHistoryState.CreationPending -> resourceManager.getString(R.string.swap_order_creation_unknown)
             ExternalSwapHistoryState.Creating, is ExternalSwapHistoryState.Created, null -> external?.message
         }
-        val unknownResult = record.hasUnknownDelayedResult(System.currentTimeMillis())
+        val unknownResult = record.hasUnknownDelayedResult(now)
         val unknownResultMessage = if (unknownResult) resourceManager.getString(R.string.swap_history_result_unknown_message) else null
         val button = button(record)
         val continuation = record.continuation as? SwapContinuation.Available
@@ -65,12 +66,13 @@ internal class SwapHistoryDetailsFormatter @Inject constructor(
             record = record,
             chains = chains,
             external = external,
+            now = now,
             endExclusive = continuation?.firstStep ?: record.steps.size,
         )
         return SwapHistoryDetailsModel(
             date = record.createdAt?.let(resourceManager::formatDateTime),
             appearance = if (unknownResult) Appearance.WARNING else appearance(record.status),
-            status = historyFormatter.status(record),
+            status = historyFormatter.status(record, now),
             message = listOfNotNull(simulationNotice, orderMessage, partialMessage, unknownResultMessage).joinToString("\n\n").ifEmpty { null },
             warning = listOfNotNull(warning, external?.warning).joinToString("\n\n").ifEmpty { null },
             parts = parts,

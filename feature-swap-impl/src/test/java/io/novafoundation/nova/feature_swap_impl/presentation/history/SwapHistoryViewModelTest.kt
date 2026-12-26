@@ -33,7 +33,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.Mockito.mock
+import io.novafoundation.nova.test_shared.eq
 import io.novafoundation.nova.test_shared.whenever
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -66,8 +68,8 @@ class SwapHistoryViewModelTest {
         val firstHistory = MutableSharedFlow<List<SwapHistoryRecord>>()
         val secondHistory = MutableSharedFlow<List<SwapHistoryRecord>>()
         val chains = MutableStateFlow<Map<String, Chain>>(emptyMap())
-        val firstRecord = mock(SwapHistoryRecord::class.java)
-        val secondRecord = mock(SwapHistoryRecord::class.java)
+        val firstRecord: SwapHistoryRecord = mock(SwapHistoryRecord::class.java)
+        val secondRecord: SwapHistoryRecord = mock(SwapHistoryRecord::class.java)
         val firstItem = SwapHistoryItemModel(
             id = SwapHistoryItemId(metaAccountId = 1L, swapId = "first"),
             title = "Swap",
@@ -97,8 +99,8 @@ class SwapHistoryViewModelTest {
         whenever(historyInteractor.observeHistory(1L)).thenReturn(firstHistory)
         whenever(historyInteractor.observeHistory(2L)).thenReturn(secondHistory)
         whenever(chainRegistry.chainsById).thenReturn(chains)
-        whenever(historyFormatter.format(firstRecord, emptyMap())).thenReturn(firstItem)
-        whenever(historyFormatter.format(secondRecord, emptyMap())).thenReturn(secondItem)
+        whenever(historyFormatter.format(eq(firstRecord), eq(emptyMap()), anyLong())).thenReturn(firstItem)
+        whenever(historyFormatter.format(eq(secondRecord), eq(emptyMap()), anyLong())).thenReturn(secondItem)
         val day = SwapHistoryDay(startOfDay = null, label = "Unknown date")
         whenever(historyFormatter.group(listOf(firstItem))).thenReturn(mapOf(day to listOf(firstItem)))
         whenever(historyFormatter.group(listOf(secondItem))).thenReturn(mapOf(day to listOf(secondItem)))

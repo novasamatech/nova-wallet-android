@@ -63,7 +63,7 @@ class SwapHistoryFormatterTest {
     @Test
     fun `pending row shows its input amount without claiming the estimate was paid out`() {
         val pending = record(receive = SwapHistoryReceive.Estimated(BigDecimal("2.5")), status = SwapHistoryRecord.Status.PENDING)
-        val item = formatter.format(pending, emptyMap())
+        val item = formatter.format(pending, emptyMap(), now = 0)
 
         assertEquals("≈ 10 Unknown token", item.amount)
         assertNull(item.date)
@@ -76,7 +76,7 @@ class SwapHistoryFormatterTest {
         val simulated = record(receive = SwapHistoryReceive.Estimated(BigDecimal.ONE), status = SwapHistoryRecord.Status.PENDING)
         whenever(simulated.simulation).thenReturn(ChangeNowSimulation.COMPLETED)
 
-        val item = formatter.format(simulated, emptyMap())
+        val item = formatter.format(simulated, emptyMap(), now = 0)
 
         assertEquals("Simulation · ${R.string.operations_swap_title}", item.title)
         assertEquals("Simulation · ${R.string.transaction_status_pending}", item.status)
@@ -93,8 +93,8 @@ class SwapHistoryFormatterTest {
             status = SwapHistoryRecord.Status.REFUNDED,
         )
 
-        assertEquals("+2.1 Unknown token", formatter.format(completed, emptyMap()).amount)
-        assertEquals("+9.7 Unknown token", formatter.format(refunded, emptyMap()).amount)
+        assertEquals("+2.1 Unknown token", formatter.format(completed, emptyMap(), now = 0).amount)
+        assertEquals("+9.7 Unknown token", formatter.format(refunded, emptyMap(), now = 0).amount)
     }
 
     @Test
@@ -102,14 +102,14 @@ class SwapHistoryFormatterTest {
         val completed = record(receive = SwapHistoryReceive.Unknown, status = SwapHistoryRecord.Status.COMPLETED)
         val refunded = record(receive = SwapHistoryReceive.Unknown, status = SwapHistoryRecord.Status.REFUNDED)
 
-        assertEquals("—", formatter.format(completed, emptyMap()).amount)
-        assertEquals("—", formatter.format(refunded, emptyMap()).amount)
+        assertEquals("—", formatter.format(completed, emptyMap(), now = 0).amount)
+        assertEquals("—", formatter.format(refunded, emptyMap(), now = 0).amount)
     }
 
     @Test
     fun `a confirmed zero is distinct from a missing payout and has no positive sign`() {
         val completed = record(receive = SwapHistoryReceive.Received(BigDecimal.ZERO), status = SwapHistoryRecord.Status.COMPLETED)
-        val item = formatter.format(completed, emptyMap())
+        val item = formatter.format(completed, emptyMap(), now = 0)
 
         assertEquals("0 Unknown token", item.amount)
         assertEquals(R.color.text_primary, item.amountColor)
@@ -120,7 +120,7 @@ class SwapHistoryFormatterTest {
     fun `failed and expired swaps show the dimmed input with a failure icon`() {
         for (status in listOf(SwapHistoryRecord.Status.FAILED, SwapHistoryRecord.Status.EXPIRED)) {
             val record = record(receive = SwapHistoryReceive.Unknown, status = status)
-            val item = formatter.format(record, emptyMap())
+            val item = formatter.format(record, emptyMap(), now = 0)
 
             assertEquals("≈ 10 Unknown token", item.amount)
             assertEquals(SwapHistoryItemModel.Indicator.FAILED, item.indicator)
@@ -141,7 +141,7 @@ class SwapHistoryFormatterTest {
         val record = record(receive = SwapHistoryReceive.Refunded(BigDecimal("2.5")), status = SwapHistoryRecord.Status.REFUNDED)
         whenever(record.steps).thenReturn(listOf(refundStep))
         whenever(record.createdAt).thenReturn(5000L)
-        val item = formatter.format(record, chains)
+        val item = formatter.format(record, chains, now = 0)
         val request = requireNotNull(formatter.priceRequest(record, chains))
 
         assertEquals(refundAsset, request.asset)

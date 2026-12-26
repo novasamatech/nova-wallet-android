@@ -111,11 +111,16 @@ internal class SwapExecutionProgressFormatter @Inject constructor(
         )
     }
 
-    suspend fun order(progress: SwapExecutionProgress.Order, operation: SwapOperationPayload, startedAt: Long): SwapExecutionProgressModel {
+    suspend fun order(
+        progress: SwapExecutionProgress.Order,
+        operation: SwapOperationPayload,
+        startedAt: Long,
+        now: Long,
+    ): SwapExecutionProgressModel {
         val remaining = progress.estimatedDepositMillis?.takeIf { it > 0 }?.let { estimate ->
-            (startedAt + estimate - System.currentTimeMillis()).coerceIn(0, estimate)
+            (startedAt + estimate - now).coerceIn(0, estimate)
         }
-        return external(externalFormatter.format(progress, operation, remaining))
+        return external(externalFormatter.format(progress, operation, remaining, now))
     }
 
     fun external(model: ExternalSwapExecutionModel): SwapExecutionProgressModel = when (val content = model.content) {

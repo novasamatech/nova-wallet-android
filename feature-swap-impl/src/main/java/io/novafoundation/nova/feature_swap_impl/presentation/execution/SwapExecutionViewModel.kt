@@ -173,11 +173,12 @@ class SwapExecutionViewModel internal constructor(
     }
 
     private suspend fun orderProgress(update: SwapExecutionProgress.Order): SwapExecutionProgressModel {
+        val now = System.currentTimeMillis()
         // A mixed route can spend several minutes on-chain before the deposit even starts.
-        val startedAt = checkpoint.depositStartedAt ?: System.currentTimeMillis().also {
+        val startedAt = checkpoint.depositStartedAt ?: now.also {
             checkpoint = checkpoint.copy(depositStartedAt = it)
         }
-        return progressFormatter.order(update, operationPayload, startedAt)
+        return progressFormatter.order(update, operationPayload, startedAt, now)
     }
 
     private suspend fun transactionFailed(update: SwapExecutionProgress.TransactionFailed): SwapExecutionProgressModel {
