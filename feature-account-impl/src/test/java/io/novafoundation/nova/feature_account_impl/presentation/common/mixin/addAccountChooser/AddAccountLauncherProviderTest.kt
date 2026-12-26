@@ -23,6 +23,8 @@ import io.novafoundation.nova.test_shared.any
 import io.novafoundation.nova.test_shared.argThat
 import io.novafoundation.nova.test_shared.eq
 import io.novafoundation.nova.test_shared.whenever
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -145,9 +147,22 @@ class AddAccountLauncherProviderTest {
 
     @Test
     fun `cloud sync creates the chain account once after confirmation`() = runTest {
-        whenever(interactor.createMetaAccountWithRecommendedSettings(any())).thenReturn(Result.success(Unit))
+        // Creation runs on a real background thread, so it has to stay in progress until the repeated confirmation is checked.
+        val repeatChecked = CountDownLatch(1)
+        whenever(interactor.createMetaAccountWithRecommendedSettings(any())).thenAnswer {
+            check(repeatChecked.await(5, TimeUnit.SECONDS)) { "The repeated confirmation was not checked" }
+            Result.success(Unit)
+        }
 
-        val creation = confirmCloudCreation()
+        val creation = confirmCloudCreation { launcher, confirm ->
+            val chooser = launcher.showAddAccountTypeChooser.value
+            confirm()
+            yield()
+            assertTrue(launcher.creatingAccount.value)
+            launcher.initiateLaunch(chain, wallet)
+            assertSame(chooser, launcher.showAddAccountTypeChooser.value)
+            repeatChecked.countDown()
+        }
 
         assertFalse(creation.isCancelled)
         assertTrue(errors.isEmpty())
@@ -210,7 +225,9 @@ class AddAccountLauncherProviderTest {
         verify(router).openAddLedgerChainAccountFlow(argThat { it.matchesAccount(returnToCaller = false) })
     }
 
-    private suspend fun confirmCloudCreation(): Job = coroutineScope {
+    private suspend fun confirmCloudCreation(
+        whileCreating: suspend (launcher: AddAccountLauncherMixin.Presentation, confirm: () -> Unit) -> Unit = { _, _ -> }
+    ): Job = coroutineScope {
         whenever(session.isSyncWithCloudEnabled()).thenReturn(true)
         lateinit var confirm: () -> Unit
         doAnswer {
@@ -224,20 +241,14 @@ class AddAccountLauncherProviderTest {
             errors += it
         }
         launcher.initiateLaunch(chain, wallet, returnToCaller = true)
-        val chooser = requireNotNull(launcher.showAddAccountTypeChooser.value)
-        chooser.peekContent().onCreate()
+        requireNotNull(launcher.showAddAccountTypeChooser.value).peekContent().onCreate()
         yield()
         assertFalse(launcher.creatingAccount.value)
         verifyNoInteractions(router, interactor)
 
         confirm()
         val creation = coroutineContext.job.children.single()
-        confirm()
-        yield()
-        assertTrue(launcher.creatingAccount.value)
-        launcher.initiateLaunch(chain, wallet)
-        assertSame(chooser, launcher.showAddAccountTypeChooser.value)
-
+        whileCreating(launcher, confirm)
         creation.join()
         assertFalse(launcher.creatingAccount.value)
         verify(interactor).createMetaAccountWithRecommendedSettings(
