@@ -1,6 +1,8 @@
 package io.novafoundation.nova.feature_gift_impl.domain.models
 
+import io.novafoundation.nova.common.utils.Fraction.Companion.percents
 import io.novafoundation.nova.common.utils.orZero
+import io.novafoundation.nova.common.utils.times
 import io.novafoundation.nova.feature_account_api.data.model.EvmFee
 import io.novafoundation.nova.feature_account_api.data.model.FeeBase
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
@@ -10,10 +12,8 @@ import io.novafoundation.nova.runtime.ethereum.gas.GasPricing
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import java.math.BigInteger
 
-private val ONE_HUNDRED_PERCENT = 100.toBigInteger()
-
 // The Ethereum base fee grows by at most 12.5% per block. This covers two such blocks and stays below the funded claim fee.
-private val GIFT_SPEND_QUOTE_PERCENT = 130.toBigInteger()
+private val GIFT_SPEND_QUOTE_RATE = 130.percents
 
 data class GiftFee(
     val createGiftFee: SubmissionFee,
@@ -64,6 +64,6 @@ internal fun SubmissionFee.forGiftSpendQuote(asset: Chain.Asset): SubmissionFee 
     val fee = forGiftSpend(asset)
     if (fee !is EvmFee || asset.type != Chain.Asset.Type.EvmNative) return fee
 
-    val gasPrice = fee.gasPricing.maxFeePerGas * GIFT_SPEND_QUOTE_PERCENT / ONE_HUNDRED_PERCENT
+    val gasPrice = fee.gasPricing.maxFeePerGas * GIFT_SPEND_QUOTE_RATE.inFraction
     return fee.copy(gasPricing = GasPricing.Legacy(gasPrice))
 }
