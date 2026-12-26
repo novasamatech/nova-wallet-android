@@ -28,7 +28,7 @@ class SwapFinalitySource @Inject constructor(private val rpcCalls: RpcCalls) {
         when (isCanonical) {
             true -> Unit
             false -> throw IOException("The swap inclusion was reorganized")
-            else -> throw IOException("The swap block has not finalized yet", lastFailure)
+            null -> throw IOException("The swap block has not finalized yet", lastFailure)
         }
     }
 
