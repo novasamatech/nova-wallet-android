@@ -11,5 +11,6 @@ sealed interface EvmTransferOutcome {
         val blockNumber: BigInteger?
     ) : EvmTransferOutcome
 
-    data object Dropped : EvmTransferOutcome
+    /** Another transaction used this nonce, so the tracked one has no receipt. */
+    data class Dropped(val nonce: BigInteger) : EvmTransferOutcome
 }

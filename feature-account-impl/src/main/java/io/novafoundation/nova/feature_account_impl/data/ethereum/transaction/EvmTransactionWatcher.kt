@@ -84,7 +84,8 @@ internal class EvmTransactionWatcher(
                     ?.toIncludedOutcome()
             }
         } catch (_: EvmSubmissionException.Dropped) {
-            EvmTransferOutcome.Dropped
+            // Only a known nonce can prove a replacement.
+            EvmTransferOutcome.Dropped(checkNotNull(nonce))
         }
     }
 

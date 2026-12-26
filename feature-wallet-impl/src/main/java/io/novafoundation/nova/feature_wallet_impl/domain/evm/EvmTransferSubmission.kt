@@ -144,7 +144,7 @@ class EvmTransferSubmission @Inject constructor(
 
         return when (outcome) {
             is EvmTransferOutcome.Included -> if (outcome.successful) Result.success(Unit) else Result.failure(EvmSubmissionException.Reverted(key.hash))
-            EvmTransferOutcome.Dropped -> Result.failure(EvmSubmissionException.Dropped(key.hash))
+            is EvmTransferOutcome.Dropped -> Result.failure(EvmSubmissionException.Dropped(key.hash))
             null -> Result.failure(EvmSubmissionException.Pending(key.hash))
         }
     }
@@ -162,7 +162,7 @@ class EvmTransferSubmission @Inject constructor(
 
         return when (outcome) {
             is EvmTransferOutcome.Included -> if (outcome.successful) Result.success(outcome) else Result.failure(EvmSubmissionException.Reverted(hash))
-            EvmTransferOutcome.Dropped -> Result.failure(EvmSubmissionException.Dropped(hash))
+            is EvmTransferOutcome.Dropped -> Result.failure(EvmSubmissionException.Dropped(hash))
             null -> Result.failure(EvmSubmissionException.Pending(hash))
         }
     }

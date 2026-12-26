@@ -128,7 +128,7 @@ class RealGiftsInteractor(
         }
 
         // Older drafts lack tracking data. A replacement may also have funded this address.
-        val replacement = if (funding == EvmTransferOutcome.Dropped) ExpectedBalance.FUNDED else null
+        val replacement = if (funding is EvmTransferOutcome.Dropped) ExpectedBalance.FUNDED else null
         val balance = queryBalance(gift, chain, asset, replacement)
         if (balance.coversGiftFunding(gift.expectedFundingAmount)) {
             giftsRepository.updateGiftState(gift.id, Gift.Status.AWAITING_FUNDING, Gift.Status.PENDING)

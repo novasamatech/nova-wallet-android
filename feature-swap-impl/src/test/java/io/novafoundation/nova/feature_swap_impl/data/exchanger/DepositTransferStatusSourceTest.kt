@@ -157,12 +157,8 @@ class DepositTransferStatusSourceTest {
     @Test
     fun `a replaced nonce rejects the deposit only after its replacement is final`() = runTest {
         stubEvmOrder(Chain.Asset.Type.EvmNative)
-        `when`(walletRepository.resolvedEvmSubmission("chain", signedHash)).thenReturn(EvmTransferOutcome.Dropped)
+        `when`(walletRepository.resolvedEvmSubmission("chain", signedHash)).thenReturn(EvmTransferOutcome.Dropped(4.toBigInteger()))
         stubReceipt(null)
-        stubFinalizedNonce("0x5")
-        assertNull(subject.findStatus(order, signedHash))
-
-        `when`(walletRepository.resolvedEvmNonce("chain", signedHash)).thenReturn(4.toBigInteger())
         stubFinalizedNonce("0x4")
         assertNull(subject.findStatus(order, signedHash))
         stubFinalizedNonce("0x5")
@@ -175,7 +171,10 @@ class DepositTransferStatusSourceTest {
     @Test
     fun `an unavailable node cannot reject the deposit`() = runTest {
         stubEvmOrder(Chain.Asset.Type.EvmNative)
-        `when`(walletRepository.resolvedEvmSubmission("chain", signedHash)).thenReturn(EvmTransferOutcome.Dropped, included.copy(successful = false))
+        `when`(walletRepository.resolvedEvmSubmission("chain", signedHash)).thenReturn(
+            EvmTransferOutcome.Dropped(4.toBigInteger()),
+            included.copy(successful = false),
+        )
         `when`(chainRegistry.getEthereumApi("chain", ConnectionType.HTTPS)).thenReturn(null)
         repeat(2) { assertNull(subject.findStatus(order, signedHash)) }
     }

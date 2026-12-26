@@ -101,7 +101,7 @@ class EvmTransactionWatcherTest {
 
         val result = trackTransfer(4.toBigInteger(), Duration.ZERO)
 
-        assertEquals(EvmTransferOutcome.Dropped, result)
+        assertEquals(EvmTransferOutcome.Dropped(4.toBigInteger()), result)
         assertEquals(11, readCount)
     }
 
@@ -204,7 +204,7 @@ class EvmTransactionWatcherTest {
         stubReceipt { EthGetTransactionReceipt() }
         stubNonce(latestNonce = "0x5")
 
-        assertEquals(EvmTransferOutcome.Dropped, trackTransfer(4.toBigInteger(), 25.hours, recheckStaleNonce = true))
+        assertEquals(EvmTransferOutcome.Dropped(4.toBigInteger()), trackTransfer(4.toBigInteger(), 25.hours, recheckStaleNonce = true))
         assertEquals(36_000L, testScheduler.currentTime)
         verify(api, never()).newHeadsFlow()
     }

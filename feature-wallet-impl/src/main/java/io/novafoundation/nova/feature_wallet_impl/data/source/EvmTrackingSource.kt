@@ -100,10 +100,6 @@ class EvmTrackingSource @Inject constructor(
         return operations.observeResolvedEvmSubmission(chainId, hash.lowercase()).first()?.outcome()
     }
 
-    internal suspend fun resolvedNonce(chainId: ChainId, hash: String): BigInteger? {
-        return operations.observeResolvedEvmSubmission(chainId, hash.lowercase()).first()?.nonce
-    }
-
     internal fun observeGiftFunding(chainId: ChainId, recipient: String): Flow<EvmTransferOutcome?> {
         return operations.observeGiftFunding(chainId, recipient).map { it?.outcome() }.distinctUntilChanged()
     }
@@ -125,7 +121,7 @@ class EvmTrackingSource @Inject constructor(
 
     private fun EvmTransferTrackingLocal.outcome(): EvmTransferOutcome? = when {
         status == OperationBaseLocal.Status.PENDING -> null
-        dropped -> EvmTransferOutcome.Dropped
+        dropped -> EvmTransferOutcome.Dropped(checkNotNull(nonce))
         else -> EvmTransferOutcome.Included(
             successful = status == OperationBaseLocal.Status.COMPLETED,
             fee = fee,
@@ -153,7 +149,7 @@ class EvmTrackingSource @Inject constructor(
 
     internal suspend fun resolve(tracking: TrackedEvmTransfer, outcome: EvmTransferOutcome) {
         val included = outcome as? EvmTransferOutcome.Included
-        val dropped = outcome == EvmTransferOutcome.Dropped
+        val dropped = outcome is EvmTransferOutcome.Dropped
         operations.resolveEvmTransfer(
             chainId = tracking.chainId,
             hash = tracking.hash,

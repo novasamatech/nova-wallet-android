@@ -166,7 +166,7 @@ class RecoverEvmGiftTest {
     @Test
     fun `a dropped original with funded replacement stays shareable`() = runTest {
         stubBalance(gift.expectedFundingAmount + BigInteger.ONE)
-        `when`(wallet.observeGiftFunding(gift.chainId, address)).thenReturn(flowOf(EvmTransferOutcome.Dropped))
+        `when`(wallet.observeGiftFunding(gift.chainId, address)).thenReturn(flowOf(EvmTransferOutcome.Dropped(BigInteger.ONE)))
 
         interactor.syncGiftsState()
 
@@ -176,7 +176,7 @@ class RecoverEvmGiftTest {
     @Test
     fun `a replacement covering the nominal amount but missing the claim reserve stays hidden after restart`() = runTest {
         stubBalance(gift.expectedFundingAmount - BigInteger.ONE)
-        `when`(wallet.observeGiftFunding(gift.chainId, address)).thenReturn(flowOf(EvmTransferOutcome.Dropped))
+        `when`(wallet.observeGiftFunding(gift.chainId, address)).thenReturn(flowOf(EvmTransferOutcome.Dropped(BigInteger.ONE)))
 
         interactor.syncGiftsState()
 
@@ -247,7 +247,7 @@ class RecoverEvmGiftTest {
     @Test
     fun `unconfirmed replacement and zero balance preserve the draft and seed`() = runTest {
         stubBalance(BigInteger.ZERO)
-        `when`(wallet.observeGiftFunding(gift.chainId, address)).thenReturn(flowOf(EvmTransferOutcome.Dropped))
+        `when`(wallet.observeGiftFunding(gift.chainId, address)).thenReturn(flowOf(EvmTransferOutcome.Dropped(BigInteger.ONE)))
 
         interactor.syncGiftsState()
 
@@ -279,7 +279,7 @@ class RecoverEvmGiftTest {
     @Test
     fun `a lagging node catches up with a replacement without another Room emission`() = runTest {
         stubBalance(BigInteger.ZERO)
-        `when`(wallet.observeGiftFunding(gift.chainId, address)).thenReturn(flowOf(EvmTransferOutcome.Dropped))
+        `when`(wallet.observeGiftFunding(gift.chainId, address)).thenReturn(flowOf(EvmTransferOutcome.Dropped(BigInteger.ONE)))
         `when`(balances.queryAccountBalance(chain, asset, gift.giftAccountId)).thenReturn(
             ChainAssetBalance.fromFree(asset, BigInteger.ZERO),
             ChainAssetBalance.fromFree(asset, gift.amount),

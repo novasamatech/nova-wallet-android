@@ -218,7 +218,7 @@ class SwapPaidFeeSourceTest {
             null,
             null,
             null,
-            EvmTransferOutcome.Dropped,
+            EvmTransferOutcome.Dropped(BigInteger.ONE),
             incomplete,
             incomplete.copy(fee = BigInteger.ONE, blockHash = null)
         )

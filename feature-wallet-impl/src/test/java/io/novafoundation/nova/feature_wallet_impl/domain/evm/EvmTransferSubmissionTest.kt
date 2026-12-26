@@ -318,7 +318,7 @@ class EvmTransferSubmissionTest {
     @Test
     fun `reverts and consumed nonces report distinct failures for the submitted hash`() = runTest {
         val reverted = EvmTransferOutcome.Included(successful = false, fee = BigInteger.TEN, blockHash = "0xblock", blockNumber = BigInteger.ONE)
-        `when`(repository.awaitEvmSubmission(ethereum.id, hash)).thenReturn(reverted, EvmTransferOutcome.Dropped)
+        `when`(repository.awaitEvmSubmission(ethereum.id, hash)).thenReturn(reverted, EvmTransferOutcome.Dropped(BigInteger.ONE))
         val fresh = FreshEvmSubmissions(testScheduler.timeSource)
         val tracked = subject(fresh)
         assertTrue(tracked.awaitInclusion(ethereum, hash).exceptionOrNull() is EvmSubmissionException.Reverted)

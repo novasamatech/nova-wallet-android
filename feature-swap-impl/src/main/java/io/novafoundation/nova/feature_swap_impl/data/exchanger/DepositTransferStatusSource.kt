@@ -71,9 +71,8 @@ class DepositTransferStatusSource @Inject constructor(
         if (order.signedHash != signedHash || !order.refundAddress.equals(order.signingAddress, ignoreCase = true)) return null
         val outcome = when (val resolved = walletRepository.resolvedEvmSubmission(asset.chainId, signedHash)) {
             is EvmTransferOutcome.Included -> resolved
-            EvmTransferOutcome.Dropped -> {
-                val nonce = walletRepository.resolvedEvmNonce(asset.chainId, signedHash) ?: return null
-                return failedWhen(asset.chainId) { api -> api.hasFinalizedReplacement(order.refundAddress, nonce, signedHash) }
+            is EvmTransferOutcome.Dropped -> return failedWhen(asset.chainId) { api ->
+                api.hasFinalizedReplacement(order.refundAddress, resolved.nonce, signedHash)
             }
             null -> return null
         }

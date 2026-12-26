@@ -217,10 +217,6 @@ class WalletRepositoryImpl(
         return evmTracking.resolvedOutcome(chainId, hash)
     }
 
-    override suspend fun resolvedEvmNonce(chainId: ChainId, hash: String): BigInteger? {
-        return evmTracking.resolvedNonce(chainId, hash)
-    }
-
     override suspend fun awaitEvmSubmission(chainId: ChainId, hash: String): EvmTransferOutcome {
         return evmTracking.awaitOutcome(chainId, hash)
     }

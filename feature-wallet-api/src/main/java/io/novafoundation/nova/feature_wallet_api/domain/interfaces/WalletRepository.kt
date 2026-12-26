@@ -72,9 +72,6 @@ interface WalletRepository {
     /** Reads the current tracker result without waiting for a pending or missing transaction. */
     suspend fun resolvedEvmSubmission(chainId: ChainId, hash: String): EvmTransferOutcome?
 
-    /** The nonce of a transaction whose tracking has ended, or null when it is still pending or was not recorded. */
-    suspend fun resolvedEvmNonce(chainId: ChainId, hash: String): BigInteger?
-
     suspend fun awaitEvmSubmission(chainId: ChainId, hash: String): EvmTransferOutcome
 
     suspend fun clearAssets(assetIds: List<FullChainAssetId>)

@@ -166,8 +166,8 @@ class WalletRepositoryEvmSubmissionTest {
 
     @Test
     fun `dropped transactions are distinct from reverted receipts`() = runTest {
-        resolved.value = row.copy(status = FAILED, fee = BigInteger.ZERO, dropped = true)
-        assertEquals(EvmTransferOutcome.Dropped, repository.awaitEvmSubmission(row.chainId, row.hash))
+        resolved.value = row.copy(nonce = BigInteger.ONE, status = FAILED, fee = BigInteger.ZERO, dropped = true)
+        assertEquals(EvmTransferOutcome.Dropped(BigInteger.ONE), repository.awaitEvmSubmission(row.chainId, row.hash))
 
         resolved.value = row.copy(status = FAILED, fee = 3.toBigInteger(), blockHash = "block")
         assertEquals(
