@@ -13,7 +13,10 @@ import java.util.zip.GZIPInputStream
 private const val TEST_CHAIN_ID = "test"
 
 /**
- * Creates runtime with [RuntimeFactory] from the opaque metadata of a live network stored in `resources/metadata`
+ * Creates runtime with [RuntimeFactory] from the opaque metadata of a live network stored in `resources/metadata`.
+ *
+ * To add a file, call `state_call` with `Metadata_metadata_at_version` and `0x0f000000` (version 15),
+ * convert the hex result to bytes and compress them with gzip
  */
 fun createRuntimeFromMetadata(metadataFile: String): RuntimeSnapshot = runBlocking {
     val runtimeFilesCache = mock(RuntimeFilesCache::class.java)

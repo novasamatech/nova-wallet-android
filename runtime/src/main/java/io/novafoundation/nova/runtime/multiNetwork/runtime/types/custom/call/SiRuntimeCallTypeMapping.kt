@@ -20,6 +20,8 @@ private const val RUNTIME_CALL_TYPE_NAME = "RuntimeCall"
  * Runtimes with `CachedCall<RuntimeCall>` describe `RuntimeCall` twice under the same path,
  * so both types are named after their ids and the SDK does not recognize them as calls
  */
+// TODO(NW-2628): remove this mapping and its use in RuntimeFactory once the used substrate-sdk-android version
+// matches PathMatchTypeMapping by the metadata path for types with duplicated paths
 object SiRuntimeCallTypeMapping : SiTypeMapping {
 
     override fun map(

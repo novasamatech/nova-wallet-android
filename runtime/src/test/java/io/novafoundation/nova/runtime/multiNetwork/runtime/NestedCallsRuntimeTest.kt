@@ -20,13 +20,15 @@ import org.junit.runners.Parameterized
 import java.math.BigInteger
 
 /**
- * Expected bytes come from an independent SCALE encoder and were checked against the live runtimes
+ * Expected bytes are encoded with py-scale-codec from the metadata of the same runtimes.
+ * Live nodes accepted them: `TransactionPaymentCallApi_query_call_info` on Asset Hub, `DryRunApi_dry_run_call` on both networks
  */
 @RunWith(Parameterized::class)
 class NestedCallsRuntimeTest(private val network: TestNetwork) {
 
     class TestNetwork(
         val metadataFile: String,
+        val proxiedAccount: Any,
         val batchAllHex: String,
         val proxyHex: String,
         val multisigHex: String,
@@ -38,12 +40,15 @@ class NestedCallsRuntimeTest(private val network: TestNetwork) {
 
     companion object {
 
+        private val accountId = ByteArray(32) { 0x11 }
+
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
         fun networks() = listOf(
             // Describes `RuntimeCall` twice: directly and via `CachedCall<RuntimeCall>`
             TestNetwork(
                 metadataFile = "polkadot-asset-hub-2008000-v15",
+                proxiedAccount = DictEnum.Entry("Id", accountId),
                 batchAllHex = "0x280208000704010007080203",
                 proxyHex = "0x2a000011111111111111111111111111111111111111111111111111111111111111110000070401",
                 multisigHex = "0x2901020004111111111111111111111111111111111111111111111111111111111111111100000704010404",
@@ -52,6 +57,7 @@ class NestedCallsRuntimeTest(private val network: TestNetwork) {
             // Describes `RuntimeCall` once
             TestNetwork(
                 metadataFile = "hydration-465-v15",
+                proxiedAccount = accountId,
                 batchAllHex = "0x0d0208010704010107080203",
                 proxyHex = "0x1d0011111111111111111111111111111111111111111111111111111111111111110001070401",
                 multisigHex = "0x1f01020004111111111111111111111111111111111111111111111111111111111111111100010704010404",
@@ -59,8 +65,6 @@ class NestedCallsRuntimeTest(private val network: TestNetwork) {
             )
         )
     }
-
-    private val accountId = ByteArray(32) { 0x11 }
 
     private val runtime by lazy { createRuntimeFromMetadata(network.metadataFile) }
 
@@ -73,11 +77,8 @@ class NestedCallsRuntimeTest(private val network: TestNetwork) {
 
     @Test
     fun `should encode proxy call`() {
-        val realAccount = when (network.metadataFile) {
-            "hydration-465-v15" -> accountId
-            else -> DictEnum.Entry("Id", accountId)
-        }
-        val proxyCall = runtime.composeCall("Proxy", "proxy", mapOf("real" to realAccount, "force_proxy_type" to null, "call" to remark("0x01")))
+        val arguments = mapOf("real" to network.proxiedAccount, "force_proxy_type" to null, "call" to remark("0x01"))
+        val proxyCall = runtime.composeCall("Proxy", "proxy", arguments)
 
         assertEquals(network.proxyHex, proxyCall.toHex(runtime))
     }
