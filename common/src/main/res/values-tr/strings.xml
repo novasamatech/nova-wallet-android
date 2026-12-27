@@ -2553,7 +2553,7 @@
     <string name="swap_account_pay">%s ile öde</string>
     <string name="swap_account_receive">%s al</string>
     <string name="swap_account_unavailable">Bu cüzdan hesap ekleyemez. %s için başka bir cüzdana geçin.</string>
-    <string name="swap_account_vault">Bu cüzdan %1$s ağına bağlı olduğundan hesapları %1$s üzerinden eklenir. Cüzdan ayrıntılarında %2$s için bir hesap ekleyin veya %3$s için başka bir cüzdana geçin.</string>
+    <string name="swap_account_vault">Bu cüzdan %1$s uygulamasına bağlı olduğundan hesapları %1$s üzerinden eklenir. Cüzdan ayrıntılarında %2$s için bir hesap ekleyin veya %3$s için başka bir cüzdana geçin.</string>
     <string name="swap_account_watch_only">Bu cüzdan yalnızca görüntüleme modundadır. Anahtarları olmadığı için hesap ekleyemez veya takası imzalayamaz. %s için başka bir cüzdana geçin.</string>
     <string name="swap_changenow_terms_agreement">%1$s koşullarını kabul ediyorum</string>
     <string name="swap_completed_pair">%2$s ağında %1$s</string>
@@ -2601,14 +2601,14 @@
     <string name="swap_history_not_started">Başlatılmadı</string>
     <string name="swap_history_not_submitted">Gönderilmedi</string>
     <string name="swap_history_on_chain_filter">Zincir üstü takaslar</string>
-    <string name="swap_history_on_hold">Beklemede</string>
+    <string name="swap_history_on_hold">Askıya alındı</string>
     <string name="swap_history_order_attempt">Emir oluşturma girişimi</string>
     <string name="swap_history_order_missing">Bu takas artık kullanılamıyor.</string>
     <string name="swap_history_origin_executed">Gönderim ağında gerçekleştirildi</string>
     <string name="swap_history_paid">Ödendi</string>
     <string name="swap_history_pair">%1$s → %2$s</string>
     <string name="swap_history_partially_completed">Kısmen tamamlandı</string>
-    <string name="swap_history_payout_transaction">Ödeme işlemi</string>
+    <string name="swap_history_payout_transaction">Adresinize gönderim işlemi</string>
     <string name="swap_history_provider_deposit_transaction">ChangeNOW tarafından bildirilen yatırma işlemi</string>
     <string name="swap_history_received">Alındı</string>
     <string name="swap_history_receiving_block">Alım bloğu</string>

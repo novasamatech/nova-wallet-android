@@ -2587,7 +2587,7 @@
     <string name="swap_history_not_started">未開始</string>
     <string name="swap_history_not_submitted">未送信</string>
     <string name="swap_history_on_chain_filter">オンチェーンスワップ</string>
-    <string name="swap_history_on_hold">保留中</string>
+    <string name="swap_history_on_hold">一時停止中</string>
     <string name="swap_history_order_attempt">注文の試行</string>
     <string name="swap_history_order_missing">このスワップは利用できなくなりました。</string>
     <string name="swap_history_origin_executed">送信側ネットワークで実行済み</string>

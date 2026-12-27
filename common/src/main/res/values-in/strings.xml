@@ -2594,7 +2594,7 @@
     <string name="swap_history_paid">Dibayar</string>
     <string name="swap_history_pair">%1$s → %2$s</string>
     <string name="swap_history_partially_completed">Selesai sebagian</string>
-    <string name="swap_history_payout_transaction">Transaksi pembayaran</string>
+    <string name="swap_history_payout_transaction">Transaksi ke alamat Anda</string>
     <string name="swap_history_provider_deposit_transaction">Transaksi deposit dilaporkan oleh ChangeNOW</string>
     <string name="swap_history_received">Diterima</string>
     <string name="swap_history_receiving_block">Blok penerimaan</string>
@@ -2639,7 +2639,7 @@
     <string name="swap_remaining_below_minimum">Deposit yang tersedia berada di bawah minimum bursa. Tidak ada deposit yang dikirim.</string>
     <string name="swap_remaining_credit">%1$s diterima di %2$s</string>
     <string name="swap_remaining_review">Tinjau swap yang tersisa sebelum melanjutkan. Langkah yang telah selesai tidak akan diulangi.</string>
-    <string name="swap_remaining_unavailable">Swap yang tersisa tidak tersedia. Tinjau kembali bursa tersebut di Riwayat Swap.</string>
+    <string name="swap_remaining_unavailable">Swap yang tersisa tidak tersedia. Tinjau kembali pertukaran tersebut di Riwayat Swap.</string>
     <string name="swap_review_wallet_changed">Wallet yang dipilih telah berubah. Kembali dan tinjau kembali swap tersebut.</string>
     <string name="swap_route_external_note">Kurs tersebut adalah estimasi ChangeNOW dan sudah termasuk biayanya. Jumlah final diketahui setelah swap selesai.</string>
     <string name="swap_route_external_terms">Ketentuan Penggunaan ChangeNOW</string>
@@ -2657,6 +2657,6 @@
     <string name="swap_stage_attention">!</string>
     <string name="swap_stage_exchange_id">ID Bursa %s</string>
     <string name="swap_stage_expired">Deposit tidak tiba tepat waktu</string>
-    <string name="swap_stage_verifying">ChangeNOW sedang memverifikasi bursa</string>
+    <string name="swap_stage_verifying">ChangeNOW sedang memverifikasi pertukaran ini</string>
     <string name="swap_tracking_unavailable">Status ChangeNOW untuk sementara tidak tersedia. Kami akan terus memeriksanya. Jangan mengirim deposit lain.</string>
 </resources>

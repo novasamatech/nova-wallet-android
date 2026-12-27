@@ -2601,14 +2601,14 @@
     <string name="swap_history_not_started">Non avviato</string>
     <string name="swap_history_not_submitted">Non inviato</string>
     <string name="swap_history_on_chain_filter">Swap on-chain</string>
-    <string name="swap_history_on_hold">In sospeso</string>
+    <string name="swap_history_on_hold">In verifica</string>
     <string name="swap_history_order_attempt">Tentativo di ordine</string>
     <string name="swap_history_order_missing">Questo swap non è più disponibile.</string>
     <string name="swap_history_origin_executed">Eseguito sulla rete di invio</string>
     <string name="swap_history_paid">Pagato</string>
     <string name="swap_history_pair">%1$s → %2$s</string>
     <string name="swap_history_partially_completed">Completato parzialmente</string>
-    <string name="swap_history_payout_transaction">Transazione di pagamento</string>
+    <string name="swap_history_payout_transaction">Transazione al tuo indirizzo</string>
     <string name="swap_history_provider_deposit_transaction">Transazione di deposito segnalata da ChangeNOW</string>
     <string name="swap_history_received">Ricevuto</string>
     <string name="swap_history_receiving_block">Blocco di ricezione</string>
@@ -2653,7 +2653,7 @@
     <string name="swap_remaining_below_minimum">Il deposito disponibile è inferiore al limite minimo dell’exchange. Non è stato inviato alcun deposito.</string>
     <string name="swap_remaining_credit">%1$s ricevuti su %2$s</string>
     <string name="swap_remaining_review">Esamina lo swap rimanente prima di continuare. I passaggi completati non verranno ripetuti.</string>
-    <string name="swap_remaining_unavailable">Lo swap rimanente non è disponibile. Esamina nuovamente l’exchange nella Cronologia degli swap.</string>
+    <string name="swap_remaining_unavailable">Lo swap rimanente non è disponibile. Esamina nuovamente lo scambio nella Cronologia degli swap.</string>
     <string name="swap_review_wallet_changed">Il wallet selezionato è cambiato. Torna indietro ed esamina nuovamente lo swap.</string>
     <string name="swap_route_external_note">Il tasso è una stima di ChangeNOW e include le relative commissioni. L’importo finale sarà noto al termine dello swap.</string>
     <string name="swap_route_external_terms">Termini di utilizzo di ChangeNOW</string>
@@ -2671,6 +2671,6 @@
     <string name="swap_stage_attention">!</string>
     <string name="swap_stage_exchange_id">ID exchange %s</string>
     <string name="swap_stage_expired">Il deposito non è arrivato in tempo</string>
-    <string name="swap_stage_verifying">ChangeNOW sta verificando l’exchange</string>
+    <string name="swap_stage_verifying">ChangeNOW sta verificando lo scambio</string>
     <string name="swap_tracking_unavailable">Lo stato di ChangeNOW è temporaneamente non disponibile. Continueremo a controllare. Non inviare un altro deposito.</string>
 </resources>

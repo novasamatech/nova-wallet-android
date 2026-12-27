@@ -2594,7 +2594,7 @@
     <string name="swap_history_paid">已支付</string>
     <string name="swap_history_pair">%1$s → %2$s</string>
     <string name="swap_history_partially_completed">部分完成</string>
-    <string name="swap_history_payout_transaction">支付交易</string>
+    <string name="swap_history_payout_transaction">转入您地址的交易</string>
     <string name="swap_history_provider_deposit_transaction">ChangeNOW 报告的存款交易</string>
     <string name="swap_history_received">已接收</string>
     <string name="swap_history_receiving_block">接收区块</string>

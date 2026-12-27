@@ -2586,7 +2586,7 @@
     <string name="swap_high_tolerance_warning">Com uma tolerância alta de slippage, sua carteira pode aceitar uma cotação menos favorável.</string>
     <string name="swap_history_active_description">Histórico, troca em andamento</string>
     <string name="swap_history_awaiting_execution">Aguardando execução</string>
-    <string name="swap_history_delivery_failed">Falha no envio na rede de recebimento</string>
+    <string name="swap_history_delivery_failed">Falha na entrega na rede de recebimento</string>
     <string name="swap_history_deposit_address">Endereço de depósito</string>
     <string name="swap_history_deposit_blocked">Depósito indisponível</string>
     <string name="swap_history_deposit_transaction">Transação de depósito</string>
@@ -2608,7 +2608,7 @@
     <string name="swap_history_paid">Pago</string>
     <string name="swap_history_pair">%1$s → %2$s</string>
     <string name="swap_history_partially_completed">Concluída parcialmente</string>
-    <string name="swap_history_payout_transaction">Transação de pagamento</string>
+    <string name="swap_history_payout_transaction">Transação para o seu endereço</string>
     <string name="swap_history_provider_deposit_transaction">Transação de depósito informada pela ChangeNOW</string>
     <string name="swap_history_received">Recebido</string>
     <string name="swap_history_receiving_block">Bloco de recebimento</string>
