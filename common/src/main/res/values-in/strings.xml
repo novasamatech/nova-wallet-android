@@ -2565,7 +2565,7 @@
     <string name="swap_external_payout_stage">Mengirim ke alamat Anda</string>
     <string name="swap_external_refund_pending_amount">ChangeNOW melaporkan pengembalian dana. Jumlahnya belum tersedia.</string>
     <string name="swap_external_refunded">Dana dikembalikan</string>
-    <string name="swap_external_refunded_amount">ChangeNOW tidak dapat menyelesaikan pertukaran dan mengembalikan %s ke akun Anda.</string>
+    <string name="swap_external_refunded_amount">ChangeNOW tidak dapat menyelesaikan pertukaran. %s telah dikembalikan ke akun Anda.</string>
     <string name="swap_external_slippage_description">Wallet Anda memeriksa kuotasi yang diperbarui berdasarkan toleransi ini. Swap on-chain apa pun dalam rute juga menggunakan toleransi ini. Pertukaran menggunakan kurs mengambang, sehingga jumlah akhir yang Anda terima dapat berbeda dari perkiraan.</string>
     <string name="swap_external_view_token">Lihat %s</string>
     <string name="swap_floating_rate_description">Perkiraan kurs ChangeNOW, termasuk biayanya</string>
