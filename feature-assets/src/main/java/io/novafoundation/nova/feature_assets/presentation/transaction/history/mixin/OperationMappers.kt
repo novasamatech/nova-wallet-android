@@ -69,7 +69,8 @@ private fun formatAmount(chainAsset: Chain.Asset, reward: Operation.Type.Reward)
 }
 
 private fun formatFee(chainAsset: Chain.Asset, extrinsic: Operation.Type.Extrinsic): String {
-    return chainAsset.formatPlanksSigned(extrinsic.fee, negative = true)
+    val fee = extrinsic.fee ?: return "—"
+    return chainAsset.formatPlanksSigned(fee, negative = true)
 }
 
 private fun mapStatusToStatusAppearance(status: Operation.Status): OperationStatusAppearance {

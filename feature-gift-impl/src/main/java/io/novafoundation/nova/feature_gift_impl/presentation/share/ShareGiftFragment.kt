@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.share
 
+import io.novafoundation.nova.common.mixin.impl.observeValidations
 import android.animation.Animator
 import android.view.View
 import coil.ImageLoader
@@ -51,6 +52,7 @@ class ShareGiftFragment : BaseFragment<ShareGiftViewModel, FragmentShareGiftBind
     }
 
     override fun subscribe(viewModel: ShareGiftViewModel) {
+        observeValidations(viewModel)
         viewModel.giftAnimationRes.observe {
             binder.shareGiftAnimation.setAnimation(it.res)
             when (it.state) {

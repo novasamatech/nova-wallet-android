@@ -69,6 +69,15 @@
                 android:ellipsize="end" />
         </LinearLayout>
 
+        <TextView
+            android:id="@+id/swapTokenAddAccount"
+            style="@style/TextAppearance.NovaFoundation.Regular.Footnote"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/account_add_account"
+            android:textColor="@color/button_text_accent"
+            android:visibility="gone" />
+
         <LinearLayout
             android:id="@+id/swapTokenBalance"
             android:layout_width="wrap_content"

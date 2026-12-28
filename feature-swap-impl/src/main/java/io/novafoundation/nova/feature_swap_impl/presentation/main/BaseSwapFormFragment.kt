@@ -1,13 +1,11 @@
 package io.novafoundation.nova.feature_swap_impl.presentation.main
 
 import android.os.Bundle
+import androidx.core.widget.TextViewCompat
+import io.novafoundation.nova.common.utils.setTextColorRes
 import androidx.core.view.doOnLayout
 import androidx.core.view.doOnPreDraw
 import io.novafoundation.nova.feature_wallet_api.presentation.view.priceCharts.PriceChartSelectionListener
-import androidx.core.text.buildSpannedString
-import androidx.core.text.color
-import androidx.core.text.inSpans
-import android.text.style.TextAppearanceSpan
 import kotlinx.coroutines.flow.combine
 import io.novafoundation.nova.feature_swap_impl.R
 import io.novafoundation.nova.feature_swap_impl.presentation.main.chart.SwapChartHeaderModel
@@ -35,6 +33,7 @@ import io.novafoundation.nova.common.utils.hideKeyboard
 import io.novafoundation.nova.common.utils.postToUiThread
 import io.novafoundation.nova.common.utils.setSelectionEnd
 import io.novafoundation.nova.common.utils.setVisible
+import io.novafoundation.nova.common.view.showLoadingState
 import io.novafoundation.nova.common.view.showValueOrHide
 import io.novafoundation.nova.common.view.bottomSheet.description.observeDescription
 import io.novafoundation.nova.common.view.ExpandableViewState
@@ -89,10 +88,9 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
         setupHeader()
         binder.swapMainSettingsRetry.setOnClickListener { viewModel.retryQuote() }
         binder.swapMainSettingsSlippage.setOnClickListener { viewModel.openOptions() }
-        if (viewModel.detailsExpanded.value) binder.swapMainSettingsDetails.expandImmediate()
-        binder.swapMainSettingsDetails.setCallback { state ->
+        binder.swapMainSettingsDetailsHeader.setOnClickListener {
             animateDetailsTransition()
-            viewModel.setDetailsExpanded(state == ExpandableViewState.EXPANDED)
+            viewModel.toggleDetails()
         }
         binder.swapMainSettingsToolbar.setHomeButtonListener { viewModel.backClicked() }
 
@@ -107,6 +105,8 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
         binder.swapMainSettingsFlip.setOnClickListener {
             viewModel.flipAssets()
         }
+        binder.swapMainSettingsPriceImpact.setOnClickListener { viewModel.priceDifferenceClicked() }
+        binder.swapMainSettingsCollapsedRate.setOnClickListener { viewModel.rateDetailsClicked() }
         binder.swapMainSettingsDetailsRate.setOnClickListener { viewModel.rateDetailsClicked() }
         binder.swapMainSettingsDetailsNetworkFee.setOnClickListener { viewModel.networkFeeClicked() }
         binder.swapMainSettingsContinue.setOnClickListener { viewModel.continueButtonClicked() }
@@ -117,12 +117,21 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
         }
     }
 
+    private fun showFormDetails(details: SwapFormDetails) {
+        binder.swapMainSettingsDetails.setVisible(details.isVisible)
+        binder.swapMainSettingsSlippage.setVisible(details.showOnChainSettings)
+        binder.swapMainSettingsMinReceived.setVisible(details.showOnChainSettings)
+    }
+
     private fun setupHeader() {
         val isTab = display == SwapFormDisplay.TAB
         binder.swapMainSettingsToolbar.setVisible(!isTab)
-        binder.swapTabHeader.setVisible(isTab)
-        binder.swapMainSettingsToolbar.setRightActionClickListener { openSettings() }
-        binder.swapTabSettings.setOnClickListener { openSettings() }
+        binder.swapTabTitle.setVisible(isTab)
+        binder.swapFormSettings.setOnClickListener { openSettings() }
+        binder.swapHistory.setOnClickListener {
+            hideKeyboard()
+            viewModel.historyClicked()
+        }
     }
 
     private fun openSettings() {
@@ -228,20 +237,19 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
         } else {
             R.style.TextAppearance_NovaFoundation_SemiBold_Footnote
         }
-        binder.swapChart.swapChartTitle.text = buildSpannedString {
-            append(header.ticker)
-            if (header.price.isNotEmpty()) {
-                append("  ")
-                inSpans(TextAppearanceSpan(requireContext(), priceStyle)) { append(header.price) }
-            }
-            if (header.change.isNotEmpty()) {
-                append("  ")
-                color(requireContext().getColor(header.changeColor)) {
-                    inSpans(TextAppearanceSpan(requireContext(), changeStyle)) { append(header.change) }
-                }
-            }
-        }
-        binder.swapChart.swapChartDate.setTextOrHide(header.date)
+        binder.swapChart.swapChartHeader.contentDescription = listOf(header.ticker, header.price, header.change)
+            .filter { it.isNotEmpty() }
+            .joinToString("  ")
+        binder.swapChart.swapChartTitle.text = header.ticker
+        binder.swapChart.swapChartPrice.text = header.price
+        TextViewCompat.setTextAppearance(binder.swapChart.swapChartPrice, priceStyle)
+        binder.swapChart.swapChartChange.text = header.change
+        TextViewCompat.setTextAppearance(binder.swapChart.swapChartChange, changeStyle)
+        binder.swapChart.swapChartChange.setTextColorRes(header.changeColor)
+        binder.swapChart.swapChartPrice.setVisible(header.price.isNotEmpty())
+        binder.swapChart.swapChartChange.setVisible(header.change.isNotEmpty())
+        binder.swapChart.swapChartDate.text = header.date
+        binder.swapChart.swapChartDate.visibility = if (header.date == null) View.INVISIBLE else View.VISIBLE
     }
 
     private fun animateDetailsTransition() {
@@ -267,9 +275,20 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
     }
 
     override fun subscribe(viewModel: SwapMainSettingsViewModel) {
+        viewModel.hasActiveSwap.observe { active ->
+            binder.swapHistoryDot.setVisible(active)
+            val description = if (active) R.string.swap_history_active_description else R.string.history_v1_9_0
+            binder.swapHistory.contentDescription = getString(description)
+        }
+
         observeChart(viewModel)
         observeDescription(viewModel)
         observeValidations(viewModel)
+        viewModel.receiveAmountIsApproximate.observe(binder.swapMainSettingsReceiveInput::setApproximate)
+        viewModel.amountInputConstraints.observe { limits ->
+            binder.swapMainSettingsPayInput.setInputConstraints(limits.pay)
+            binder.swapMainSettingsReceiveInput.setInputConstraints(limits.receive)
+        }
         setupSwapAmountInput(viewModel.amountInInput, binder.swapMainSettingsPayInput, binder.swapMainSettingsMaxAmount)
         setupSwapAmountInput(viewModel.amountOutInput, binder.swapMainSettingsReceiveInput, maxAvailableView = null)
         viewModel.getAssetOptionsMixin.bindGetAsset(binder.swapMainSettingsGetAssetIn)
@@ -286,8 +305,13 @@ abstract class BaseSwapFormFragment : BaseFragment<SwapMainSettingsViewModel, Fr
 
         viewModel.rateDetails.observe { binder.swapMainSettingsDetailsRate.showLoadingValue(it) }
         viewModel.swapRouteState.observe(binder.swapMainSettingsRoute::setSwapRouteState)
-        viewModel.swapExecutionTime.observe(binder.swapMainSettingsExecutionTime::showLoadingValue)
-        viewModel.showDetails.observe { binder.swapMainSettingsDetails.setVisible(it) }
+        viewModel.swapExecutionTime.observe { state ->
+            val row = binder.swapMainSettingsExecutionTime
+            row.showLoadingState(state) { row.showValueOrHide(it) }
+        }
+        viewModel.formDetails.observe(::showFormDetails)
+        viewModel.detailsExpansion.observe(binder.swapMainSettingsDetails::setState)
+        viewModel.collapsedRate.observe(binder.swapMainSettingsCollapsedRate::setTextOrHide)
         viewModel.buttonState.observe(binder.swapMainSettingsContinue::setState)
 
         viewModel.swapDirectionFlipped.observeEvent {

@@ -7,10 +7,11 @@ import java.math.BigDecimal
 
 class RealSwapRateFormatter : SwapRateFormatter {
 
-    override fun format(rate: BigDecimal, assetIn: Chain.Asset, assetOut: Chain.Asset): String {
+    override fun format(rate: BigDecimal, assetIn: Chain.Asset, assetOut: Chain.Asset, isEstimate: Boolean): String {
         val assetInUnitFormatted = BigDecimal.ONE.formatTokenAmount(assetIn)
         val rateAmountFormatted = rate.formatTokenAmount(assetOut)
 
-        return "$assetInUnitFormatted ≈ $rateAmountFormatted"
+        val separator = if (isEstimate) "≈" else "="
+        return "$assetInUnitFormatted $separator $rateAmountFormatted"
     }
 }

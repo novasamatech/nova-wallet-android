@@ -6,13 +6,13 @@ import io.novafoundation.nova.common.validation.validationError
 import io.novafoundation.nova.feature_swap_impl.domain.swap.PriceImpactThresholds
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 
 class SwapPriceImpactValidation(
     private val priceImpactThresholds: PriceImpactThresholds
 ) : SwapValidation {
 
-    override suspend fun validate(value: SwapValidationPayload): ValidationStatus<SwapValidationFailure> {
+    override suspend fun validate(value: SwapPayload): ValidationStatus<SwapValidationFailure> {
         val priceImpact = value.swapQuote.priceImpact
 
         if (priceImpact > priceImpactThresholds.mediumPriceImpact) {

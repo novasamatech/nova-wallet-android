@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.claim.di
 
+import io.novafoundation.nova.common.validation.ValidationExecutor
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -35,6 +36,7 @@ class ClaimGiftModule {
     @ViewModelKey(ClaimGiftViewModel::class)
     fun provideViewModel(
         router: GiftRouter,
+        validationExecutor: ValidationExecutor,
         payload: ClaimGiftPayload,
         claimGiftInteractor: ClaimGiftInteractor,
         chainRegistry: ChainRegistry,
@@ -49,6 +51,7 @@ class ClaimGiftModule {
     ): ViewModel {
         return ClaimGiftViewModel(
             router = router,
+            validationExecutor = validationExecutor,
             payload = payload,
             claimGiftInteractor = claimGiftInteractor,
             chainRegistry = chainRegistry,

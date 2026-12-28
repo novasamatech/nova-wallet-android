@@ -7,6 +7,7 @@ import androidx.annotation.ColorRes
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
+import androidx.core.view.setPadding
 import coil.ImageLoader
 import io.novafoundation.nova.common.di.FeatureUtils
 import io.novafoundation.nova.common.utils.WithContextExtensions
@@ -44,6 +45,12 @@ class SwapAssetView @JvmOverloads constructor(
         binder.swapAssetImage.clipToOutline = model.clipIconToOutline
         setAmount(model.amount)
         setNetwork(model.chainUi)
+        binder.swapAssetNetworkImage.updateLayoutParams {
+            width = model.networkIconSizeDp.dp
+            height = model.networkIconSizeDp.dp
+        }
+        binder.swapAssetImage.setPadding(model.iconInsetDp.dp)
+        binder.swapAssetNetworkImage.setPadding(model.iconInsetDp.dp)
         if (model.chainUi == null && model.amount.fiat.isNullOrEmpty()) {
             binder.swapAssetFiat.visibility = View.INVISIBLE
         }
@@ -81,6 +88,8 @@ class SwapAssetView @JvmOverloads constructor(
         val chainUi: ChainUi? = null,
         @ColorRes val amountTextColorRes: Int = R.color.text_primary,
         val iconSizeDp: Int = 40,
-        val clipIconToOutline: Boolean = false
+        val clipIconToOutline: Boolean = false,
+        val networkIconSizeDp: Int = 12,
+        val iconInsetDp: Int = 0,
     )
 }

@@ -3,14 +3,13 @@ package io.novafoundation.nova.app.root.presentation
 import android.net.Uri
 import androidx.lifecycle.viewModelScope
 import io.novafoundation.nova.app.root.analytics.FeatureNavigationTracker
-import io.novafoundation.nova.analytics.AnalyticsEvent
-import io.novafoundation.nova.analytics.AnalyticsService
+import io.novafoundation.nova.app.root.analytics.AppOpenedTracker
 import io.novafoundation.nova.app.root.domain.RootInteractor
 import io.novafoundation.nova.feature_deep_linking.presentation.handling.common.DeepLinkHandlingException
 import io.novafoundation.nova.feature_deep_linking.presentation.handling.common.formatDeepLinkHandlingException
 import io.novafoundation.nova.app.root.presentation.requestBusHandler.CompoundRequestBusHandler
 import io.novafoundation.nova.common.base.BaseViewModel
-import io.novafoundation.nova.common.interfaces.ExternalServiceInitializer
+import io.novafoundation.nova.common.interfaces.AppInitializer
 import io.novafoundation.nova.common.mixin.api.NetworkStateMixin
 import io.novafoundation.nova.common.mixin.api.NetworkStateUi
 import io.novafoundation.nova.common.resources.ResourceManager
@@ -57,14 +56,14 @@ class RootViewModel(
     private val rootScope: RootScope,
     private val compoundRequestBusHandler: CompoundRequestBusHandler,
     private val pushNotificationsInteractor: PushNotificationsInteractor,
-    private val externalServiceInitializer: ExternalServiceInitializer,
+    private val appInitializer: AppInitializer,
     private val actionBottomSheetLauncher: ActionBottomSheetLauncher,
     private val toastMessageManager: ToastMessageManager,
     private val dialogMessageManager: DialogMessageManager,
     private val multisigPushNotificationsAlertMixinFactory: MultisigPushNotificationsAlertMixinFactory,
     private val deviceNetworkStateObserver: DeviceNetworkStateObserver,
-    private val analyticsService: AnalyticsService,
-    private val featureNavigationTracker: FeatureNavigationTracker
+    private val featureNavigationTracker: FeatureNavigationTracker,
+    private val appOpenedTracker: AppOpenedTracker
 ) : BaseViewModel(),
     NetworkStateUi by networkStateMixin,
     ActionBottomSheetLauncher by actionBottomSheetLauncher {
@@ -81,19 +80,14 @@ class RootViewModel(
     private var willBeClearedForLanguageChange = false
 
     init {
-        analyticsService.track(AnalyticsEvent.AppOpened(isFirstLaunch = false))
+        appOpenedTracker.trackAppOpened()
 
         contributionsInteractor.runUpdate()
             .launchIn(this)
 
-        launch {
-            // Cache balances before balances sync to detect migration
-            interactor.cacheBalancesForChainMigrationDetection()
-
-            interactor.runBalancesUpdate()
-                .onEach { handleUpdatesSideEffect(it) }
-                .launchIn(viewModelScope)
-        }
+        interactor.runBalancesUpdate()
+            .onEach { handleUpdatesSideEffect(it) }
+            .launchIn(this)
 
         backgroundAccessObserver.requestAccessFlow
             .onEach { verifyUserIfNeed() }
@@ -121,7 +115,7 @@ class RootViewModel(
 
         handlePendingDeepLink()
 
-        externalServiceInitializer.initialize()
+        appInitializer.initialize()
 
         multisigPushNotificationsAlertMixin.subscribeToShowAlert()
 

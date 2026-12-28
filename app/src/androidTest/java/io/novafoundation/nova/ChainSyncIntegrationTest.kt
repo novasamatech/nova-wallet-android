@@ -1,5 +1,7 @@
 package io.novafoundation.nova
 
+import io.novafoundation.nova.core_db.converters.SwapConverters
+
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -47,7 +49,10 @@ class ChainSyncServiceIntegrationTest {
 
         component.inject(this)
 
+        val gson = Gson()
+        val swapConverters = SwapConverters(gson)
         val chainDao = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .addTypeConverter(swapConverters)
             .build()
             .chainDao()
 

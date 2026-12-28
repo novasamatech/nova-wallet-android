@@ -1,5 +1,7 @@
 package io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap.di
 
+import io.novafoundation.nova.common.mixin.retry.RetryMixin
+import io.novafoundation.nova.common.utils.CopyValueMixin
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -15,7 +17,7 @@ import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBot
 import io.novafoundation.nova.feature_account_api.presenatation.account.wallet.WalletUiUseCase
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
 import io.novafoundation.nova.feature_assets.presentation.AssetsRouter
-import io.novafoundation.nova.feature_assets.presentation.model.OperationParcelizeModel
+import io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap.SwapDetailPayload
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap.SwapDetailViewModel
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_wallet_api.domain.ArbitraryTokenUseCase
@@ -32,7 +34,7 @@ class SwapDetailModule {
         router: AssetsRouter,
         addressIconGenerator: AddressIconGenerator,
         chainRegistry: ChainRegistry,
-        operation: OperationParcelizeModel.Swap,
+        payload: SwapDetailPayload,
         externalActions: ExternalActions.Presentation,
         arbitraryTokenUseCase: ArbitraryTokenUseCase,
         walletUiUseCase: WalletUiUseCase,
@@ -40,13 +42,15 @@ class SwapDetailModule {
         assetIconProvider: AssetIconProvider,
         descriptionBottomSheetLauncher: DescriptionBottomSheetLauncher,
         resourceManager: ResourceManager,
-        amountFormatter: AmountFormatter
+        amountFormatter: AmountFormatter,
+        copyValueMixin: CopyValueMixin,
+        retryMixinFactory: RetryMixin.Factory,
     ): ViewModel {
         return SwapDetailViewModel(
             router = router,
             addressIconGenerator = addressIconGenerator,
             chainRegistry = chainRegistry,
-            operation = operation,
+            payload = payload,
             externalActions = externalActions,
             arbitraryTokenUseCase = arbitraryTokenUseCase,
             walletUiUseCase = walletUiUseCase,
@@ -54,7 +58,9 @@ class SwapDetailModule {
             descriptionBottomSheetLauncher = descriptionBottomSheetLauncher,
             resourceManager = resourceManager,
             assetIconProvider = assetIconProvider,
-            amountFormatter = amountFormatter
+            amountFormatter = amountFormatter,
+            copyValueMixin = copyValueMixin,
+            retryMixinFactory = retryMixinFactory,
         )
     }
 

@@ -19,5 +19,10 @@ app/*.apk
 
 google-services.json
 
-.claude
+.claude/*
+!/.claude/settings.json
+!/.claude/agents/
+/.claude/agents/*
+!/.claude/agents/code_reviewer.md
+__pycache__/
 temp

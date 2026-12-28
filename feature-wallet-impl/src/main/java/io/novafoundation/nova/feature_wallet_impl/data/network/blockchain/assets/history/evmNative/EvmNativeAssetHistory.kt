@@ -1,5 +1,8 @@
 package io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.history.evmNative
 
+import io.novafoundation.nova.runtime.ext.usesOpStackFees
+import io.novasama.substrate_sdk_android.hash.isPositive
+import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.history.OpStackHistoryFees
 import io.novafoundation.nova.common.utils.ethereumAddressToAccountId
 import io.novafoundation.nova.common.utils.removeHexPrefix
 import io.novafoundation.nova.feature_currency_api.domain.model.Currency
@@ -31,11 +34,48 @@ import java.math.BigInteger
 import kotlin.jvm.optionals.getOrNull
 import kotlin.time.Duration.Companion.seconds
 
+private const val TRANSFER_PAGE_SIZE = 20
+
+internal suspend fun hasSuccessfulTransfer(
+    sender: String,
+    fetchPage: suspend (Int, Int) -> List<EtherscanNormalTxResponse>
+): Boolean {
+    var page = 1
+    val seen = mutableSetOf<String>()
+    while (true) {
+        val transactions = fetchPage(page, TRANSFER_PAGE_SIZE)
+        for (tx in transactions) {
+            if (tx.from.equals(sender, ignoreCase = true) && !tx.to.equals(sender, ignoreCase = true) &&
+                tx.isTransfer && tx.value.isPositive() && tx.txReceiptStatus == BigInteger.ONE
+            ) {
+                return true
+            }
+        }
+        if (transactions.size < TRANSFER_PAGE_SIZE || !seen.add(transactions.last().hash)) return false
+        page++
+    }
+}
+
 class EvmNativeAssetHistory(
     private val chainRegistry: ChainRegistry,
     private val etherscanTransactionsApi: EtherscanTransactionsApi,
+    private val opStackHistoryFees: OpStackHistoryFees,
     coinPriceRepository: CoinPriceRepository
 ) : EvmAssetHistory(coinPriceRepository) {
+
+    override suspend fun hasSuccessfulOutgoingTransfer(chain: Chain, accountId: AccountId): Boolean {
+        val api = chain.evmTransfersApi() ?: return false
+        val sender = chain.addressOf(accountId)
+        return hasSuccessfulTransfer(sender) { page, size ->
+            etherscanTransactionsApi.getNormalTxsHistory(
+                baseUrl = api.url,
+                accountAddress = sender,
+                pageNumber = page,
+                pageSize = size,
+                chainId = chain.id
+            ).result
+        }
+    }
 
     override suspend fun fetchEtherscanOperations(
         chain: Chain,
@@ -57,11 +97,12 @@ class EvmNativeAssetHistory(
         )
 
         val priceHistory = getPriceHistory(chainAsset, currency)
+        val fees = opStackHistoryFees.getFees(chain, response.result.associate { it.hash to it.timeStamp })
 
         return response.result
             .map {
                 val coinRate = priceHistory.findNearestCoinRate(it.timeStamp)
-                mapRemoteNormalTxToOperation(it, chainAsset, accountAddress, coinRate)
+                mapRemoteNormalTxToOperation(it, chainAsset, accountAddress, coinRate, if (chain.usesOpStackFees) fees[it.hash] else it.feeUsed)
             }
     }
 
@@ -129,12 +170,13 @@ class EvmNativeAssetHistory(
         remote: EtherscanNormalTxResponse,
         chainAsset: Chain.Asset,
         accountAddress: String,
-        coinRate: CoinRate?
+        coinRate: CoinRate?,
+        fee: BigInteger?
     ): Operation {
         val type = if (remote.isTransfer) {
-            mapNativeTransferToTransfer(remote, accountAddress, chainAsset, coinRate)
+            mapNativeTransferToTransfer(remote, accountAddress, chainAsset, coinRate, fee)
         } else {
-            mapContractCallToExtrinsic(remote, chainAsset, coinRate)
+            mapContractCallToExtrinsic(remote, chainAsset, coinRate, fee)
         }
 
         return Operation(
@@ -152,7 +194,8 @@ class EvmNativeAssetHistory(
         remote: EtherscanNormalTxResponse,
         accountAddress: String,
         chainAsset: Chain.Asset,
-        coinRate: CoinRate?
+        coinRate: CoinRate?,
+        fee: BigInteger?
     ): Operation.Type.Transfer {
         return Operation.Type.Transfer(
             myAddress = accountAddress,
@@ -160,22 +203,23 @@ class EvmNativeAssetHistory(
             fiatAmount = coinRate?.convertPlanks(chainAsset, remote.value),
             receiver = remote.to,
             sender = remote.from,
-            fee = remote.feeUsed
+            fee = fee
         )
     }
 
     private fun mapContractCallToExtrinsic(
         remote: EtherscanNormalTxResponse,
         chainAsset: Chain.Asset,
-        coinRate: CoinRate?
+        coinRate: CoinRate?,
+        fee: BigInteger?
     ): Operation.Type.Extrinsic {
         return Operation.Type.Extrinsic(
             content = Content.ContractCall(
                 contractAddress = remote.to,
                 function = remote.functionName,
             ),
-            fee = remote.feeUsed,
-            fiatFee = coinRate?.convertPlanks(chainAsset, remote.feeUsed),
+            fee = fee,
+            fiatFee = fee?.let { coinRate?.convertPlanks(chainAsset, it) },
         )
     }
 

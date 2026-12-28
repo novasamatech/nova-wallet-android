@@ -1,6 +1,7 @@
 package io.novafoundation.nova.core_db.model.operation
 
 import androidx.room.Embedded
+import java.math.BigInteger
 
 class OperationJoin(
     @Embedded(prefix = "o_")
@@ -15,6 +16,8 @@ class OperationJoin(
     val swap: SwapTypeJoin?,
     @Embedded(prefix = "e_")
     val extrinsic: ExtrinsicTypeJoin?,
+    val evmBlockHash: String? = null,
+    val evmBlockNumber: BigInteger? = null
 )
 
 class SwapOperationJoin(

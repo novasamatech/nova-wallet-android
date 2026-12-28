@@ -11,16 +11,23 @@ import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.data.memory.ComputationalCache
 import io.novafoundation.nova.common.data.network.NetworkApiCreator
+import io.novafoundation.nova.infrastructure.InfrastructureUrls
+import io.novafoundation.nova.infrastructure.di.Attested
 import io.novafoundation.nova.common.data.storage.Preferences
 import io.novafoundation.nova.common.mixin.actionAwaitable.ActionAwaitableMixin
 import io.novafoundation.nova.common.mixin.hints.ResourcesHintsMixinFactory
 import io.novafoundation.nova.common.presentation.AssetIconProvider
+import io.novafoundation.nova.common.mixin.retry.RetryMixin
+import io.novafoundation.nova.common.data.network.AppLinksProvider
 import io.novafoundation.nova.common.resources.ResourceManager
+import io.novafoundation.nova.common.utils.CopyValueMixin
 import io.novafoundation.nova.common.validation.ValidationExecutor
 import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
 import io.novafoundation.nova.common.view.input.chooser.ListChooserMixin
 import io.novafoundation.nova.core.storage.StorageCache
 import io.novafoundation.nova.core_db.dao.OperationDao
+import io.novafoundation.nova.core_db.dao.SwapDao
+import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.fee.FeePaymentProviderRegistry
 import io.novafoundation.nova.feature_account_api.data.fee.capability.CustomFeeCapabilityFacade
@@ -44,7 +51,9 @@ import io.novafoundation.nova.feature_swap_core_api.data.types.hydra.HydrationPr
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainTransfersRepository
 import io.novafoundation.nova.feature_wallet_api.data.repository.AccountInfoRepository
+import io.novafoundation.nova.feature_wallet_api.domain.SendUseCase
 import io.novafoundation.nova.feature_wallet_api.domain.ArbitraryAssetUseCase
+import io.novafoundation.nova.feature_wallet_api.domain.ArbitraryTokenUseCase
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.CrossChainTransfersUseCase
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.ShowReceivedAssetUseCase
 import io.novafoundation.nova.feature_wallet_api.domain.interfaces.TokenRepository
@@ -60,6 +69,8 @@ import io.novafoundation.nova.feature_xcm_api.versions.detector.XcmVersionDetect
 import io.novafoundation.nova.runtime.call.MultiChainRuntimeCallsApi
 import io.novafoundation.nova.runtime.di.REMOTE_STORAGE_SOURCE
 import io.novafoundation.nova.runtime.ethereum.StorageSharedRequestsBuilderFactory
+import io.novafoundation.nova.runtime.extrinsic.visitor.extrinsic.api.ExtrinsicWalk
+import io.novafoundation.nova.runtime.network.rpc.RpcCalls
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.repository.ChainStateRepository
 import io.novafoundation.nova.runtime.storage.source.StorageDataSource
@@ -67,6 +78,11 @@ import javax.inject.Named
 import io.novafoundation.nova.feature_wallet_api.data.repository.UsdRateRepository
 
 interface SwapFeatureDependencies {
+
+    @get:Attested
+    val attestedNetworkApiCreator: NetworkApiCreator
+
+    val infrastructureUrls: InfrastructureUrls
 
     val coinPriceRepository: CoinPriceRepository
 
@@ -90,17 +106,31 @@ interface SwapFeatureDependencies {
 
     val walletRepository: WalletRepository
 
+    fun eventsRepository(): io.novafoundation.nova.runtime.multiNetwork.runtime.repository.EventsRepository
+
+    fun rpcCalls(): RpcCalls
+
+    val extrinsicWalk: ExtrinsicWalk
+
     val chainRegistry: ChainRegistry
 
     val imageLoader: ImageLoader
 
     val addressIconGenerator: AddressIconGenerator
 
+    val copyValueMixin: CopyValueMixin
+
     val resourceManager: ResourceManager
+
+    val appLinksProvider: AppLinksProvider
+
+    val retryMixinFactory: RetryMixin.Factory
 
     val actionAwaitableMixinFactory: ActionAwaitableMixin.Factory
 
     val tokenRepository: TokenRepository
+
+    val arbitraryTokenUseCase: ArbitraryTokenUseCase
 
     fun showReceivedAssetUseCase(): ShowReceivedAssetUseCase
 
@@ -147,6 +177,8 @@ interface SwapFeatureDependencies {
 
     val assetUseCase: ArbitraryAssetUseCase
 
+    val sendUseCase: SendUseCase
+
     val assetSourceRegistry: AssetSourceRegistry
 
     val chainStateRepository: ChainStateRepository
@@ -162,6 +194,10 @@ interface SwapFeatureDependencies {
     val crossChainTransfersUseCase: CrossChainTransfersUseCase
 
     val operationDao: OperationDao
+
+    val swapDao: SwapDao
+
+    val exchangerAOrderDao: ExchangerAOrderDao
 
     val multiLocationConverterFactory: MultiLocationConverterFactory
 

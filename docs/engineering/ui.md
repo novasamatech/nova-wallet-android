@@ -36,9 +36,17 @@ Show initial list loading in the list content area, not above its controls. Reus
 
 ## Navigation
 
+Screens, history and new operations use `selectedMetaAccountFlow()` / `getSelectedMetaAccount()` through existing account dependencies. Never pass the current `metaAccountId` through navigation; Swap History needs no account payload. Follow [BalanceDetailViewModel](../../feature-assets/src/main/java/io/novafoundation/nova/feature_assets/presentation/balance/detail/BalanceDetailViewModel.kt): switch account-dependent reads with selection and discard obsolete results. Persisted operation ownership and explicit account-management targets are distinct from selecting the current account; preserve those identities.
+
 Staking deep links carry an optional chain-asset target in the dashboard Fragment arguments. Wait until that asset is present and its staking sync has settled before deciding between existing-position details and starting staking. Consume the target before navigation and cancel pending automatic navigation when the user chooses a destination manually.
 
-Follow existing screen navigation patterns: expose typed `Parcelable` payloads in router methods, build arguments through the destination Fragment's `getBundle(payload)`, and read the payload in that Fragment before binding it into the screen DI component. Do not scatter argument keys or parse individual Bundle values in navigators and DI modules. Pass operation inputs between screens in fragment payloads, not feature-scoped mutable draft/selection holders. Confirmation must reconstruct its operation from its own arguments, including the explicit wallet, amount, and validator. Pass selector inputs in its fragment arguments as well; keep the established communicator for returning the selection result. Repository caches and screen-local editable/execution state are not navigation payloads.
+Every ViewModel receives all of its navigation inputs in **one typed Parcelable screen payload**, even for a single ID. Bind that payload once at the screen component and inject it into the ViewModel. Services and interactors remain ordinary constructor dependencies. A screen without navigation inputs needs no argument object.
+
+Keep domain IDs independent of Android parcel serialization. For a string-backed ID, the payload can carry the string and the receiving ViewModel reconstructs the domain value.
+
+Always pass the payload through the shared [PayloadCreator](../../common/src/main/java/io/novafoundation/nova/common/utils/PayloadCreator.kt). The destination Fragment declares `companion object : PayloadCreator<ScreenPayload> by FragmentPayloadCreator()`. The navigator calls `ScreenFragment.createPayload(payload)`. The Fragment reads `payload<ScreenPayload>()` and passes it to the component factory. Use the same contract when adding an input to an existing screen. A restored screen reads the original arguments.
+
+When only one destination needs extra information, wrap the shared operation payload in a destination-specific payload. Create stable IDs when opening that destination so rotation and process recreation reuse them. Confirmation reconstructs the supplied operation data or identity, preserving captured terms and ownership without a redundant current-account argument. Selector results return through the existing communicator. Editable UI state and repository caches stay with their owners.
 
 Preserve navigation XML organization: keep the leading include block together, group global actions with actions and related destinations together, and do not prepend feature nodes ahead of includes. Match neighboring XML indentation, place attributes on separate lines, and separate sibling declarations with blank lines.
 
@@ -54,6 +62,14 @@ master uses these in `item_dashboard_has_stake.xml`. Do not replace a status bad
 subtitle just because it is quicker. Outside staking, use an existing accessible counterpart rather
 than importing another feature's implementation. Inspect the widget and bound state first.
 For loading/error/empty/value rendering also read [data and state](data-and-state.md).
+
+When the ViewModel must wait for a user choice from a dialog or bottom sheet, use `ActionAwaitableMixin`
+from the injected factory. Call `awaitAction(payload)` and continue in the same coroutine. The Fragment
+responds with `onSuccess` for a selection or `onCancel` when the user dismisses the dialog without one.
+Guard against repeated taps when they could replace an active request. For example, track the active
+request with a `Job` and cancel it on leaving the screen. Dismiss a manually managed sheet in
+`onDestroyView` when the Fragment owns it.
+
 Preserve accessibility, touch targets, font scaling, insets and long/localized content. Use resources
 for dimensions/styles where shared; do not shrink RadioButton bounds to imitate a screenshot.
 Constrain a control's ripple to its visible shape with an explicit mask and the existing pressed-state

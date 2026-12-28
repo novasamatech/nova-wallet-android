@@ -308,8 +308,11 @@ class AccountDataSourceImpl(
             cryptoType = cryptoType
         )
 
-        metaAccountDao.insertChainAccount(chainAccountLocal)
-        secretStoreV2.putChainAccountSecrets(metaId, accountId, secrets)
+        // Publish the address to observers only once its signing key has been stored.
+        metaAccountDao.runInTransaction {
+            metaAccountDao.insertChainAccount(chainAccountLocal)
+            secretStoreV2.commitChainAccountSecrets(metaId, accountId, secrets)
+        }
     }
 
     override suspend fun hasActiveMetaAccounts(): Boolean {

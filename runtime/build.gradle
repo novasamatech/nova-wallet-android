@@ -15,7 +15,6 @@ android {
 
         buildConfigField "String", "TEST_CHAINS_URL", "\"https://raw.githubusercontent.com/novasamatech/nova-utils/master/tests/chains_for_testBalance.json\""
 
-        buildConfigField "String", "INFURA_API_KEY", readStringSecret("INFURA_API_KEY")
         buildConfigField "String", "DWELLIR_API_KEY", readStringSecret("DWELLIR_API_KEY")
     }
 
@@ -47,6 +46,7 @@ dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar'])
 
     implementation project(":common")
+    implementation project(":infrastructure")
     implementation project(":core-db")
 
     implementation project(":core-api")
@@ -55,6 +55,7 @@ dependencies {
 
     implementation gsonDep
     implementation substrateSdkDep
+    implementation wsDep
 
     implementation kotlinDep
 

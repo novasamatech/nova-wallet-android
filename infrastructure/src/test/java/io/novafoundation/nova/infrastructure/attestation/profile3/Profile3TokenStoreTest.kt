@@ -1,5 +1,7 @@
 package io.novafoundation.nova.infrastructure.attestation.profile3
 
+import io.novafoundation.nova.infrastructure.crypto.AesEncryptionKey
+import io.novafoundation.nova.infrastructure.crypto.AesGcmCipher
 import java.io.File
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -23,12 +25,12 @@ class Profile3TokenStoreTest {
 
     private val secret = keyGenerator.generateKey()
 
-    private val key = object : Profile3TokenEncryptionKey {
+    private val key = object : AesEncryptionKey {
         override fun getOrCreate(): SecretKey = secret
         override fun existing(): SecretKey = secret
     }
 
-    private val cipher = AesGcmProfile3TokenCipher(key)
+    private val cipher = AesGcmCipher(key)
 
     private val random = Profile3TokenRandom { 0.0 }
 

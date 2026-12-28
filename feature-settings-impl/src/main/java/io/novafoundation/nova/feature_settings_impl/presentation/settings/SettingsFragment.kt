@@ -21,6 +21,8 @@ import io.novafoundation.nova.feature_settings_impl.di.SettingsFeatureComponent
 
 class SettingsFragment : BaseFragment<SettingsViewModel, FragmentSettingsBinding>() {
 
+    private var debugMenu: DebugSettingsBottomSheet? = null
+
     override fun createBinding() = FragmentSettingsBinding.inflate(layoutInflater)
 
     override fun applyInsets(rootView: View) {
@@ -31,15 +33,18 @@ class SettingsFragment : BaseFragment<SettingsViewModel, FragmentSettingsBinding
         binder.settingsDebug.isVisible = BuildConfig.DEBUG
         binder.settingsDebug.setOnClickListener {
             if (BuildConfig.DEBUG) {
-                DebugSettingsBottomSheet(
-                    requireContext(),
-                    viewModel.isClaimDebugEnabled(),
-                    viewModel::setClaimDebugEnabled,
-                    viewModel.isClaimButtonDebugEnabled(),
-                    viewModel::setClaimButtonDebugEnabled,
-                    viewModel.nodeLogsDisabled(),
-                    viewModel::setNodeLogsDisabled
-                ).show()
+                if (debugMenu?.isShowing == true) return@setOnClickListener
+                debugMenu = DebugSettingsBottomSheet(
+                    context = requireContext(),
+                    claimEnabled = viewModel.isClaimDebugEnabled(),
+                    onClaimChanged = viewModel::setClaimDebugEnabled,
+                    claimButtonEnabled = viewModel.isClaimButtonDebugEnabled(),
+                    onClaimButtonChanged = viewModel::setClaimButtonDebugEnabled,
+                    nodeLogsDisabled = viewModel.nodeLogsDisabled(),
+                    onNodeLogsChanged = viewModel::setNodeLogsDisabled,
+                    changeNowSimulation = viewModel.changeNowSimulation(),
+                    onChangeNowSimulationChanged = viewModel::setChangeNowSimulation
+                ).also { it.show() }
             }
         }
         binder.accountView.setWholeClickListener { viewModel.accountActionsClicked() }
@@ -162,5 +167,11 @@ class SettingsFragment : BaseFragment<SettingsViewModel, FragmentSettingsBinding
     override fun onPause() {
         super.onPause()
         viewModel.onPause()
+    }
+
+    override fun onDestroyView() {
+        debugMenu?.dismiss()
+        debugMenu = null
+        super.onDestroyView()
     }
 }

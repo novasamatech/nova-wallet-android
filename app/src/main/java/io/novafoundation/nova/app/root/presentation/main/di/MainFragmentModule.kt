@@ -1,5 +1,6 @@
 package io.novafoundation.nova.app.root.presentation.main.di
 
+import io.novafoundation.nova.feature_swap_api.domain.swap.SwapOnChainTracking
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -14,7 +15,6 @@ import io.novafoundation.nova.common.di.viewmodel.ViewModelKey
 import io.novafoundation.nova.common.di.viewmodel.ViewModelModule
 import io.novafoundation.nova.common.utils.sequrity.AutomaticInteractionGate
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
-import io.novafoundation.nova.feature_ahm_api.domain.ChainMigrationDetailsSelectToShowUseCase
 import io.novafoundation.nova.feature_push_notifications.domain.interactor.WelcomePushNotificationsInteractor
 import io.novafoundation.nova.feature_versions_api.domain.UpdateNotificationsInteractor
 
@@ -29,24 +29,24 @@ class MainFragmentModule {
     @IntoMap
     @ViewModelKey(MainViewModel::class)
     fun provideViewModel(
+        swapOnChainTracking: SwapOnChainTracking,
         updateNotificationsInteractor: UpdateNotificationsInteractor,
         automaticInteractionGate: AutomaticInteractionGate,
         welcomePushNotificationsInteractor: WelcomePushNotificationsInteractor,
-        chainMigrationDetailsSelectToShowUseCase: ChainMigrationDetailsSelectToShowUseCase,
         legalConsentRepository: LegalConsentRepository,
         accountRepository: AccountRepository,
         rootRouter: RootRouter,
         analyticsService: AnalyticsService
     ): ViewModel {
         return MainViewModel(
-            updateNotificationsInteractor,
-            automaticInteractionGate,
-            welcomePushNotificationsInteractor,
-            legalConsentRepository,
-            accountRepository,
-            rootRouter,
-            chainMigrationDetailsSelectToShowUseCase,
-            analyticsService
+            swapOnChainTracking = swapOnChainTracking,
+            updateNotificationsInteractor = updateNotificationsInteractor,
+            automaticInteractionGate = automaticInteractionGate,
+            welcomePushNotificationsInteractor = welcomePushNotificationsInteractor,
+            legalConsentRepository = legalConsentRepository,
+            accountRepository = accountRepository,
+            rootRouter = rootRouter,
+            analyticsService = analyticsService,
         )
     }
 

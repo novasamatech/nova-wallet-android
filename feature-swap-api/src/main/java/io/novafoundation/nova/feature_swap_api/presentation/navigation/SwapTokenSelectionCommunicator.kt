@@ -13,7 +13,8 @@ interface SwapTokenSelectionCommunicator : InterScreenCommunicator<SwapTokenSele
         val selectingPay: Boolean,
         val oppositeAsset: AssetPayload?,
         val selectedAsset: AssetPayload?,
-        val metaAccountId: Long
+        val metaAccountId: Long,
+        val swapSessionId: String = requestId
     ) : Parcelable
 
     @Parcelize

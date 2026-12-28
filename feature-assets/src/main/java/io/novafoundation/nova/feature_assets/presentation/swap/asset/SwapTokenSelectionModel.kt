@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_assets.presentation.swap.asset
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapRestrictionKind
 import io.novafoundation.nova.common.utils.images.Icon
 import io.novafoundation.nova.feature_wallet_api.presentation.model.AmountModel
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
@@ -13,9 +14,17 @@ internal data class SwapTokenRow(
     val title: String,
     val network: String,
     val amount: AmountModel?,
+    val needsAccount: Boolean,
     val networkIcon: Icon,
+    val restrictionKind: SwapRestrictionKind,
     val selected: Boolean
 )
+
+internal val SwapTokenRow.isRestricted: Boolean
+    get() = when (restrictionKind) {
+        SwapRestrictionKind.NONE -> false
+        SwapRestrictionKind.REGION -> true
+    }
 
 internal data class SwapNetworkFilter(val chainId: ChainId, val title: String, val icon: Icon, val selected: Boolean)
 

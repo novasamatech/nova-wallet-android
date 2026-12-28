@@ -1,10 +1,14 @@
 package io.novafoundation.nova.feature_wallet_api.domain.interfaces
 
+import java.math.BigInteger
+import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.EvmTransferOutcome
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
 import io.novafoundation.nova.feature_currency_api.domain.model.Currency
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransfer
 import io.novafoundation.nova.feature_wallet_api.domain.model.Asset
+import io.novafoundation.nova.feature_wallet_api.domain.model.PendingEvmSubmission
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import io.novasama.substrate_sdk_android.runtime.AccountId
 import kotlinx.coroutines.flow.Flow
@@ -56,6 +60,19 @@ interface WalletRepository {
         assetTransfer: AssetTransfer,
         fee: SubmissionFee
     )
+
+    suspend fun confirmedEvmNonce(chainId: ChainId, sender: String): BigInteger
+
+    fun observeGiftFunding(chainId: ChainId, recipient: String): Flow<EvmTransferOutcome?>
+
+    fun observeSuccessfulGiftSpend(chainId: ChainId, sender: String): Flow<String?>
+
+    suspend fun pendingEvmSubmission(chainId: ChainId, sender: String): PendingEvmSubmission?
+
+    /** Reads the current tracker result without waiting for a pending or missing transaction. */
+    suspend fun resolvedEvmSubmission(chainId: ChainId, hash: String): EvmTransferOutcome?
+
+    suspend fun awaitEvmSubmission(chainId: ChainId, hash: String): EvmTransferOutcome
 
     suspend fun clearAssets(assetIds: List<FullChainAssetId>)
 

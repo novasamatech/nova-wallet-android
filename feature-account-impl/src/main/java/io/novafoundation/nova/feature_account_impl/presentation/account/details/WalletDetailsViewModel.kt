@@ -12,12 +12,12 @@ import io.novafoundation.nova.feature_account_api.presenatation.account.chain.mo
 import io.novafoundation.nova.feature_account_api.presenatation.actions.ExternalActions
 import io.novafoundation.nova.feature_account_api.presenatation.actions.showAddressActions
 import io.novafoundation.nova.feature_account_api.presenatation.addressActions.AddressActionsMixin
+import io.novafoundation.nova.feature_account_api.presenatation.mixin.addAccountChooser.AddAccountLauncherPresentationFactory
 import io.novafoundation.nova.feature_account_api.presenatation.mixin.importType.ImportTypeChooserMixin
 import io.novafoundation.nova.feature_account_impl.domain.account.details.WalletDetailsInteractor
 import io.novafoundation.nova.feature_account_impl.presentation.AccountRouter
 import io.novafoundation.nova.feature_account_impl.presentation.account.details.mixin.WalletDetailsMixinFactory
 import io.novafoundation.nova.feature_account_impl.presentation.account.details.mixin.WalletDetailsMixinHost
-import io.novafoundation.nova.feature_account_impl.presentation.common.mixin.addAccountChooser.AddAccountLauncherPresentationFactory
 import io.novafoundation.nova.feature_account_impl.presentation.exporting.ExportPayload
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
@@ -42,7 +42,7 @@ class WalletDetailsViewModel(
 
     val addressActionsMixin = addressActionsMixinFactory.create(this)
 
-    val addAccountLauncherMixin = addAccountLauncherPresentationFactory.create(viewModelScope)
+    val addAccountLauncherMixin = addAccountLauncherPresentationFactory.create(viewModelScope, onError = ::showError)
 
     private val detailsHost = WalletDetailsMixinHost(
         externalActions = externalActions,

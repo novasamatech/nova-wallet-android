@@ -2,6 +2,8 @@ package io.novafoundation.nova.common.data.network
 
 class AppLinksProvider(
     val termsUrl: String,
+    val changeNowTermsUrl: String,
+    val changeNowSupportUrl: String,
     val privacyUrl: String,
     val telegram: String,
     val twitter: String,
@@ -27,7 +29,6 @@ class AppLinksProvider(
 
     val ledgerMigrationArticle: String,
 
-    val novaCardWidgetUrl: String,
     val unifiedAddressArticle: String,
     val multisigsWikiUrl: String,
 

@@ -15,7 +15,7 @@ import io.novafoundation.nova.runtime.ext.commissionAsset
 import io.novafoundation.nova.runtime.extrinsic.visitor.extrinsic.api.ExtrinsicVisit
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import io.novafoundation.nova.runtime.multiNetwork.runtime.repository.assetTxFeePaidEvent
-import io.novafoundation.nova.runtime.multiNetwork.runtime.repository.findEvents
+import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.realtime.substrate.assetConversionSwapAmounts
 import io.novafoundation.nova.runtime.multiNetwork.runtime.repository.requireNativeFee
 import io.novasama.substrate_sdk_android.runtime.definitions.types.generics.GenericCall
 import kotlinx.coroutines.CoroutineScope
@@ -44,7 +44,7 @@ class AssetConversionSwapExtractor(
         val assetIn = multiLocationConverter.toChainAsset(path.first()) ?: return null
         val assetOut = multiLocationConverter.toChainAsset(path.last()) ?: return null
 
-        val (amountIn, amountOut) = extrinsicVisit.extractSwapAmounts()
+        val (amountIn, amountOut) = extrinsicVisit.extractSwapAmounts() ?: return null
 
         val sendTo = bindAccountId(callArgs["send_to"])
 
@@ -59,39 +59,14 @@ class AssetConversionSwapExtractor(
         )
     }
 
-    private fun ExtrinsicVisit.extractSwapAmounts(): Pair<Balance, Balance> {
-        // We check for custom fee usage from root extrinsic since `extrinsicVisit` will cut it out when nested calls are present
-        val isCustomFeeTokenUsed = rootExtrinsic.events.assetTxFeePaidEvent() != null
-        val allSwaps = events.findEvents(Modules.ASSET_CONVERSION, "SwapExecuted")
-
-        val swapExecutedEvent = when {
-            !success -> null // we wont be able to extract swap from event
-
-            isCustomFeeTokenUsed -> {
-                // Swaps with custom fee token produce up to free SwapExecuted events, in the following order:
-                // SwapExecuted (Swap custom token fee to native token) - always present
-                // SwapExecuted (Real swap) - always present
-                // SwapExecuted (Refund remaining fee back to custom token)
-                // So we need to take the middle one
-
-                allSwaps.getOrNull(1)
-            }
-
-            else -> {
-                // Only one swap is possible in case
-                allSwaps.firstOrNull()
-            }
+    private fun ExtrinsicVisit.extractSwapAmounts(): Pair<Balance, Balance>? {
+        if (success) {
+            // Nested visits can omit the fee payment from their own event list.
+            return events.assetConversionSwapAmounts(hasAssetFee = rootExtrinsic.events.assetTxFeePaidEvent() != null)
         }
 
         return when {
-            // successful swap, extract from event
-            swapExecutedEvent != null -> {
-                val (_, _, amountIn, amountOut) = swapExecutedEvent.arguments
-
-                bindNumber(amountIn) to bindNumber(amountOut)
-            }
-
-            // failed swap, extract from call args
+            // Failed swap, extract from call args
             call.function.name == "swap_exact_tokens_for_tokens" -> {
                 val amountIn = bindNumber(call.arguments["amount_in"])
                 val amountOutMin = bindNumber(call.arguments["amount_out_min"])

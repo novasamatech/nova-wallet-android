@@ -4,6 +4,7 @@ import android.util.Log
 import io.novafoundation.nova.common.utils.LOG_TAG
 import io.novafoundation.nova.common.utils.share
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
+import io.novafoundation.nova.runtime.multiNetwork.connection.NodeConnectionStrategy.ErrorAction
 import io.novafoundation.nova.runtime.multiNetwork.connection.autobalance.NodeAutobalancer
 import io.novasama.substrate_sdk_android.wsrpc.SocketService
 import io.novasama.substrate_sdk_android.wsrpc.interceptor.WebSocketResponseInterceptor
@@ -11,67 +12,36 @@ import io.novasama.substrate_sdk_android.wsrpc.interceptor.WebSocketResponseInte
 import io.novasama.substrate_sdk_android.wsrpc.networkStateFlow
 import io.novasama.substrate_sdk_android.wsrpc.response.RpcResponse
 import io.novasama.substrate_sdk_android.wsrpc.state.SocketStateMachine.State
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
-import javax.inject.Provider
-
-class ChainConnectionFactory(
-    private val externalRequirementFlow: Flow<ChainConnection.ExternalRequirement>,
-    private val nodeAutobalancer: NodeAutobalancer,
-    private val socketServiceProvider: Provider<SocketService>,
-) {
-
-    suspend fun create(chain: Chain): ChainConnection {
-        val connection = ChainConnection(
-            socketService = socketServiceProvider.get(),
-            externalRequirementFlow = externalRequirementFlow,
-            nodeAutobalancer = nodeAutobalancer,
-            initialChain = chain
-        )
-
-        connection.setup()
-
-        return connection
-    }
-}
-
-private const val INFURA_ERROR_CODE = -32005
-private const val ALCHEMY_ERROR_CODE = 429
-
-private const val BLUST_CAPACITY_ERROR_CODE = -32098
-private const val BLUST_RATE_LIMIT_ERROR_CODE = -32097
-
-private const val ON_FINALITY_RATE_LIMIT_ERROR_CODE = -32029
-
-private val RATE_LIMIT_ERROR_CODES = listOf(
-    INFURA_ERROR_CODE,
-    ALCHEMY_ERROR_CODE,
-    BLUST_CAPACITY_ERROR_CODE,
-    BLUST_RATE_LIMIT_ERROR_CODE,
-    ON_FINALITY_RATE_LIMIT_ERROR_CODE
-)
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 class ChainConnection internal constructor(
     val socketService: SocketService,
     private val externalRequirementFlow: Flow<ExternalRequirement>,
     private val nodeAutobalancer: NodeAutobalancer,
     initialChain: Chain,
-) : CoroutineScope by CoroutineScope(Dispatchers.Default),
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val connectionStrategy: NodeConnectionStrategy = DefaultNodeConnectionStrategy
+) : CoroutineScope by CoroutineScope(dispatcher),
     WebSocketResponseInterceptor {
 
     enum class ExternalRequirement {
@@ -88,44 +58,71 @@ class ChainConnection internal constructor(
         responseRequiresNodeChangeFlow
     ).shareIn(scope = this, started = SharingStarted.Eagerly)
 
+    private val backgroundRequests = MutableStateFlow(0)
+
     private val chain = MutableStateFlow(initialChain)
 
     private val availableNodes = chain.map { it.nodes }
         .distinctUntilChanged()
         .share(SharingStarted.Eagerly)
 
-    val currentUrl = nodeAutobalancer.connectionUrlFlow(
+    private val selectedNode = nodeAutobalancer.connectionUrlFlow(
         chainId = initialChain.id,
         changeConnectionEventFlow = nodeChangeSignal,
         availableNodesFlow = availableNodes,
     ).share(SharingStarted.Eagerly)
 
+    private val activeNode = MutableStateFlow<NodeWithSaturatedUrl?>(null)
+
+    val currentUrl = combine(selectedNode, activeNode) { selected, active -> active ?: selected }
+
     suspend fun setup() {
         socketService.setInterceptor(this)
 
-        observeCurrentNode()
+        val firstNode = selectedNode.first() ?: return
+        socketService.start(firstNode.saturatedUrl, remainPaused = true)
 
-        externalRequirementFlow.onEach {
-            if (it == ExternalRequirement.ALLOWED) {
-                socketService.resume()
-            } else {
-                socketService.pause()
-            }
+        val active = combine(
+            externalRequirementFlow,
+            backgroundRequests
+        ) { requirement, requests ->
+            requirement == ExternalRequirement.ALLOWED || requests > 0
         }
-            .launchIn(this)
+            .distinctUntilChanged()
+
+        observeCurrentNode(active)
     }
 
-    private suspend fun observeCurrentNode() {
-        // Important - this should be awaited first before setting up externalRequirementFlow subscription
-        // Otherwise there might be a race between both of them
-        val firstNodeUrl = currentUrl.first()?.saturatedUrl ?: return
-        socketService.start(firstNodeUrl, remainPaused = true)
+    /** Keeps this chain's socket available until the caller cancels the background request. */
+    suspend fun keepActiveInBackground() {
+        backgroundRequests.update { it + 1 }
+        try {
+            awaitCancellation()
+        } finally {
+            backgroundRequests.update { it - 1 }
+        }
+    }
 
-        currentUrl.mapNotNull { it?.saturatedUrl }
-            .filter { nodeUrl -> actualUrl() != nodeUrl }
-            .onEach { nodeUrl -> socketService.switchUrl(nodeUrl) }
-            .onEach { nodeUrl -> Log.d(this@ChainConnection.LOG_TAG, "Switching node in ${chain.value.name} to $nodeUrl") }
-            .launchIn(this)
+    private fun observeCurrentNode(active: Flow<Boolean>) = launch {
+        active.collectLatest { enabled ->
+            if (!enabled) {
+                activeNode.value = null
+                socketService.pause()
+                return@collectLatest
+            }
+
+            selectedNode.filterNotNull().collectLatest { selected ->
+                connectionStrategy.connectionFlow(chain.value, selected).collect { target ->
+                    val newRoute = target.saturatedUrl != selected.saturatedUrl
+                    val previousUrl = activeNode.value?.saturatedUrl ?: actualUrl()
+                    activeNode.value = target
+                    if (newRoute || previousUrl != target.saturatedUrl) {
+                        socketService.switchUrl(target.saturatedUrl)
+                    }
+                    socketService.resume()
+                }
+            }
+        }
     }
 
     fun updateChain(chain: Chain) {
@@ -157,16 +154,15 @@ class ChainConnection internal constructor(
     private fun State.needsAutobalance() = this is State.WaitingForReconnect && attempt > 1
 
     override fun onRpcResponseReceived(rpcResponse: RpcResponse): ResponseDelivery {
-        val error = rpcResponse.error
-
-        return if (error != null && error.code in RATE_LIMIT_ERROR_CODES) {
-            Log.d(LOG_TAG, "Received rate limit exceeded error code in rpc response. Switching to another node")
-
-            responseRequiresNodeChangeFlow.tryEmit(Unit)
-
-            ResponseDelivery.DROP
-        } else {
-            ResponseDelivery.DELIVER_TO_SENDER
+        val code = rpcResponse.error?.code ?: return ResponseDelivery.DELIVER_TO_SENDER
+        return when (connectionStrategy.onRpcError(code)) {
+            ErrorAction.DELIVER -> ResponseDelivery.DELIVER_TO_SENDER
+            ErrorAction.RETRY_PENDING -> ResponseDelivery.DROP
+            ErrorAction.SWITCH_NODE -> {
+                Log.d(LOG_TAG, "RPC rate limit reached, switching nodes")
+                responseRequiresNodeChangeFlow.tryEmit(Unit)
+                ResponseDelivery.DROP
+            }
         }
     }
 }

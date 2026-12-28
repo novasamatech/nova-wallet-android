@@ -31,7 +31,8 @@ class GiftLocal(
     val chainId: String,
     val assetId: Int,
     val status: Status,
-    val creationDate: Long
+    val creationDate: Long,
+    val expectedFundingAmount: BigInteger? = null
 ) {
     @PrimaryKey(autoGenerate = true)
     var id: Long = 0
@@ -39,6 +40,7 @@ class GiftLocal(
     enum class Status {
         PENDING,
         CLAIMED,
-        RECLAIMED
+        RECLAIMED,
+        AWAITING_FUNDING
     }
 }

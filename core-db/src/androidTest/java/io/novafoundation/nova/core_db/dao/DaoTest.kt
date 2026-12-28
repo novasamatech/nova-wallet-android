@@ -1,5 +1,8 @@
 package io.novafoundation.nova.core_db.dao
 
+import io.novafoundation.nova.core_db.converters.SwapConverters
+import com.google.gson.Gson
+
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -16,7 +19,10 @@ abstract class DaoTest<D : Any>(private val daoFetcher: (AppDatabase) -> D) {
     fun createDb() {
         val context = ApplicationProvider.getApplicationContext<Context>()
 
+        val gson = Gson()
+        val swapConverters = SwapConverters(gson)
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .addTypeConverter(swapConverters)
             .build()
 
         dao =  daoFetcher(db)

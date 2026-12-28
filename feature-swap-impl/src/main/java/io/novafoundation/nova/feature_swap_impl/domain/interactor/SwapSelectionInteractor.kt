@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.domain.interactor
 
+import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.runtime.ext.Geneses
 import io.novafoundation.nova.runtime.multiNetwork.enabledChainById
 import android.util.Log
@@ -45,6 +46,18 @@ class SwapSelectionInteractor @Inject constructor(
             SwapPairConfig.Asset(Chain.Geneses.POLKADOT_ASSET_HUB, 0),
             SwapPairConfig.Asset(Chain.Geneses.POLKADOT_ASSET_HUB, 2)
         ).resolve(chains)
+    }
+
+    // A saved pair or incoming link can refer to a network the current wallet has never used.
+    suspend fun availableSelection(wallet: MetaAccount, selection: Selection): Selection {
+        val chains = chainRegistry.enabledChainById()
+
+        fun Chain.Asset.hasAccount() = chains[chainId]?.let(wallet::hasAccountIn) == true
+
+        return Selection(
+            assetIn = selection.assetIn?.takeIf { it.hasAccount() },
+            assetOut = selection.assetOut?.takeIf { it.hasAccount() }
+        )
     }
 
     suspend fun resolve(asset: FullChainAssetId?): Chain.Asset? {

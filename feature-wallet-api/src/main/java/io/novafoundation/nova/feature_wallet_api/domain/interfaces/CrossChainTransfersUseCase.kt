@@ -1,12 +1,15 @@
 package io.novafoundation.nova.feature_wallet_api.domain.interfaces
 
+import java.io.IOException
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicExecutionResult
 
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
-import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransferBase
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransferDirection
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.types.Balance
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainTransferTracking
+import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.CrossChainTransferArrival
 import io.novafoundation.nova.feature_wallet_api.data.network.crosschain.XcmTransferDryRunOrigin
 import io.novafoundation.nova.feature_wallet_api.domain.model.Asset
 import io.novafoundation.nova.feature_wallet_api.domain.model.CrossChainTransferFee
@@ -51,7 +54,11 @@ interface CrossChainTransfersUseCase {
         cachingScope: CoroutineScope?
     ): CrossChainTransferFee
 
-    suspend fun ExtrinsicService.performTransferOfExactAmount(transfer: AssetTransferBase, computationalScope: CoroutineScope): Result<ExtrinsicSubmission>
+    suspend fun ExtrinsicService.performTransferOfExactAmount(
+        transfer: AssetTransferBase,
+        computationalScope: CoroutineScope,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
+    ): Result<ExtrinsicExecutionResult>
 
     /**
      * @return result of actual received balance on destination
@@ -59,8 +66,17 @@ interface CrossChainTransfersUseCase {
     suspend fun ExtrinsicService.performTransferAndTrackTransfer(
         transfer: AssetTransferBase,
         computationalScope: CoroutineScope,
-        onOriginExecuted: suspend (ExtrinsicExecutionResult) -> Unit = {}
+        onOriginExecuted: suspend (ExtrinsicExecutionResult) -> Unit = {},
+        submissionCallbacks: ExtrinsicSubmissionCallbacks? = null,
+        onTracking: suspend (CrossChainTransferTracking) -> Unit = {},
     ): Result<Balance>
+
+    @Throws(IllegalArgumentException::class, IllegalStateException::class, IOException::class)
+    suspend fun findTransferArrival(
+        transfer: AssetTransferBase,
+        tracking: CrossChainTransferTracking,
+        onTracking: suspend (CrossChainTransferTracking) -> Unit = {},
+    ): CrossChainTransferArrival?
 
     suspend fun maximumExecutionTime(
         assetTransferDirection: AssetTransferDirection,

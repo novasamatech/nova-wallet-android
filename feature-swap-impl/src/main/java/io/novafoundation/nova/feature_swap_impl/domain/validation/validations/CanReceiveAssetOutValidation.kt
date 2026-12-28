@@ -7,7 +7,7 @@ import io.novafoundation.nova.common.validation.valid
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationSystemBuilder
 import io.novafoundation.nova.feature_wallet_api.data.repository.AccountInfoRepository
 import io.novafoundation.nova.feature_wallet_api.domain.model.withAmount
@@ -26,7 +26,7 @@ class CanReceiveAssetOutValidationFactory @Inject constructor(
 ) {
 
     context(SwapValidationSystemBuilder)
-    fun canReceiveAssetOut(validationContext: AssetsValidationContext, metaAccountId: Long? = null) {
+    fun canReceiveAssetOut(validationContext: AssetsValidationContext, metaAccountId: Long) {
         validate(CanReceiveAssetOutValidation(accountInfoRepository, chainRegistry, accountRepository, validationContext, metaAccountId))
     }
 }
@@ -43,17 +43,17 @@ class CanReceiveAssetOutValidation(
     private val chainRegistry: ChainRegistry,
     private val accountRepository: AccountRepository,
     private val assetsValidationContext: AssetsValidationContext,
-    private val metaAccountId: Long? = null,
+    private val metaAccountId: Long,
 ) : SwapValidation {
 
-    override suspend fun validate(value: SwapValidationPayload): ValidationStatus<SwapValidationFailure> {
+    override suspend fun validate(value: SwapPayload): ValidationStatus<SwapValidationFailure> {
         val isAssetOutSufficient = assetsValidationContext.isAssetSufficient(value.amountOut.chainAsset)
         if (isAssetOutSufficient) return valid()
 
         val chainAssetOut = value.amountOut.chainAsset
         val chainOut = chainRegistry.getChain(chainAssetOut.chainId)
 
-        val metaAccount = metaAccountId?.let { accountRepository.getMetaAccount(it) } ?: accountRepository.getSelectedMetaAccount()
+        val metaAccount = accountRepository.getMetaAccount(metaAccountId)
         val recipientAccountId = metaAccount.accountIdIn(chainOut) ?: return valid()
 
         val destinationAccountInfo = accountInfoRepository.getAccountInfo(chainOut.id, recipientAccountId)
@@ -73,7 +73,7 @@ class CanReceiveAssetOutValidation(
     }
 
     private suspend fun swapDecreasesProviders(
-        value: SwapValidationPayload
+        value: SwapPayload
     ): Boolean {
         val assetIn = value.amountIn.chainAsset
         val assetOut = value.amountOut.chainAsset

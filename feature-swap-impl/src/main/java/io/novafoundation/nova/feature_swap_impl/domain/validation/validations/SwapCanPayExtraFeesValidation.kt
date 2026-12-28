@@ -7,7 +7,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.allFeeAssets
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure.InsufficientBalance
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
 import io.novafoundation.nova.runtime.ext.fullId
 
@@ -19,7 +19,7 @@ class SwapCanPayExtraFeesValidation(
     private val assetsValidationContext: AssetsValidationContext
 ) : SwapValidation {
 
-    override suspend fun validate(value: SwapValidationPayload): ValidationStatus<SwapValidationFailure> {
+    override suspend fun validate(value: SwapPayload): ValidationStatus<SwapValidationFailure> {
         val extraFeeAssets = value.fee.firstSegmentFee.allFeeAssets()
             // asset in fee is checked in a separate validation
             .filter { it.fullId != value.amountIn.chainAsset.fullId }

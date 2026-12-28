@@ -6,6 +6,7 @@ import io.novafoundation.nova.common.utils.md5
 import io.novafoundation.nova.common.utils.newLimitedThreadPoolExecutor
 import io.novafoundation.nova.core_db.dao.ChainDao
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.TypesUsage
+import io.novafoundation.nova.runtime.multiNetwork.runtime.types.custom.call.SiRuntimeCallTypeMapping
 import io.novafoundation.nova.runtime.multiNetwork.runtime.types.custom.vote.SiVoteTypeMapping
 import io.novasama.substrate_sdk_android.runtime.RuntimeSnapshot
 import io.novasama.substrate_sdk_android.runtime.definitions.TypeDefinitionParser.parseBaseDefinitions
@@ -163,5 +164,5 @@ class RuntimeFactory(
 
     private fun fromJson(types: String): TypeDefinitionsTree = gson.fromJson(types, TypeDefinitionsTree::class.java)
 
-    private fun allSiTypeMappings() = SiTypeMapping.default() + SiVoteTypeMapping()
+    private fun allSiTypeMappings() = SiTypeMapping.default() + SiVoteTypeMapping() + SiRuntimeCallTypeMapping
 }

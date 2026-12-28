@@ -16,4 +16,10 @@ sealed class AtomicOperationDisplayData {
         val from: ChainAssetIdWithAmount,
         val to: ChainAssetIdWithAmount,
     ) : AtomicOperationDisplayData()
+
+    data class Exchange(
+        val from: ChainAssetIdWithAmount,
+        val to: ChainAssetIdWithAmount,
+        val providerName: String,
+    ) : AtomicOperationDisplayData()
 }

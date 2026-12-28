@@ -1,5 +1,8 @@
 package io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.history.evmErc20
 
+import io.novafoundation.nova.runtime.ext.usesOpStackFees
+import io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.history.OpStackHistoryFees
+import java.math.BigInteger
 import io.novafoundation.nova.feature_currency_api.domain.model.Currency
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.history.realtime.RealtimeHistoryUpdate
 import io.novafoundation.nova.feature_wallet_api.data.repository.CoinPriceRepository
@@ -21,6 +24,7 @@ import kotlin.time.Duration.Companion.seconds
 
 class EvmErc20AssetHistory(
     private val etherscanTransactionsApi: EtherscanTransactionsApi,
+    private val opStackHistoryFees: OpStackHistoryFees,
     coinPriceRepository: CoinPriceRepository
 ) : EvmAssetHistory(coinPriceRepository) {
 
@@ -46,10 +50,11 @@ class EvmErc20AssetHistory(
         )
 
         val priceHistory = getPriceHistory(chainAsset, currency)
+        val fees = opStackHistoryFees.getFees(chain, response.result.associate { it.hash to it.timeStamp })
 
         return response.result.map {
             val coinRate = priceHistory.findNearestCoinRate(it.timeStamp)
-            mapRemoteTransferToOperation(it, chainAsset, accountAddress, coinRate)
+            mapRemoteTransferToOperation(it, chainAsset, accountAddress, coinRate, if (chain.usesOpStackFees) fees[it.hash] else it.feeUsed)
         }
     }
 
@@ -75,7 +80,8 @@ class EvmErc20AssetHistory(
         remote: EtherscanAccountTransfer,
         chainAsset: Chain.Asset,
         accountAddress: String,
-        coinRate: CoinRate?
+        coinRate: CoinRate?,
+        fee: BigInteger?
     ): Operation {
         return Operation(
             id = remote.hash,
@@ -87,7 +93,7 @@ class EvmErc20AssetHistory(
                 fiatAmount = coinRate?.convertPlanks(chainAsset, remote.value),
                 receiver = remote.to,
                 sender = remote.from,
-                fee = remote.feeUsed
+                fee = fee
             ),
             time = remote.timeStamp.seconds.inWholeMilliseconds,
             chainAsset = chainAsset,

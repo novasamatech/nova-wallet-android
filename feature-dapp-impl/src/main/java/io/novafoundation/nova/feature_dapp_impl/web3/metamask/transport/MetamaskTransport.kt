@@ -8,11 +8,11 @@ import io.novafoundation.nova.common.utils.fromJson
 import io.novafoundation.nova.common.utils.fromParsedHierarchy
 import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.MetamaskChain
 import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.MetamaskPersonalSignMessage
-import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.MetamaskTransaction
 import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.MetamaskTypedMessage
 import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.SwitchChainRequest
 import io.novafoundation.nova.feature_dapp_impl.web3.webview.WebViewWeb3JavaScriptInterface
 import io.novafoundation.nova.feature_dapp_impl.web3.webview.WebViewWeb3Transport
+import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.EvmTransactionJson
 import kotlinx.coroutines.CoroutineScope
 
 class MetamaskTransportFactory(
@@ -64,7 +64,7 @@ class MetamaskTransport(
                 MetamaskTransportRequest.SwitchEthereumChain(request.id, gson, responder, switchChainRequest.chainId)
             }
             MetamaskTransportRequest.Identifier.SIGN_TRANSACTION.id -> {
-                val transaction = gson.fromParsedHierarchy<MetamaskTransaction>(request.payload)
+                val transaction = gson.fromParsedHierarchy<EvmTransactionJson>(request.payload).toTransaction()
 
                 MetamaskTransportRequest.SendTransaction(request.id, gson, responder, transaction)
             }

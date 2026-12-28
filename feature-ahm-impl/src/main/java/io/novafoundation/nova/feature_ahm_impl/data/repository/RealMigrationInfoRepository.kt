@@ -23,10 +23,6 @@ class RealMigrationInfoRepository(
         return getConfigsInternal().getOrNull()?.firstOrNull { it.destinationData.chainId == chainId }
     }
 
-    override suspend fun getAllConfigs(): List<ChainMigrationConfig> {
-        return getConfigsInternal().getOrNull() ?: emptyList()
-    }
-
     override suspend fun loadConfigs() {
         getConfigsInternal()
     }

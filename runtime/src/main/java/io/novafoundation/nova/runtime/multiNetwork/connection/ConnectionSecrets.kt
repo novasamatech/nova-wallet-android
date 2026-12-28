@@ -12,7 +12,6 @@ class ConnectionSecrets(private val secretsByName: Map<String, String>) : Map<St
         fun default(): ConnectionSecrets {
             return ConnectionSecrets(
                 mapOf(
-                    "INFURA_API_KEY" to BuildConfig.INFURA_API_KEY,
                     "DWELLIR_API_KEY" to BuildConfig.DWELLIR_API_KEY
                 )
             )

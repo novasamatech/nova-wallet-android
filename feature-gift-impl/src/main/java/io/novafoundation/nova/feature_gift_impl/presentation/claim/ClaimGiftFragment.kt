@@ -1,7 +1,9 @@
 package io.novafoundation.nova.feature_gift_impl.presentation.claim
 
+import io.novafoundation.nova.common.mixin.impl.observeValidations
 import android.animation.Animator
 import android.view.View
+import androidx.core.view.isVisible
 import androidx.core.view.postDelayed
 import coil.ImageLoader
 import io.novafoundation.nova.common.base.BaseFragment
@@ -58,6 +60,7 @@ class ClaimGiftFragment : BaseFragment<ClaimGiftViewModel, FragmentClaimGiftBind
     }
 
     override fun subscribe(viewModel: ClaimGiftViewModel) {
+        observeValidations(viewModel)
         bindSelectWallet(viewModel.selectWalletMixin) { isAvailableToSelect ->
             binder.claimGiftAccount.setSelectable(isAvailableToSelect) {
                 viewModel.selectWalletToClaim()
@@ -71,9 +74,13 @@ class ClaimGiftFragment : BaseFragment<ClaimGiftViewModel, FragmentClaimGiftBind
             binder.claimGiftAnimation.playAnimation()
         }
 
-        viewModel.amountModel.observe {
-            binder.claimGiftTokenIcon.setTokenIcon(it.tokenIcon, imageLoader)
-            binder.claimGiftAmount.text = it.amount
+        viewModel.amountModel.observe { amount ->
+            binder.claimGiftTokenIcon.isVisible = amount != null
+            binder.claimGiftAmount.isVisible = amount != null
+            if (amount != null) {
+                binder.claimGiftTokenIcon.setTokenIcon(amount.tokenIcon, imageLoader)
+                binder.claimGiftAmount.text = amount.amount
+            }
         }
 
         viewModel.giftClaimedEvent.observeEvent {

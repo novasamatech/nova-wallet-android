@@ -1,5 +1,8 @@
 package io.novafoundation.nova.core_db.migrations
 
+import io.novafoundation.nova.core_db.converters.SwapConverters
+import com.google.gson.Gson
+
 import androidx.room.Room
 import androidx.room.migration.Migration
 import androidx.room.testing.MigrationTestHelper
@@ -52,9 +55,12 @@ abstract class BaseMigrationTest {
     ) = runMigrationTest(from, to, *migrations)
 
     private fun getMigratedRoomDatabase(vararg migrations: Migration): AppDatabase {
+        val gson = Gson()
+        val swapConverters = SwapConverters(gson)
         val database: AppDatabase = Room.databaseBuilder(ApplicationProvider.getApplicationContext(),
             AppDatabase::class.java, DB_TEST_NAME)
             .addMigrations(*migrations)
+            .addTypeConverter(swapConverters)
             .build()
 
         migrationHelper.closeWhenFinished(database)

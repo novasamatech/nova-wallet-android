@@ -1,6 +1,5 @@
 package io.novafoundation.nova.feature_ahm_impl.domain
 
-import io.novafoundation.nova.feature_ahm_api.data.repository.ChainMigrationRepository
 import io.novafoundation.nova.feature_ahm_api.data.repository.MigrationInfoRepository
 import io.novafoundation.nova.feature_ahm_api.domain.model.ChainMigrationConfig
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
@@ -10,7 +9,6 @@ import kotlinx.coroutines.flow.Flow
 
 class ChainMigrationDetailsInteractor(
     private val chainRegistry: ChainRegistry,
-    private val chainMigrationRepository: ChainMigrationRepository,
     private val migrationInfoRepository: MigrationInfoRepository
 ) {
 
@@ -24,9 +22,5 @@ class ChainMigrationDetailsInteractor(
 
     suspend fun getChainMigrationConfig(chainId: String): ChainMigrationConfig? {
         return migrationInfoRepository.getConfigByOriginChain(chainId)
-    }
-
-    suspend fun markMigrationInfoAlreadyShown(chainId: String) {
-        chainMigrationRepository.setInfoShownForChain(chainId)
     }
 }

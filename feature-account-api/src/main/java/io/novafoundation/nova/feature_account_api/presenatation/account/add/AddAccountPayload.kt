@@ -10,7 +10,11 @@ sealed class AddAccountPayload : Parcelable {
     object MetaAccount : AddAccountPayload()
 
     @Parcelize
-    class ChainAccount(val chainId: ChainId, val metaId: Long) : AddAccountPayload()
+    class ChainAccount(
+        val chainId: ChainId,
+        val metaId: Long,
+        val returnToCaller: Boolean = false,
+    ) : AddAccountPayload()
 }
 
 val AddAccountPayload.chainIdOrNull

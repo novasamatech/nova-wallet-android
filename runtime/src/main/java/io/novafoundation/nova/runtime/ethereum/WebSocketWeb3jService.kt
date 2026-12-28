@@ -1,5 +1,6 @@
 package io.novafoundation.nova.runtime.ethereum
 
+import io.novasama.substrate_sdk_android.wsrpc.request.DeliveryType
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.reactivex.BackpressureStrategy
 import io.reactivex.Flowable
@@ -43,7 +44,8 @@ class WebSocketWeb3jService(
     override fun <T : Response<*>?> sendAsync(request: Request<*, out Response<*>>, responseType: Class<T>): CompletableFuture<T> {
         val rpcRequest = request.toRpcRequest()
 
-        return socketService.executeRequestAsFuture(rpcRequest).thenApply {
+        val delivery = if (request.method == SEND_RAW_TRANSACTION) DeliveryType.AT_MOST_ONCE else DeliveryType.AT_LEAST_ONCE
+        return socketService.executeRequestAsFuture(rpcRequest, delivery).thenApply {
             if (it.error != null) {
                 throw EvmRpcException(it.error!!.code, it.error!!.message)
             }

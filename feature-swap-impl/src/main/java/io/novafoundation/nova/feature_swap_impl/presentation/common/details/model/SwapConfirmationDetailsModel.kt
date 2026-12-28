@@ -7,7 +7,7 @@ class SwapConfirmationDetailsModel(
     val assets: SwapAssetsView.Model,
     val rate: String,
     val priceDifference: CharSequence?,
-    val slippage: String,
+    val slippage: String?,
     val swapRouteModel: SwapRouteModel?,
-    val estimatedExecutionTime: String,
+    val estimatedExecutionTime: String?,
 )

@@ -19,6 +19,7 @@ import io.novasama.substrate_sdk_android.wsrpc.logging.Logger
 import io.novafoundation.nova.feature_staking_impl.data.bittensor.BittensorPositionRepository
 import io.novafoundation.nova.common.base.errors.SigningCancelledException
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.TransactionOrigin
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService
 import io.novafoundation.nova.feature_account_api.data.extrinsic.FormExtrinsicWithOrigin
 import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.ExtrinsicDispatch
@@ -368,10 +369,12 @@ class BittensorSubmissionExecutorTimeoutTest {
             onUnconfirmed(HASH)
             awaitCancellation()
         }
-        val pending = launch { executeProtected { hash ->
-            assertEquals(HASH, hash)
-            notified.complete(Unit)
-        } }
+        val pending = launch {
+            executeProtected { hash ->
+                assertEquals(HASH, hash)
+                notified.complete(Unit)
+            }
+        }
         notified.await()
 
         verify(positions).invalidate(chain.id, coldKey, METAID)
@@ -487,6 +490,7 @@ class BittensorSubmissionExecutorTimeoutTest {
             chain: Chain,
             origin: TransactionOrigin,
             submissionOptions: ExtrinsicService.SubmissionOptions,
+            submissionCallbacks: ExtrinsicSubmissionCallbacks?,
             formExtrinsic: FormExtrinsicWithOrigin
         ): Result<Flow<ExtrinsicWatchResult<ExtrinsicStatus>>> = runCatching {
             submissions++

@@ -29,4 +29,10 @@ interface GiftsDao {
 
     @Query("UPDATE gifts SET status = :status WHERE id = :id")
     suspend fun setGiftState(id: Long, status: GiftLocal.Status)
+
+    @Query("UPDATE gifts SET status = :updated WHERE id = :id AND status = :expected")
+    suspend fun updateGiftState(id: Long, expected: GiftLocal.Status, updated: GiftLocal.Status): Int
+
+    @Query("DELETE FROM gifts WHERE id = :id AND status = :status")
+    suspend fun deleteGiftWithStatus(id: Long, status: GiftLocal.Status): Int
 }

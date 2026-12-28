@@ -17,25 +17,25 @@ import io.novafoundation.nova.infrastructure.attestation.AttestationKeyPairStore
 import io.novafoundation.nova.infrastructure.attestation.ExactJsonContentTypeInterceptor
 import io.novafoundation.nova.infrastructure.attestation.IntegrityTokenSource
 import io.novafoundation.nova.infrastructure.attestation.RealAttestationKeyPairStore
-import io.novafoundation.nova.infrastructure.attestation.profile3.AesGcmProfile3TokenCipher
 import io.novafoundation.nova.infrastructure.attestation.profile3.AndroidProfile3TokenClock
-import io.novafoundation.nova.infrastructure.attestation.profile3.AndroidProfile3TokenEncryptionKey
 import io.novafoundation.nova.infrastructure.attestation.profile3.EncryptedProfile3TokenStore
 import io.novafoundation.nova.infrastructure.attestation.profile3.PreferencesProfile3IdentityStore
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3AccessTokenProvider
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3Api
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3IdentityStore
+import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3Authenticator
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3Interceptor
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3NetworkAdmission
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3RegistrationService
-import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3TokenCipher
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3TokenClock
-import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3TokenEncryptionKey
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3TokenRandom
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3TokenRecordFactory
 import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3TokenStore
 import io.novafoundation.nova.infrastructure.attestation.profile3.RealProfile3AccessTokenProvider
 import io.novafoundation.nova.infrastructure.attestation.profile3.SecureProfile3TokenRandom
+import io.novafoundation.nova.infrastructure.crypto.AesEncryptionKey
+import io.novafoundation.nova.infrastructure.crypto.AesGcmCipher
+import io.novafoundation.nova.infrastructure.crypto.AndroidKeystoreAesKey
 import com.google.gson.Gson
 import java.io.File
 import java.security.SecureRandom
@@ -111,11 +111,13 @@ class AttestationModule {
 
     @Provides
     @ApplicationScope
-    fun provideProfile3EncryptionKey(): Profile3TokenEncryptionKey = AndroidProfile3TokenEncryptionKey()
+    @Profile3
+    fun provideProfile3EncryptionKey(): AesEncryptionKey = AndroidKeystoreAesKey("nova.attestation.profile3.token-encryption.v1")
 
     @Provides
     @ApplicationScope
-    fun provideProfile3Cipher(key: Profile3TokenEncryptionKey): Profile3TokenCipher = AesGcmProfile3TokenCipher(key)
+    @Profile3
+    fun provideProfile3Cipher(@Profile3 key: AesEncryptionKey): AesGcmCipher = AesGcmCipher(key)
 
     @Provides
     @ApplicationScope
@@ -126,9 +128,9 @@ class AttestationModule {
     @ApplicationScope
     fun provideProfile3TokenStore(
         @Profile3 directory: File,
-        cipher: Profile3TokenCipher,
+        @Profile3 cipher: AesGcmCipher,
         clock: Profile3TokenClock
-    ): Profile3TokenStore = EncryptedProfile3TokenStore(directory, cipher, clock)
+    ): Profile3TokenStore = EncryptedProfile3TokenStore(directory = directory, cipher = cipher, clock = clock)
 
     @Provides
     @ApplicationScope
@@ -190,8 +192,13 @@ class AttestationModule {
 
     @Provides
     @ApplicationScope
-    fun provideProfile3Interceptor(provider: Profile3AccessTokenProvider, gson: Gson): Profile3Interceptor =
-        Profile3Interceptor(provider, gson)
+    fun provideProfile3Authenticator(provider: Profile3AccessTokenProvider, gson: Gson): Profile3Authenticator =
+        Profile3Authenticator(provider = provider, gson = gson)
+
+    @Provides
+    @ApplicationScope
+    fun provideProfile3Interceptor(authenticator: Profile3Authenticator): Profile3Interceptor =
+        Profile3Interceptor(authenticator)
 
     @Provides
     @ApplicationScope

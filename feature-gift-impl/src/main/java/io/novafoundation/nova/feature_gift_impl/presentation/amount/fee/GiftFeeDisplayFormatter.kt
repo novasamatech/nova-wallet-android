@@ -18,7 +18,7 @@ class GiftFeeDisplayFormatter(
         context: FeeFormatter.Context
     ): GiftFeeDisplay {
         val networkFee = amountFormatter.formatAmountToAmountModel(
-            amountInPlanks = fee.createGiftFee.amount,
+            amountInPlanks = fee.createGiftFee.displayAmount,
             token = context.token(fee.asset),
             AmountConfig(includeZeroFiat = configuration.showZeroFiat)
         ).toFeeDisplay()

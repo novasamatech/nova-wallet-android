@@ -11,7 +11,6 @@ import io.novafoundation.nova.feature_dapp_impl.domain.browser.metamask.Metamask
 import io.novafoundation.nova.feature_dapp_impl.web3.accept
 import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.MetamaskChain
 import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.MetamaskPersonalSignMessage
-import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.MetamaskTransaction
 import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.MetamaskTypedMessage
 import io.novafoundation.nova.feature_dapp_impl.web3.metamask.model.chainIdInt
 import io.novafoundation.nova.feature_dapp_impl.web3.metamask.transport.MetamaskError
@@ -29,7 +28,6 @@ import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.Ev
 import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.EvmChainSource.UnknownChainOptions
 import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.EvmPersonalSignMessage
 import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.EvmSignPayload
-import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.EvmTransaction
 import io.novafoundation.nova.feature_external_sign_api.model.signPayload.evm.EvmTypedMessage
 import io.novasama.substrate_sdk_android.extensions.asEthereumAddress
 import io.novasama.substrate_sdk_android.extensions.toAccountId
@@ -149,7 +147,7 @@ class DefaultMetamaskState(
         val hostApiConfirmRequest = ExternalSignRequest.Evm(
             id = request.id,
             payload = EvmSignPayload.ConfirmTx(
-                transaction = mapMetamaskTransactionToEvm(request.transaction),
+                transaction = request.transaction,
                 chainSource = EvmChainSource(
                     evmChainId = chain.chainIdInt(),
                     unknownChainOptions = UnknownChainOptions.WithFallBack(mapMetamaskChainToEvmChain(chain))
@@ -267,20 +265,6 @@ class DefaultMetamaskState(
                 },
                 rpcUrl = rpcUrls.first(),
                 iconUrl = iconUrls?.firstOrNull()
-            )
-        }
-    }
-
-    private fun mapMetamaskTransactionToEvm(metamaskTransaction: MetamaskTransaction): EvmTransaction {
-        return with(metamaskTransaction) {
-            EvmTransaction.Struct(
-                gas = gas,
-                gasPrice = gasPrice,
-                from = from,
-                to = to,
-                data = data,
-                value = value,
-                nonce = nonce
             )
         }
     }

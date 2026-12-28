@@ -14,9 +14,10 @@ fun SwapQuote.includesNovaFee(): Boolean {
 }
 
 fun SwapQuote.swapRateDescriptionMode(): SwapRateDescriptionMode {
-    return if (includesNovaFee()) {
-        SwapRateDescriptionMode.IncludesFee(NovaSwapCommission.FEE_PERCENT_DISPLAY)
-    } else {
-        SwapRateDescriptionMode.Default
+    val novaFeePercentDisplay = NovaSwapCommission.FEE_PERCENT_DISPLAY.takeIf { includesNovaFee() }
+    return when {
+        hasExternalStep -> SwapRateDescriptionMode.Floating(novaFeePercentDisplay)
+        novaFeePercentDisplay != null -> SwapRateDescriptionMode.IncludesFee(novaFeePercentDisplay)
+        else -> SwapRateDescriptionMode.Default
     }
 }

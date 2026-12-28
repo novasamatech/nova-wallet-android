@@ -6,14 +6,17 @@ import android.view.View
 import android.widget.EditText
 import androidx.activity.OnBackPressedCallback
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import io.novafoundation.nova.common.utils.bindTo
 import io.novafoundation.nova.common.utils.showToast
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 interface BaseFragmentMixin<T : BaseViewModel> : BaseScreenMixin<T> {
 
@@ -38,6 +41,19 @@ interface BaseFragmentMixin<T : BaseViewModel> : BaseScreenMixin<T> {
     fun <V> Flow<V>.observe(collector: suspend (V) -> Unit) {
         fragment.lifecycleScope.launchWhenResumed {
             collect(collector)
+        }
+    }
+
+    /**
+     * Collects while the view is RESUMED, cancels on pause and starts a new collection on resume.
+     * Register once in subscribe; destroying the view removes the observation.
+     */
+    fun <V> Flow<V>.observeAndResume(collector: suspend (V) -> Unit) {
+        val owner = fragment.viewLifecycleOwner
+        owner.lifecycleScope.launch {
+            owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                collect(collector)
+            }
         }
     }
 

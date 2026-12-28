@@ -35,9 +35,33 @@
             tools:text="$0.56" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/swapFeeContent"
+    <ProgressBar
+        android:id="@+id/swapFeeProgress"
+        style="@style/Widget.Nova.ProgressBar.Indeterminate"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal" />
+
+    <TextView
+        android:id="@+id/swapFeeMissing"
+        style="@style/TextAppearance.NovaFoundation.Regular.Body"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical" />
+        android:gravity="center"
+        android:paddingVertical="16dp"
+        android:text="@string/swap_history_order_missing"
+        android:visibility="gone" />
+
+    <androidx.core.widget.NestedScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:clipToPadding="false"
+        android:paddingBottom="16dp">
+
+        <LinearLayout
+            android:id="@+id/swapFeeContent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </androidx.core.widget.NestedScrollView>
 </LinearLayout>

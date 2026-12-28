@@ -8,7 +8,6 @@ import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.Event
 import io.novafoundation.nova.common.utils.flowOf
 import io.novafoundation.nova.common.utils.formatting.format
-import io.novafoundation.nova.common.utils.launchUnit
 import io.novafoundation.nova.feature_ahm_api.domain.model.ChainMigrationConfig
 import io.novafoundation.nova.feature_ahm_api.presentation.getChainMigrationDateFormat
 import io.novafoundation.nova.feature_ahm_impl.R
@@ -94,8 +93,7 @@ class ChainMigrationDetailsViewModel(
         }
     }
 
-    fun okButtonClicked() = launchUnit {
-        interactor.markMigrationInfoAlreadyShown(payload.chainId)
+    fun okButtonClicked() {
         router.back()
     }
 

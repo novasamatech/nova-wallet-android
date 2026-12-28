@@ -227,10 +227,6 @@ class BalanceListFragment :
         viewModel.buySellClicked()
     }
 
-    override fun novaCardClick() {
-        viewModel.novaCardClicked()
-    }
-
     override fun pendingOperationsClicked() {
         viewModel.pendingOperationsClicked()
     }

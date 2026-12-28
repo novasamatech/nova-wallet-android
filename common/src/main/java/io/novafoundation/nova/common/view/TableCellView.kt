@@ -127,7 +127,9 @@ open class TableCellView @JvmOverloads constructor(
 
     fun setOnValueClickListener(onClick: View.OnClickListener?) {
         valuePrimary.setOnClickListener(onClick)
+        valuePrimary.isClickable = onClick != null
         valueSecondary.setOnClickListener(onClick)
+        valueSecondary.isClickable = onClick != null
     }
 
     fun loadImage(

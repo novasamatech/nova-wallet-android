@@ -42,8 +42,6 @@ class AssetsHeaderAdapter(private val handler: Handler) : RecyclerView.Adapter<A
 
         fun giftClicked()
 
-        fun novaCardClick()
-
         fun pendingOperationsClicked()
 
         fun watchOnlyLearnMore()
@@ -184,7 +182,6 @@ class AssetsHeaderHolder(
             balanceListTotalBalance.onReceiveClick { handler.receiveClicked() }
             balanceListTotalBalance.onBuyClick { handler.buySellClicked() }
             balanceListTotalBalance.onGiftClick { handler.giftClicked() }
-            balanceListNovaCard.setOnClickListener { handler.novaCardClick() }
             balanceListPendingOperations.setOnClickListener { handler.pendingOperationsClicked() }
 
             balanceListTotalBalance.onSwapClick { handler.swapClicked() }

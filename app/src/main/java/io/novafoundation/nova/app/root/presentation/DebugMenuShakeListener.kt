@@ -60,13 +60,15 @@ class DebugMenuShakeListener @Inject constructor(private val settings: DebugSett
         if (++peaks < REQUIRED_PEAKS) return
         peaks = 0
         menu = DebugSettingsBottomSheet(
-            host,
-            settings.bittensorClaimEnabled(),
-            settings::setBittensorClaimEnabled,
-            settings.bittensorClaimButtonEnabled(),
-            settings::setBittensorClaimButtonEnabled,
-            settings.nodeLogsDisabled(),
-            settings::setNodeLogsDisabled
+            context = host,
+            claimEnabled = settings.bittensorClaimEnabled(),
+            onClaimChanged = settings::setBittensorClaimEnabled,
+            claimButtonEnabled = settings.bittensorClaimButtonEnabled(),
+            onClaimButtonChanged = settings::setBittensorClaimButtonEnabled,
+            nodeLogsDisabled = settings.nodeLogsDisabled(),
+            onNodeLogsChanged = settings::setNodeLogsDisabled,
+            changeNowSimulation = settings.changeNowSimulation(),
+            onChangeNowSimulationChanged = settings::setChangeNowSimulation
         ).also { it.show() }
     }
 

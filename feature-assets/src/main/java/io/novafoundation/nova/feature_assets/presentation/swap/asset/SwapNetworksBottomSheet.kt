@@ -17,20 +17,20 @@ import io.novafoundation.nova.common.view.bottomSheet.BaseBottomSheet
 import io.novafoundation.nova.common.view.shape.getTopRoundedCornerDrawable
 import io.novafoundation.nova.feature_assets.R
 import io.novafoundation.nova.feature_assets.databinding.BottomSheetSwapNetworksBinding
-import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 
 internal class SwapNetworksBottomSheet(
     context: Context,
     imageLoader: ImageLoader,
     networks: List<SwapNetworkFilter>,
-    private val onDone: (Set<ChainId>) -> Unit
+    private val onDone: (SwapNetworkSelectionState.Changes) -> Unit
 ) : BaseBottomSheet<BottomSheetSwapNetworksBinding>(context) {
 
     override val binder = BottomSheetSwapNetworksBinding.inflate(LayoutInflater.from(context))
-    private var networks = networks
-    private var selected = networks.filter { it.selected }.map { it.chainId }.toSet()
+
+    private val selection = SwapNetworkSelectionState(networks)
+
     private val adapter = SwapNetworkFilterAdapter(imageLoader) { network ->
-        selected = if (network.chainId in selected) selected - network.chainId else selected + network.chainId
+        selection.toggle(network.chainId)
         render()
     }
 
@@ -42,7 +42,7 @@ internal class SwapNetworksBottomSheet(
         binder.swapNetworksList.adapter = adapter
         binder.swapNetworksList.itemAnimator = null
         binder.swapNetworksDone.setOnClickListener {
-            onDone(selected.intersect(networks.map { it.chainId }.toSet()))
+            onDone(selection.changes)
             dismiss()
         }
         ViewCompat.setOnApplyWindowInsetsListener(binder.root) { _, insets ->
@@ -67,11 +67,11 @@ internal class SwapNetworksBottomSheet(
     }
 
     fun setNetworks(networks: List<SwapNetworkFilter>) {
-        this.networks = networks
+        selection.updateNetworks(networks)
         render()
     }
 
     private fun render() {
-        adapter.submitList(networks.map { it.copy(selected = it.chainId in selected) })
+        adapter.submitList(selection.items)
     }
 }

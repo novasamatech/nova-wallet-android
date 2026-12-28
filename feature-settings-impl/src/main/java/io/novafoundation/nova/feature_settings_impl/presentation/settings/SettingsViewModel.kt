@@ -4,6 +4,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import io.novafoundation.nova.common.base.BaseViewModel
 import io.novafoundation.nova.common.data.network.AppLinksProvider
+import io.novafoundation.nova.common.data.storage.ChangeNowSimulation
 import io.novafoundation.nova.common.domain.usecase.MaskingModeUseCase
 import io.novafoundation.nova.common.mixin.actionAwaitable.ActionAwaitableMixin
 import io.novafoundation.nova.common.mixin.actionAwaitable.ConfirmationDialogInfo
@@ -129,6 +130,10 @@ class SettingsViewModel(
     fun setClaimButtonDebugEnabled(enabled: Boolean) = debugSettings.setBittensorClaimButtonEnabled(enabled)
 
     fun setClaimDebugEnabled(enabled: Boolean) = debugSettings.setBittensorClaimEnabled(enabled)
+
+    fun changeNowSimulation() = debugSettings.changeNowSimulation()
+
+    fun setChangeNowSimulation(scenario: ChangeNowSimulation) = debugSettings.setChangeNowSimulation(scenario)
 
     fun walletsClicked() {
         router.openWallets()

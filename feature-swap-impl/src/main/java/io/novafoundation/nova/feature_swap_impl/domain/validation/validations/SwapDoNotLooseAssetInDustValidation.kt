@@ -7,7 +7,7 @@ import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapDustCheckF
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidation
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure
 import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationFailure.TooSmallRemainingBalance
-import io.novafoundation.nova.feature_swap_impl.domain.validation.SwapValidationPayload
+import io.novafoundation.nova.feature_swap_impl.domain.swap.SwapPayload
 import io.novafoundation.nova.feature_wallet_api.domain.validation.context.AssetsValidationContext
 import io.novafoundation.nova.feature_wallet_api.domain.validation.context.getExistentialDeposit
 import io.novasama.substrate_sdk_android.hash.isPositive
@@ -16,7 +16,7 @@ class SwapDoNotLooseAssetInDustValidation(
     private val assetsValidationContext: AssetsValidationContext,
 ) : SwapValidation {
 
-    override suspend fun validate(value: SwapValidationPayload): ValidationStatus<SwapValidationFailure> {
+    override suspend fun validate(value: SwapPayload): ValidationStatus<SwapValidationFailure> {
         val chainAssetIn = value.amountIn.chainAsset
 
         val balanceCountedTowardsEd = assetsValidationContext.getAsset(chainAssetIn).balanceCountedTowardsEDInPlanks

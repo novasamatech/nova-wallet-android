@@ -6,8 +6,6 @@ interface MigrationInfoRepository {
 
     suspend fun getConfigByOriginChain(chainId: String): ChainMigrationConfig?
 
-    suspend fun getAllConfigs(): List<ChainMigrationConfig>
-
     suspend fun loadConfigs()
 
     suspend fun getConfigByDestinationChain(chainId: String): ChainMigrationConfig?

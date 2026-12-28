@@ -5,5 +5,5 @@ import java.math.BigDecimal
 
 interface SwapRateFormatter {
 
-    fun format(rate: BigDecimal, assetIn: Chain.Asset, assetOut: Chain.Asset): String
+    fun format(rate: BigDecimal, assetIn: Chain.Asset, assetOut: Chain.Asset, isEstimate: Boolean = true): String
 }

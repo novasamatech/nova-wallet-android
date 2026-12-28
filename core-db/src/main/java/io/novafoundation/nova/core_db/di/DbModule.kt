@@ -2,6 +2,7 @@ package io.novafoundation.nova.core_db.di
 
 import io.novafoundation.nova.core_db.dao.ResponseCacheDao
 
+import io.novafoundation.nova.core_db.converters.SwapConverters
 import android.content.Context
 import dagger.Module
 import dagger.Provides
@@ -32,6 +33,8 @@ import io.novafoundation.nova.core_db.dao.MultisigOperationsDao
 import io.novafoundation.nova.core_db.dao.NftDao
 import io.novafoundation.nova.core_db.dao.NodeDao
 import io.novafoundation.nova.core_db.dao.OperationDao
+import io.novafoundation.nova.core_db.dao.SwapDao
+import io.novafoundation.nova.core_db.dao.ExchangerAOrderDao
 import io.novafoundation.nova.core_db.dao.PhishingAddressDao
 import io.novafoundation.nova.core_db.dao.PhishingSitesDao
 import io.novafoundation.nova.core_db.dao.StakingDashboardDao
@@ -52,9 +55,10 @@ class DbModule {
     @Provides
     @ApplicationScope
     fun provideAppDatabase(
-        context: Context
+        context: Context,
+        swapConverters: SwapConverters,
     ): AppDatabase {
-        return AppDatabase.get(context)
+        return AppDatabase.get(context, swapConverters)
     }
 
     @Provides
@@ -92,6 +96,14 @@ class DbModule {
     fun provideOperationHistoryDao(appDatabase: AppDatabase): OperationDao {
         return appDatabase.operationDao()
     }
+
+    @Provides
+    @ApplicationScope
+    fun provideExchangerAOrderDao(appDatabase: AppDatabase): ExchangerAOrderDao = appDatabase.exchangerAOrderDao()
+
+    @Provides
+    @ApplicationScope
+    fun provideSwapDao(appDatabase: AppDatabase): SwapDao = appDatabase.swapDao()
 
     @Provides
     @ApplicationScope

@@ -15,7 +15,7 @@ interface GasPriceProviderFactory {
     /**
      * Creates gas provider for arbitrary EVM chain given instance of [Web3j]
      */
-    suspend fun create(web3j: Web3j): GasPriceProvider
+    suspend fun create(web3j: Web3j, forceLegacy: Boolean = false): GasPriceProvider
 }
 
 class RealGasPriceProviderFactory(
@@ -24,14 +24,13 @@ class RealGasPriceProviderFactory(
 
     override suspend fun createKnown(chainId: ChainId): GasPriceProvider {
         val api = chainRegistry.getCallEthereumApiOrThrow(chainId)
+        val chain = chainRegistry.getChain(chainId)
 
-        return create(api)
+        return create(api, forceLegacy = chain.forcesLegacyEvmTransactions)
     }
 
-    override suspend fun create(web3j: Web3j): GasPriceProvider {
-        return CompoundGasPriceProvider(
-            MaxPriorityFeeGasProvider(web3j),
-            LegacyGasPriceProvider(web3j)
-        )
+    override suspend fun create(web3j: Web3j, forceLegacy: Boolean): GasPriceProvider {
+        val legacyProvider = LegacyGasPriceProvider(web3j)
+        return if (forceLegacy) legacyProvider else AutomaticGasPriceProvider(web3j, legacyProvider)
     }
 }

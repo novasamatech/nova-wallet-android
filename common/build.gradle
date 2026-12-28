@@ -7,6 +7,8 @@ android {
         buildConfigField "String", "WEBSITE_URL", "\"https://novawallet.io\""
         buildConfigField "String", "PRIVACY_URL", "\"https://novawallet.io/privacy\""
         buildConfigField "String", "TERMS_URL", "\"https://novawallet.io/terms\""
+        buildConfigField "String", "CHANGE_NOW_TERMS_URL", "\"https://changenow.io/terms-of-use/changenow-terms\""
+        buildConfigField "String", "CHANGE_NOW_SUPPORT_URL", "\"https://support.changenow.io/hc/en-us/requests/new\""
         buildConfigField "String", "GITHUB_URL", "\"https://github.com/novasamatech\""
         buildConfigField "String", "TELEGRAM_URL", "\"https://t.me/novawallet\""
         buildConfigField "String", "TWITTER_URL", "\"https://twitter.com/novawalletapp\""
@@ -34,8 +36,6 @@ android {
         buildConfigField "String", "LEDGER_CONNECTION_GUIDE", "\"https://docs.novawallet.io/nova-wallet-wiki/wallet-management/hardware-wallets/ledger-devices\""
 
         buildConfigField "String", "APP_UPDATE_SOURCE_LINK", "\"https://play.google.com/store/apps/details?id=io.novafoundation.nova.market\""
-
-        buildConfigField "String", "NOVA_CARD_WIDGET_URL", "\"https://exchange.mercuryo.io\""
 
         buildConfigField "String", "ASSET_COLORED_ICON_URL", "\"https://raw.githubusercontent.com/novasamatech/nova-utils/master/icons/tokens/colored\""
         buildConfigField "String", "ASSET_WHITE_ICON_URL", "\"https://raw.githubusercontent.com/novasamatech/nova-utils/master/icons/tokens/white/v1\""
@@ -109,7 +109,7 @@ dependencies {
 
     implementation coroutinesDep
     api liveDataKtxDep
-    implementation lifeCycleKtxDep
+    implementation "androidx.lifecycle:lifecycle-runtime-ktx:2.4.1"
 
     implementation viewModelKtxDep
 

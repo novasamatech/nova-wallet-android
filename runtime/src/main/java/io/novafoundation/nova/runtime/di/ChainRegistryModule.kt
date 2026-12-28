@@ -11,6 +11,11 @@ import io.novafoundation.nova.common.di.scope.ApplicationScope
 import io.novafoundation.nova.common.interfaces.FileProvider
 import io.novafoundation.nova.core_db.dao.ChainAssetDao
 import io.novafoundation.nova.core_db.dao.ChainDao
+import io.novafoundation.nova.infrastructure.InfrastructureUrls
+import io.novafoundation.nova.infrastructure.attestation.profile3.Profile3Authenticator
+import io.novafoundation.nova.runtime.ethereum.EvmRpcProxy
+import io.novafoundation.nova.runtime.ethereum.EvmRpcWebSocketFactory
+import io.novafoundation.nova.common.data.network.rpc.SocketServiceFactory
 import io.novafoundation.nova.runtime.ethereum.Web3ApiFactory
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
 import io.novafoundation.nova.runtime.multiNetwork.asset.EvmAssetsSyncService
@@ -165,24 +170,28 @@ class ChainRegistryModule {
         socketProvider: Provider<SocketService>,
         bulkRetriever: BulkRetriever,
         connectionSecrets: ConnectionSecrets,
-        web3ApiFactory: Web3ApiFactory
+        web3ApiFactory: Web3ApiFactory,
+        proxySocketFactoryProvider: Provider<EvmRpcWebSocketFactory>
     ) = NodeHealthStateTesterFactory(
-        socketProvider,
-        connectionSecrets,
-        bulkRetriever,
-        web3ApiFactory
+        socketServiceProvider = socketProvider,
+        connectionSecrets = connectionSecrets,
+        bulkRetriever = bulkRetriever,
+        web3ApiFactory = web3ApiFactory,
+        proxySocketFactoryProvider = proxySocketFactoryProvider
     )
 
     @Provides
     @ApplicationScope
     fun provideChainConnectionFactory(
-        socketProvider: Provider<SocketService>,
+        socketServiceFactory: SocketServiceFactory,
+        proxySocketFactoryProvider: Provider<EvmRpcWebSocketFactory>,
         externalRequirementsFlow: MutableStateFlow<ChainConnection.ExternalRequirement>,
         nodeAutobalancer: NodeAutobalancer,
     ) = ChainConnectionFactory(
-        externalRequirementsFlow,
-        nodeAutobalancer,
-        socketProvider,
+        externalRequirementFlow = externalRequirementsFlow,
+        nodeAutobalancer = nodeAutobalancer,
+        socketServiceFactory = socketServiceFactory,
+        proxySocketFactoryProvider = proxySocketFactoryProvider
     )
 
     @Provides
@@ -198,9 +207,16 @@ class ChainRegistryModule {
 
     @Provides
     @ApplicationScope
+    fun provideEvmRpcProxy(infrastructureUrls: InfrastructureUrls, profile3Authenticator: Profile3Authenticator): EvmRpcProxy {
+        return EvmRpcProxy(infrastructureUrls = infrastructureUrls, profile3Authenticator = profile3Authenticator)
+    }
+
+    @Provides
+    @ApplicationScope
     fun provideWeb3ApiFactory(
         strategyProvider: NodeSelectionStrategyProvider,
         loggingInterceptor: DebugHttpLoggingInterceptor,
+        evmRpcProxy: EvmRpcProxy,
     ): Web3ApiFactory {
         val builder = HttpService.getOkHttpClientBuilder()
         builder.interceptors().clear() // getOkHttpClientBuilder() adds logging interceptor which doesn't log into LogCat
@@ -211,7 +227,7 @@ class ChainRegistryModule {
 
         val okHttpClient = builder.build()
 
-        return Web3ApiFactory(strategyProvider = strategyProvider, httpClient = okHttpClient)
+        return Web3ApiFactory(strategyProvider = strategyProvider, httpClient = okHttpClient, evmRpcProxy = evmRpcProxy)
     }
 
     @Provides
@@ -234,7 +250,8 @@ class ChainRegistryModule {
         baseTypeSynchronizer: BaseTypeSynchronizer,
         runtimeSyncService: RuntimeSyncService,
         web3ApiPool: Web3ApiPool,
-        gson: Gson
+        gson: Gson,
+        evmRpcProxy: EvmRpcProxy
     ) = ChainRegistry(
         runtimeProviderPool,
         chainConnectionPool,
@@ -245,6 +262,7 @@ class ChainRegistryModule {
         baseTypeSynchronizer,
         runtimeSyncService,
         web3ApiPool,
-        gson
+        gson,
+        evmRpcProxy
     )
 }

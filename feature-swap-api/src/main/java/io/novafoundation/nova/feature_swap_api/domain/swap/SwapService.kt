@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_api.domain.swap
 
+import io.novafoundation.nova.common.view.input.DecimalInputConstraints
 import io.novafoundation.nova.feature_swap_api.domain.model.AtomicSwapOperation
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapRouteEdgeId
@@ -7,6 +8,7 @@ import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
 import io.novafoundation.nova.feature_swap_api.domain.model.ReQuoteTrigger
 import io.novafoundation.nova.feature_swap_api.domain.model.SlippageConfig
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionObserver
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFeeArgs
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapProgress
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapQuote
@@ -17,6 +19,21 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.ChainId
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.FullChainAssetId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+
+enum class SwapAssetRole { PAY, RECEIVE, EITHER }
+
+class SwapRegionUnavailableException : Exception()
+
+data class SwapAmountInputConstraints(
+    val pay: DecimalInputConstraints = DecimalInputConstraints.Unlimited,
+    val receive: DecimalInputConstraints = DecimalInputConstraints.Unlimited,
+)
+
+class SwapSelectionAvailability(
+    val available: Set<FullChainAssetId>,
+    val compatible: Set<FullChainAssetId>,
+    val regionRestricted: Set<FullChainAssetId>
+)
 
 interface SwapService {
 
@@ -31,7 +48,15 @@ interface SwapService {
 
     suspend fun sync(coroutineScope: CoroutineScope)
 
-    suspend fun assetsAvailableForSwap(computationScope: CoroutineScope): Flow<Set<FullChainAssetId>>
+    suspend fun assetsAvailableForSwap(computationScope: CoroutineScope, role: SwapAssetRole = SwapAssetRole.EITHER): Flow<Set<FullChainAssetId>>
+
+    suspend fun isSelectionCompatible(
+        selected: FullChainAssetId,
+        opposite: FullChainAssetId,
+        selectingPay: Boolean,
+        metaAccountId: Long,
+        scope: CoroutineScope
+    ): Boolean
 
     suspend fun availableSwapDirectionsFor(
         asset: Chain.Asset,
@@ -39,12 +64,14 @@ interface SwapService {
         metaAccountId: Long? = null
     ): Flow<Set<FullChainAssetId>>
 
-    suspend fun availableAssetsForSelection(
-        oppositeAsset: FullChainAssetId,
+    fun amountInputConstraints(pay: Chain.Asset?, receive: Chain.Asset?, scope: CoroutineScope): Flow<SwapAmountInputConstraints>
+
+    suspend fun selectionAvailability(
+        oppositeAsset: FullChainAssetId?,
         selectingPay: Boolean,
         metaAccountId: Long,
         computationScope: CoroutineScope
-    ): Flow<Set<FullChainAssetId>>
+    ): Flow<SwapSelectionAvailability>
 
     suspend fun hasAvailableSwapDirections(asset: Chain.Asset, computationScope: CoroutineScope): Flow<Boolean>
 
@@ -55,9 +82,9 @@ interface SwapService {
 
     suspend fun estimateFee(executeArgs: SwapFeeArgs): SwapFee
 
-    suspend fun swap(calculatedFee: SwapFee): Flow<SwapProgress>
+    suspend fun swap(calculatedFee: SwapFee, observer: SwapExecutionObserver): Flow<SwapProgress>
 
-    suspend fun submitFirstSwapStep(calculatedFee: SwapFee): Result<SwapSubmissionResult>
+    suspend fun submitFirstSwapStep(calculatedFee: SwapFee, observer: SwapExecutionObserver): Result<SwapSubmissionResult>
 
     suspend fun defaultSlippageConfig(chainId: ChainId): SlippageConfig
 

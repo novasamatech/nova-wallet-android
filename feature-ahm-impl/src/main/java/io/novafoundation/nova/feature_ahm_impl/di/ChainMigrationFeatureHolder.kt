@@ -3,7 +3,6 @@ package io.novafoundation.nova.feature_ahm_impl.di
 import io.novafoundation.nova.common.di.FeatureApiHolder
 import io.novafoundation.nova.common.di.FeatureContainer
 import io.novafoundation.nova.common.di.scope.ApplicationScope
-import io.novafoundation.nova.core_db.di.DbApi
 import io.novafoundation.nova.feature_ahm_impl.presentation.ChainMigrationRouter
 import io.novafoundation.nova.feature_banners_api.di.BannersFeatureApi
 import io.novafoundation.nova.feature_wallet_api.di.WalletFeatureApi
@@ -19,7 +18,6 @@ class ChainMigrationFeatureHolder @Inject constructor(
     override fun initializeDependencies(): Any {
         val accountFeatureDependencies = DaggerChainMigrationFeatureComponent_AccountFeatureDependenciesComponent.builder()
             .commonApi(commonApi())
-            .dbApi(getFeature(DbApi::class.java))
             .runtimeApi(getFeature(RuntimeApi::class.java))
             .bannersFeatureApi(getFeature(BannersFeatureApi::class.java))
             .walletFeatureApi(getFeature(WalletFeatureApi::class.java))

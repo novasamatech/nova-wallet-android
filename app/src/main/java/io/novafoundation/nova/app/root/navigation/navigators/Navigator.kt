@@ -55,8 +55,6 @@ import io.novafoundation.nova.feature_account_impl.presentation.startCreateWalle
 import io.novafoundation.nova.feature_account_impl.presentation.startCreateWallet.StartCreateWalletPayload
 import io.novafoundation.nova.feature_account_impl.presentation.startCreateWallet.StartCreateWalletPayload.FlowType
 import io.novafoundation.nova.feature_account_impl.presentation.watchOnly.change.ChangeWatchAccountFragment
-import io.novafoundation.nova.feature_ahm_impl.presentation.migrationDetails.ChainMigrationDetailsFragment
-import io.novafoundation.nova.feature_ahm_impl.presentation.migrationDetails.ChainMigrationDetailsPayload
 import io.novafoundation.nova.feature_assets.presentation.AssetsRouter
 import io.novafoundation.nova.feature_assets.presentation.balance.detail.BalanceDetailFragment
 import io.novafoundation.nova.feature_assets.presentation.flow.network.NetworkFlowFragment
@@ -79,6 +77,7 @@ import io.novafoundation.nova.feature_assets.presentation.transaction.detail.ext
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.reward.direct.RewardDetailFragment
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.reward.pool.PoolRewardDetailFragment
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap.SwapDetailFragment
+import io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap.SwapDetailPayload
 import io.novafoundation.nova.feature_assets.presentation.transaction.detail.transfer.TransferDetailFragment
 import io.novafoundation.nova.feature_assets.presentation.transaction.filter.TransactionHistoryFilterFragment
 import io.novafoundation.nova.feature_assets.presentation.transaction.filter.TransactionHistoryFilterPayload
@@ -113,7 +112,7 @@ import io.novafoundation.nova.splash.SplashRouter
 import kotlinx.coroutines.flow.Flow
 
 class Navigator(
-    navigationHoldersRegistry: NavigationHoldersRegistry,
+    private val navigationHoldersRegistry: NavigationHoldersRegistry,
     private val walletConnectDelegate: WalletConnectRouter,
     private val analyticsPromptState: AnalyticsPromptState,
     private val swapTabNavigator: SwapTabNavigator,
@@ -151,6 +150,10 @@ class Navigator(
     override fun openMain() {
         navigationBuilder().action(R.id.action_open_split_screen)
             .navigateInRoot()
+    }
+
+    override fun finishChainAccountAddition() {
+        navigationHoldersRegistry.rootNavigationHolder.navController?.popBackStack(R.id.splitScreenFragment, false)
     }
 
     override fun openAfterPinCode(delayedNavigation: DelayedNavigation) {
@@ -229,6 +232,14 @@ class Navigator(
     }
 
     override fun openImportAccountScreen(payload: ImportAccountPayload) {
+        val account = payload.addAccountPayload
+        if (account is AddAccountPayload.ChainAccount && account.returnToCaller) {
+            navigationBuilder().action(R.id.action_import_nav_graph)
+                .setArgs(ImportAccountFragment.getBundle(payload))
+                .navigateInRoot()
+            return
+        }
+
         navigationBuilder().cases()
             .addCase(R.id.splashFragment, R.id.action_splashFragment_to_import_nav_graph)
             .setFallbackCase(R.id.action_import_nav_graph)
@@ -238,6 +249,14 @@ class Navigator(
 
     override fun openMnemonicScreen(accountName: String?, addAccountPayload: AddAccountPayload) {
         val payload = BackupMnemonicPayload.Create(accountName, addAccountPayload)
+
+        // A full-screen destination in the picker's controller would pop the token selection dialog.
+        if (addAccountPayload is AddAccountPayload.ChainAccount && addAccountPayload.returnToCaller) {
+            navigationBuilder().action(R.id.action_open_mnemonic_nav_graph)
+                .setArgs(BackupMnemonicFragment.getBundle(payload))
+                .navigateInRoot()
+            return
+        }
 
         navigationBuilder().cases()
             .addCase(R.id.welcomeFragment, R.id.action_welcomeFragment_to_mnemonic_nav_graph)
@@ -352,10 +371,8 @@ class Navigator(
     }
 
     override fun openSwapDetail(swap: OperationParcelizeModel.Swap) {
-        val bundle = SwapDetailFragment.getBundle(swap)
-
         navigationBuilder().action(R.id.open_swap_detail)
-            .setArgs(bundle)
+            .setArgs(SwapDetailFragment.createPayload(SwapDetailPayload(swap)))
             .navigateInFirstAttachedContext()
     }
 
@@ -483,21 +500,6 @@ class Navigator(
             .navigateInFirstAttachedContext()
     }
 
-    override fun openNovaCard() {
-        navigationBuilder().action(R.id.action_open_novaCard)
-            .navigateInFirstAttachedContext()
-    }
-
-    override fun openAwaitingCardCreation() {
-        navigationBuilder().action(R.id.action_open_awaiting_card_creation)
-            .navigateInFirstAttachedContext()
-    }
-
-    override fun closeNovaCard() {
-        navigationBuilder().action(R.id.action_close_nova_card_from_waiting_dialog)
-            .navigateInFirstAttachedContext()
-    }
-
     override fun openSendNetworks(payload: NetworkFlowPayload) {
         navigationBuilder().action(R.id.action_sendFlow_to_sendFlowNetwork)
             .setArgs(NetworkFlowFragment.createPayload(payload))
@@ -585,11 +587,6 @@ class Navigator(
         swapTabNavigator.openSwaps(payload)
     }
 
-    override fun returnToMainScreen() {
-        navigationBuilder().action(R.id.action_returnToMainScreen)
-            .navigateInFirstAttachedContext()
-    }
-
     override fun openNfts() {
         navigationBuilder().action(R.id.action_mainFragment_to_nfts_nav_graph)
             .navigateInFirstAttachedContext()
@@ -637,12 +634,6 @@ class Navigator(
             .navigateInFirstAttachedContext()
     }
 
-    override fun openChainMigrationDetails(chainId: String) {
-        navigationBuilder().action(R.id.action_open_chain_migration_details)
-            .setArgs(ChainMigrationDetailsFragment.createPayload(ChainMigrationDetailsPayload(chainId)))
-            .navigateInRoot()
-    }
-
     override fun returnToWallet() {
         // to achieve smooth animation
         postToUiThread {
@@ -679,6 +670,7 @@ class Navigator(
             .addCase(R.id.assetSearchFragment, R.id.action_assetSearchFragment_to_balanceDetailFragment)
             .addCase(R.id.confirmTransferFragment, R.id.action_confirmTransferFragment_to_balanceDetailFragment)
             .addCase(R.id.tradeWebFragment, R.id.action_tradeWebFragment_to_balanceDetailFragment)
+            .addCase(R.id.swapExecutionFragment, R.id.action_swapExecutionFragment_to_balanceDetailFragment)
             .addCase(R.id.balanceDetailFragment, R.id.action_balanceDetailFragment_to_balanceDetailFragment)
             .setArgs(bundle)
             .navigateInFirstAttachedContext()

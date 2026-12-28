@@ -35,6 +35,7 @@ import io.novafoundation.nova.feature_ledger_api.di.LedgerFeatureApi
 import io.novafoundation.nova.feature_multisig_operations.di.MultisigOperationsFeatureApi
 import io.novafoundation.nova.feature_push_notifications.di.PushNotificationsFeatureApi
 import io.novafoundation.nova.feature_staking_api.di.StakingFeatureApi
+import io.novafoundation.nova.feature_swap_api.di.SwapFeatureApi
 import io.novafoundation.nova.feature_staking_impl.presentation.StakingRouter
 import io.novafoundation.nova.feature_versions_api.di.VersionsFeatureApi
 import io.novafoundation.nova.feature_wallet_api.di.WalletFeatureApi
@@ -87,6 +88,7 @@ interface RootComponent {
             AccountFeatureApi::class,
             WalletFeatureApi::class,
             StakingFeatureApi::class,
+            SwapFeatureApi::class,
             CrowdloanFeatureApi::class,
             AssetsFeatureApi::class,
             CurrencyFeatureApi::class,

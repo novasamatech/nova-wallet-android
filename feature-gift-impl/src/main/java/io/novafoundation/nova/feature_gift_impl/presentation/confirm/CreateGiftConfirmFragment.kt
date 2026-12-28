@@ -4,6 +4,7 @@ import android.view.View
 import io.novafoundation.nova.common.base.BaseFragment
 import io.novafoundation.nova.common.di.FeatureUtils
 import io.novafoundation.nova.common.mixin.impl.observeValidations
+import io.novafoundation.nova.common.mixin.impl.setupCustomDialogDisplayer
 import io.novafoundation.nova.common.presentation.showLoadingState
 import io.novafoundation.nova.common.utils.FragmentPayloadCreator
 import io.novafoundation.nova.common.utils.PayloadCreator
@@ -49,6 +50,7 @@ class CreateGiftConfirmFragment : BaseFragment<CreateGiftConfirmViewModel, Fragm
     override fun subscribe(viewModel: CreateGiftConfirmViewModel) {
         setupExternalActions(viewModel)
         observeValidations(viewModel)
+        setupCustomDialogDisplayer(viewModel)
         viewModel.feeMixin.setupGiftFeeLoading(binder.confirmCreateGiftNetworkFee, binder.confirmCreateGiftClaimFee)
 
         viewModel.senderGiftAccount.observe(binder.confirmCreateGiftAccount::showAddress)

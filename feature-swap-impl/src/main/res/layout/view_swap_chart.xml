@@ -24,14 +24,45 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
-        <TextView
-            android:id="@+id/swapChartTitle"
-            style="@style/TextAppearance.NovaFoundation.SemiBold.Footnote"
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/swapChartTitle"
+                style="@style/TextAppearance.NovaFoundation.SemiBold.Footnote"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:importantForAccessibility="no"
+                android:lines="1"
+                android:textColor="@color/text_primary" />
+
+            <TextView
+                android:id="@+id/swapChartPrice"
+                style="@style/TextAppearance.NovaFoundation.Regular.Footnote.Secondary"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:importantForAccessibility="no"
+                android:lines="1" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/swapChartChange"
+            style="@style/TextAppearance.NovaFoundation.SemiBold.Footnote"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
             android:includeFontPadding="false"
-            android:textColor="@color/text_primary" />
+            android:importantForAccessibility="no"
+            android:lines="1" />
 
         <io.novafoundation.nova.feature_wallet_api.presentation.view.priceCharts.PriceChartsView
             android:id="@+id/swapChartSparkline"
@@ -68,8 +99,10 @@
             style="@style/TextAppearance.NovaFoundation.Regular.Caption1"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:lines="1"
             android:textColor="@color/text_secondary"
-            android:visibility="gone" />
+            android:visibility="invisible" />
 
         <io.novafoundation.nova.feature_wallet_api.presentation.view.priceCharts.PriceChartsView
             android:id="@+id/swapChartPlot"

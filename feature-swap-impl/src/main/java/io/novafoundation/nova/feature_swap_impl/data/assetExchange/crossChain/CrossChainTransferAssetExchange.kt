@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_swap_impl.data.assetExchange.crossChain
 
+import io.novafoundation.nova.feature_swap_api.domain.model.SwapExchangeType
 import io.novafoundation.nova.common.utils.firstNotNull
 import io.novafoundation.nova.common.utils.flatMap
 import io.novafoundation.nova.common.utils.graph.Edge
@@ -8,6 +9,7 @@ import io.novafoundation.nova.common.utils.graph.WeightedEdge
 import io.novafoundation.nova.common.utils.mapError
 import io.novafoundation.nova.common.utils.mapToSet
 import io.novafoundation.nova.common.utils.orZero
+import io.novafoundation.nova.feature_account_api.data.extrinsic.execution.requireOk
 import io.novafoundation.nova.feature_account_api.data.model.addPlanks
 import io.novafoundation.nova.feature_account_api.domain.interfaces.AccountRepository
 import io.novafoundation.nova.feature_account_api.domain.model.MetaAccount
@@ -25,6 +27,7 @@ import io.novafoundation.nova.feature_swap_api.domain.model.ReQuoteTrigger
 import io.novafoundation.nova.feature_swap_api.domain.model.SubmissionFeeWithLabel
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapExecutionCorrection
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapFee.SwapSegment.SegmentNetFlow
+import io.novafoundation.nova.feature_swap_api.domain.model.OnChainSwapEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapGraphEdge
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapLimit
 import io.novafoundation.nova.feature_swap_api.domain.model.SwapMaxAdditionalAmountDeduction
@@ -115,9 +118,9 @@ class CrossChainTransferAssetExchange(
 
     inner class CrossChainTransferEdge(
         val delegate: Edge<FullChainAssetId>
-    ) : SwapGraphEdge, Edge<FullChainAssetId> by delegate {
+    ) : OnChainSwapEdge, Edge<FullChainAssetId> by delegate {
 
-        override val exchangeId: String = "cross-chain"
+        override val exchangeType: SwapExchangeType = SwapExchangeType.CROSS_CHAIN
 
         private var canUseXcmExecute: Boolean? = null
 
@@ -281,18 +284,26 @@ class CrossChainTransferAssetExchange(
                         swapHost.extrinsicService().performTransferAndTrackTransfer(
                             transfer,
                             swapHost.scope,
-                            args.onExecuted
+                            args.onExecuted,
+                            args.submissionCallbacks,
+                            args.onCrossChainTracking,
                         )
                     }
                 }
-                .map(::SwapExecutionCorrection)
+                .map { SwapExecutionCorrection(actualReceivedAmount = it, actualSpentAmount = transfer.amountPlanks) }
         }
 
         override suspend fun submit(args: AtomicSwapOperationSubmissionArgs): Result<SwapSubmissionResult> {
             val transfer = createTransfer(amount = args.actualSwapLimit.crossChainTransferAmount)
 
             return dryRunTransfer(transfer)
-                .flatMap { with(crossChainTransfersUseCase) { swapHost.extrinsicService().performTransferOfExactAmount(transfer, swapHost.scope) } }
+                .flatMap {
+                    with(crossChainTransfersUseCase) {
+                        swapHost.extrinsicService().performTransferOfExactAmount(transfer, swapHost.scope, args.submissionCallbacks)
+                    }
+                }
+                .onSuccess { args.onExecuted(it) }
+                .requireOk()
                 .map { SwapSubmissionResult(it.submissionHierarchy) }
         }
 

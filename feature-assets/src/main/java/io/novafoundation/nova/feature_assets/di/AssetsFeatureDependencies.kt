@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_assets.di
 
+import io.novafoundation.nova.feature_account_api.presenatation.mixin.addAccountChooser.AddAccountLauncherPresentationFactory
 import io.novafoundation.nova.feature_swap_api.presentation.navigation.SwapTokenSelectionCommunicator
 import android.content.ContentResolver
 import coil.ImageLoader
@@ -24,6 +25,7 @@ import io.novafoundation.nova.common.mixin.actionAwaitable.ActionAwaitableMixin
 import io.novafoundation.nova.common.mixin.hints.ResourcesHintsMixinFactory
 import io.novafoundation.nova.common.presentation.AssetIconProvider
 import io.novafoundation.nova.common.resources.ClipboardManager
+import io.novafoundation.nova.common.mixin.retry.RetryMixin
 import io.novafoundation.nova.common.resources.ResourceManager
 import io.novafoundation.nova.common.utils.QrCodeGenerator
 import io.novafoundation.nova.common.utils.browser.fileChoosing.WebViewFileChooserFactory
@@ -31,7 +33,6 @@ import io.novafoundation.nova.common.utils.browser.permissions.WebViewPermission
 import io.novafoundation.nova.common.utils.permissions.PermissionsAskerFactory
 import io.novafoundation.nova.common.utils.sequrity.AutomaticInteractionGate
 import io.novafoundation.nova.common.utils.systemCall.SystemCallExecutor
-import io.novafoundation.nova.common.utils.webView.InterceptingWebViewClientFactory
 import io.novafoundation.nova.common.validation.ValidationExecutor
 import io.novafoundation.nova.common.view.bottomSheet.action.ActionBottomSheetLauncher
 import io.novafoundation.nova.common.view.bottomSheet.action.ActionBottomSheetLauncherFactory
@@ -58,7 +59,6 @@ import io.novafoundation.nova.feature_banners_api.presentation.PromotionBannersM
 import io.novafoundation.nova.feature_banners_api.presentation.source.BannersSourceFactory
 import io.novafoundation.nova.feature_buy_api.presentation.mixin.TradeMixin
 import io.novafoundation.nova.feature_buy_api.presentation.trade.TradeTokenRegistry
-import io.novafoundation.nova.feature_buy_api.presentation.trade.interceptors.mercuryo.MercuryoSellRequestInterceptorFactory
 import io.novafoundation.nova.feature_crowdloan_api.data.repository.ContributionsRepository
 import io.novafoundation.nova.feature_crowdloan_api.domain.contributions.ContributionsInteractor
 import io.novafoundation.nova.feature_currency_api.domain.CurrencyInteractor
@@ -74,6 +74,7 @@ import io.novafoundation.nova.feature_swap_api.data.history.SwapTransferFilterFa
 import io.novafoundation.nova.feature_swap_api.domain.interactor.SwapAvailabilityInteractor
 import io.novafoundation.nova.feature_swap_api.domain.swap.SwapService
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
+import io.novafoundation.nova.common.utils.CopyValueMixin
 import io.novafoundation.nova.feature_swap_api.presentation.navigation.SwapFlowScopeAggregator
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.AssetSourceRegistry
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.updaters.BalanceLocksUpdaterFactory
@@ -223,6 +224,8 @@ interface AssetsFeatureDependencies {
 
     val arbitraryTokenUseCase: ArbitraryTokenUseCase
 
+    fun copyValueMixin(): CopyValueMixin
+
     val swapRateFormatter: SwapRateFormatter
 
     val bottomSheetLauncher: DescriptionBottomSheetLauncher
@@ -256,10 +259,6 @@ interface AssetsFeatureDependencies {
     val webViewFileChooserFactory: WebViewFileChooserFactory
 
     val tradeTokenRegistry: TradeTokenRegistry
-
-    val interceptingWebViewClientFactory: InterceptingWebViewClientFactory
-
-    val mercuryoSellRequestInterceptorFactory: MercuryoSellRequestInterceptorFactory
 
     val multisigPendingOperationsService: MultisigPendingOperationsService
 
@@ -307,11 +306,15 @@ interface AssetsFeatureDependencies {
 
     fun resourceManager(): ResourceManager
 
+    val retryMixinFactory: RetryMixin.Factory
+
     fun iconGenerator(): IconGenerator
 
     fun clipboardManager(): ClipboardManager
 
     fun contentResolver(): ContentResolver
+
+    val addAccountLauncherPresentationFactory: AddAccountLauncherPresentationFactory
 
     fun accountRepository(): AccountRepository
 

@@ -61,6 +61,12 @@ open class TableView @JvmOverloads constructor(
     private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dividerPath = Path()
 
+    var dividersVisible = true
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     private var showBackground: Boolean = SHOW_BACKGROUND_DEAULT
 
     private var drawDividers: Boolean = DRAW_DIVIDERS_DEAULT
@@ -195,7 +201,7 @@ open class TableView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawPath(dividerPath, dividerPaint)
+        if (dividersVisible) canvas.drawPath(dividerPath, dividerPaint)
     }
 
     private fun <T> List<T>.withoutLast(): List<T> {

@@ -1,13 +1,17 @@
 package io.novafoundation.nova.feature_assets.presentation.transaction.detail.swap
 
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapEntryPoint
+import io.novafoundation.nova.common.mixin.api.Retriable
+import io.novafoundation.nova.common.mixin.retry.RetryMixin
 import io.novafoundation.nova.common.address.AddressIconGenerator
-import io.novafoundation.nova.common.address.AddressModel
+import io.novafoundation.nova.common.domain.ExtendedLoadingState
+import io.novafoundation.nova.common.domain.dataOrNull
+import io.novafoundation.nova.common.domain.mapLoading
+import io.novafoundation.nova.common.utils.CopyValueMixin
 import io.novafoundation.nova.common.base.BaseViewModel
 import io.novafoundation.nova.common.presentation.AssetIconProvider
+import io.novafoundation.nova.common.utils.formatting.formatDateTime
 import io.novafoundation.nova.common.utils.flowOf
-import io.novafoundation.nova.common.utils.invoke
-import io.novafoundation.nova.common.utils.lazyAsync
 import io.novafoundation.nova.common.utils.withSafeLoading
 import io.novafoundation.nova.common.view.bottomSheet.description.DescriptionBottomSheetLauncher
 import io.novafoundation.nova.common.view.bottomSheet.description.launchNetworkFeeDescription
@@ -20,7 +24,6 @@ import io.novafoundation.nova.feature_account_api.presenatation.chain.getAssetIc
 import io.novafoundation.nova.feature_assets.R
 import io.novafoundation.nova.feature_assets.presentation.AssetsRouter
 import io.novafoundation.nova.feature_assets.presentation.model.ChainAssetWithAmountParcelModel
-import io.novafoundation.nova.feature_assets.presentation.model.OperationParcelizeModel
 import io.novafoundation.nova.feature_swap_api.domain.model.rateAgainst
 import io.novafoundation.nova.feature_swap_api.presentation.formatters.SwapRateFormatter
 import io.novafoundation.nova.feature_swap_api.presentation.model.SwapDirectionParcel
@@ -40,10 +43,10 @@ import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.formatAmountToAmountModel
 import io.novafoundation.nova.feature_wallet_api.presentation.formatters.amount.model.AmountConfig
 import io.novafoundation.nova.runtime.multiNetwork.ChainRegistry
-import io.novafoundation.nova.runtime.multiNetwork.asset
+import io.novafoundation.nova.runtime.multiNetwork.assetOrNull
+import io.novafoundation.nova.runtime.multiNetwork.getChainOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -58,46 +61,66 @@ class SwapDetailViewModel(
     private val descriptionBottomSheetLauncher: DescriptionBottomSheetLauncher,
     private val resourceManager: ResourceManager,
     private val assetIconProvider: AssetIconProvider,
-    val operation: OperationParcelizeModel.Swap,
-    private val amountFormatter: AmountFormatter
+    payload: SwapDetailPayload,
+    private val amountFormatter: AmountFormatter,
+    private val copyValueMixin: CopyValueMixin,
+    retryMixinFactory: RetryMixin.Factory,
 ) : BaseViewModel(),
     ExternalActions by externalActions,
-    DescriptionBottomSheetLauncher by descriptionBottomSheetLauncher {
+    DescriptionBottomSheetLauncher by descriptionBottomSheetLauncher,
+    Retriable {
+
+    private val retryMixin = retryMixinFactory.create(readContext = "asset swap details", onCancel = ::backClicked)
+
+    override val retryEvent = retryMixin.retryEvent
+
+    val operation = payload.operation
+
+    val title = operation.timeMillis.formatDateTime()
 
     private val tokenIn = historicalTokenFlow(operation.amountIn)
+
     private val tokenOut = historicalTokenFlow(operation.amountOut)
-    private val tokenFee = historicalTokenFlow(operation.amountFee)
 
-    private val originChain by lazyAsync {
-        chainRegistry.getChain(operation.amountIn.assetId.chainId)
-    }
-
-    val originAddressModelFlow = flowOf {
-        getIcon(operation.originAddress)
-    }
-        .shareInBackground()
+    val originAddressModelFlow = retryMixin.observe(
+        source = {
+            flowOf {
+                chainRegistry.getChainOrNull(operation.amountIn.assetId.chainId)?.let { chain ->
+                    addressIconGenerator.createAccountAddressModel(chain, operation.originAddress)
+                }
+            }
+        },
+        transform = { it },
+    ).shareInBackground()
 
     val walletUi = walletUiUseCase.selectedWalletUiFlow()
         .shareInBackground()
 
-    val feeModel = tokenFee.map {
-        amountFormatter.formatAmountToAmountModel(operation.amountFee.amount, it)
-    }
-        .withSafeLoading()
-        .shareInBackground()
+    val feeModel = retryMixin.observe(
+        source = {
+            flowOf {
+                historicalToken(operation.amountFee)?.let { token ->
+                    amountFormatter.formatAmountToAmountModel(operation.amountFee.amount, token)
+                }
+            }
+        },
+        transform = { it.withSafeLoading() },
+    ).shareInBackground()
 
-    val assetInModel = tokenIn.map { tokenIn ->
-        createAssetSwapModel(tokenIn, operation.amountIn.amount, income = false)
-    }.shareInBackground()
-
-    val assetOutModel = tokenOut.map { tokenOut ->
-        createAssetSwapModel(tokenOut, operation.amountOut.amount, income = true)
+    val assets = combine(tokenIn, tokenOut) { tokenIn, tokenOut ->
+        SwapDetailAssetsModel(
+            assetIn = tokenIn.dataOrNull?.let { createAssetSwapModel(it, operation.amountIn.amount, income = false) },
+            assetOut = tokenOut.dataOrNull?.let { createAssetSwapModel(it, operation.amountOut.amount, income = true) },
+        )
     }.shareInBackground()
 
     val amountModel = amountModelFlow()
         .shareInBackground()
 
-    val rate = combine(tokenIn, tokenOut) { tokenIn, tokenOut ->
+    val rate = combine(tokenIn, tokenOut) { input, output ->
+        val tokenIn = input.dataOrNull
+        val tokenOut = output.dataOrNull
+        if (tokenIn == null || tokenOut == null) return@combine null
         val assetIn = tokenIn.configuration.withAmount(operation.amountIn.amount)
         val assetOut = tokenOut.configuration.withAmount(operation.amountOut.amount)
 
@@ -110,16 +133,23 @@ class SwapDetailViewModel(
         router.back()
     }
 
-    private suspend fun getIcon(address: String): AddressModel {
-        return addressIconGenerator.createAccountAddressModel(originChain(), address)
-    }
-
-    fun transactionHashClicked() = operation.transactionHash?.let {
-        showExternalActions(ExternalActions.Type.Extrinsic(it))
+    fun transactionHashClicked() = launch {
+        val hash = operation.transactionHash ?: return@launch
+        val chain = chainRegistry.getChainOrNull(operation.amountIn.assetId.chainId)
+        if (chain == null) {
+            copyValueMixin.copyValue(hash)
+        } else {
+            externalActions.showExternalActions(ExternalActions.Type.Extrinsic(hash), chain)
+        }
     }
 
     fun originAddressClicked() = launch {
-        externalActions.showAddressActions(operation.originAddress, originChain())
+        val chain = chainRegistry.getChainOrNull(operation.amountIn.assetId.chainId)
+        if (chain == null) {
+            copyValueMixin.copyValue(operation.originAddress)
+        } else {
+            externalActions.showAddressActions(operation.originAddress, chain)
+        }
     }
 
     fun rateClicked() {
@@ -146,48 +176,52 @@ class SwapDetailViewModel(
         router.openSwapTab(payload)
     }
 
-    private fun showExternalActions(type: ExternalActions.Type) = launch {
-        externalActions.showExternalActions(type, originChain())
+    private fun historicalTokenFlow(parcel: ChainAssetWithAmountParcelModel): Flow<ExtendedLoadingState<TokenBase?>> {
+        return retryMixin.observe(
+            source = { flowOf { historicalToken(parcel) } },
+            transform = { it.withSafeLoading() },
+        ).shareInBackground()
     }
 
-    private fun historicalTokenFlow(parcel: ChainAssetWithAmountParcelModel): Flow<TokenBase> {
-        return flowOf {
-            val chainAsset = chainRegistry.asset(parcel.assetId.fullChainAssetId)
-
-            arbitraryTokenUseCase.historicalToken(chainAsset, operation.timeMillis.milliseconds)
-        }
-            .shareInBackground()
+    private suspend fun historicalToken(parcel: ChainAssetWithAmountParcelModel): TokenBase? {
+        val chainAsset = chainRegistry.assetOrNull(parcel.assetId.fullChainAssetId) ?: return null
+        return arbitraryTokenUseCase.historicalToken(chainAsset, operation.timeMillis.milliseconds)
     }
 
     private suspend fun createAssetSwapModel(
         token: TokenBase,
         amount: Balance,
         income: Boolean
-    ): SwapAssetView.Model {
+    ): SwapAssetView.Model? {
+        val chain = chainRegistry.getChainOrNull(token.configuration.chainId) ?: return null
         return SwapAssetView.Model(
             assetIcon = assetIconProvider.getAssetIconOrFallback(token.configuration),
             amount = amountFormatter.formatAmountToAmountModel(amount, token, AmountConfig(estimatedFiat = true)),
-            chainUi = mapChainToUi(chainRegistry.getChain(token.configuration.chainId)),
+            chainUi = mapChainToUi(chain),
             amountTextColorRes = if (income) R.color.text_positive else R.color.text_primary
         )
     }
 
-    private fun amountModelFlow(): Flow<AmountModel> {
+    private fun amountModelFlow(): Flow<ExtendedLoadingState<AmountModel?>> {
         return if (operation.amountIsAssetIn) {
-            tokenIn.map {
-                amountFormatter.formatAmountToAmountModel(
-                    operation.amountIn.amount,
-                    it,
-                    AmountConfig(estimatedFiat = true, tokenAmountSign = AmountSign.NEGATIVE)
-                )
+            tokenIn.mapLoading { token ->
+                token?.let {
+                    amountFormatter.formatAmountToAmountModel(
+                        operation.amountIn.amount,
+                        it,
+                        AmountConfig(estimatedFiat = true, tokenAmountSign = AmountSign.NEGATIVE)
+                    )
+                }
             }
         } else {
-            tokenOut.map {
-                amountFormatter.formatAmountToAmountModel(
-                    operation.amountOut.amount,
-                    it,
-                    AmountConfig(estimatedFiat = true, tokenAmountSign = AmountSign.POSITIVE)
-                )
+            tokenOut.mapLoading { token ->
+                token?.let {
+                    amountFormatter.formatAmountToAmountModel(
+                        operation.amountOut.amount,
+                        it,
+                        AmountConfig(estimatedFiat = true, tokenAmountSign = AmountSign.POSITIVE)
+                    )
+                }
             }
         }
     }

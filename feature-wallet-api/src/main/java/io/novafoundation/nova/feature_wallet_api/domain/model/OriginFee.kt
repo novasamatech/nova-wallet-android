@@ -1,11 +1,9 @@
 package io.novafoundation.nova.feature_wallet_api.domain.model
 
-import io.novafoundation.nova.common.utils.orZero
 import io.novafoundation.nova.feature_account_api.data.model.Fee
 import io.novafoundation.nova.feature_account_api.data.model.FeeBase
 import io.novafoundation.nova.feature_account_api.data.model.SubmissionFee
-import io.novafoundation.nova.feature_account_api.data.model.SubstrateFeeBase
-import io.novafoundation.nova.feature_account_api.data.model.getAmount
+import io.novafoundation.nova.runtime.ext.fullId
 
 data class OriginFee(
     val submissionFee: SubmissionFee,
@@ -19,9 +17,15 @@ data class OriginFee(
     }
 
     private fun createTotalFeeInSubmissionAsset(): FeeBase {
-        val submissionAsset = submissionFee.asset
-        val totalAmount = submissionFee.amount + deliveryFee?.getAmount(submissionAsset).orZero()
-        return SubstrateFeeBase(totalAmount, submissionAsset)
+        if (deliveryFee == null || deliveryFee.asset.fullId != submissionFee.asset.fullId) return submissionFee
+
+        return object : FeeBase {
+            override val asset = submissionFee.asset
+
+            override val amount = submissionFee.amount + deliveryFee.amount
+
+            override val displayAmount = submissionFee.displayAmount + deliveryFee.displayAmount
+        }
     }
 }
 

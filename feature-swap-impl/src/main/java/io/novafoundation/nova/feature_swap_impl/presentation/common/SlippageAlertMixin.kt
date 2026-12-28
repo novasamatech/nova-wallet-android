@@ -31,18 +31,18 @@ class RealSlippageAlertMixin(
     slippageFlow: Flow<Fraction?>
 ) : SlippageAlertMixin {
 
-    override val slippageAlertMessage: Flow<String?> = combine(slippageConfig, slippageFlow) { slippageConfig, slippage ->
+    override val slippageAlertMessage: Flow<String?> = combine(slippageConfig, slippageFlow) { config, slippage ->
         when {
             slippage == null -> null
 
-            slippage !in slippageConfig.minAvailableSlippage..slippageConfig.maxAvailableSlippage -> null
+            slippage !in config.minAvailableSlippage..config.maxAvailableSlippage -> null
 
-            slippage > slippageConfig.bigSlippage -> {
-                resourceManager.getString(R.string.swap_slippage_warning_too_big)
+            slippage > config.bigSlippage -> {
+                resourceManager.getString(R.string.swap_high_tolerance_warning)
             }
 
-            slippage < slippageConfig.smallSlippage -> {
-                resourceManager.getString(R.string.swap_slippage_warning_too_small)
+            slippage < config.smallSlippage -> {
+                resourceManager.getString(R.string.swap_low_tolerance_warning)
             }
 
             else -> null

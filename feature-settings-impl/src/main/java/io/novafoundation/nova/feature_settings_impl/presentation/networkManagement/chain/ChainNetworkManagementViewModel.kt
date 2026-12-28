@@ -184,7 +184,7 @@ class ChainNetworkManagementViewModel(
             unformattedUrl = nodeHealthState.node.unformattedUrl,
             isEditable = nodeHealthState.node.isCustom,
             isDeletable = networkState.nodeHealthStates.size > 1 && nodeHealthState.node.isCustom,
-            isSelected = nodeHealthState.node.unformattedUrl == networkState.connectingNode?.unformattedUrl,
+            isSelected = nodeHealthState.node.unformattedUrl == networkState.selectedNode?.unformattedUrl,
             connectionState = mapConnectionStateToUi(nodeHealthState),
             isSelectable = selectingAvailable,
             nameColorRes = if (selectingAvailable) R.color.text_primary else R.color.text_secondary

@@ -57,6 +57,12 @@ val SwapLimit.estimatedAmountOut: Balance
         is SwapLimit.SpecifiedOut -> amountOut
     }
 
+fun SwapLimit.acceptsAmounts(amountIn: Balance, amountOut: Balance): Boolean = when (this) {
+    is SwapLimit.SpecifiedIn -> amountOut >= amountOutMin
+    // A floating-rate Receive quote can revise both amounts. Compare the price per output unit without rounding.
+    is SwapLimit.SpecifiedOut -> amountIn <= amountInMax && amountIn * this.amountOut <= amountInMax * amountOut
+}
+
 /**
  * Adjusts SwapLimit to the [newAmountIn] based on the quoted swap rate
  * This is only suitable for small changes amount in, as it implicitly assumes the swap rate stays the same
@@ -145,14 +151,20 @@ private fun SwapLimit.SpecifiedOut.updateInAmount(newAmountInQuote: Balance): Sw
     )
 }
 
-fun SwapQuote.toExecuteArgs(slippage: Fraction, firstSegmentFees: FeePaymentCurrency, metaAccountId: Long? = null): SwapFeeArgs {
+fun SwapQuote.toExecuteArgs(
+    slippage: Fraction,
+    firstSegmentFees: FeePaymentCurrency,
+    metaAccountId: Long? = null,
+    depositAddress: String? = null,
+): SwapFeeArgs {
     return SwapFeeArgs(
         assetIn = amountIn.chainAsset,
         slippage = slippage,
         direction = quotedPath.direction,
         executionPath = quotedPath.path.map { quotedSwapEdge -> SegmentExecuteArgs(quotedSwapEdge) },
         firstSegmentFees = firstSegmentFees,
-        metaAccountId = metaAccountId
+        metaAccountId = metaAccountId,
+        depositAddress = depositAddress,
     )
 }
 

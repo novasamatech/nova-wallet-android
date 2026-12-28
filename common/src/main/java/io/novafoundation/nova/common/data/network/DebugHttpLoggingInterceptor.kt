@@ -5,16 +5,27 @@ import javax.inject.Inject
 import okhttp3.Interceptor
 import okhttp3.Response
 import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Invocation
 
-class DebugHttpLoggingInterceptor @Inject constructor(private val settings: DebugSettings) : Interceptor {
+class DebugHttpLoggingInterceptor internal constructor(
+    private val settings: DebugSettings,
+    logger: HttpLoggingInterceptor.Logger,
+) : Interceptor {
 
-    private val logger = HttpLoggingInterceptor.Logger { message ->
-        if (!settings.nodeLogsDisabled()) HttpLoggingInterceptor.Logger.DEFAULT.log(message)
-    }
+    private val delegate = HttpLoggingInterceptor { message ->
+        if (!settings.nodeLogsDisabled()) logger.log(message)
+    }.setLevel(HttpLoggingInterceptor.Level.BODY)
 
-    private val delegate = HttpLoggingInterceptor(logger).setLevel(HttpLoggingInterceptor.Level.BODY)
+    @Inject
+    constructor(settings: DebugSettings) : this(settings = settings, logger = HttpLoggingInterceptor.Logger.DEFAULT)
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        return if (settings.nodeLogsDisabled()) chain.proceed(chain.request()) else delegate.intercept(chain)
+        val request = chain.request()
+        val method = request.tag(Invocation::class.java)?.method()
+        if (settings.nodeLogsDisabled() || method?.isAnnotationPresent(NoHttpLogging::class.java) == true) {
+            return chain.proceed(request)
+        }
+
+        return delegate.intercept(chain)
     }
 }

@@ -14,6 +14,9 @@ import io.novafoundation.nova.common.utils.removeHexPrefix
 import io.novafoundation.nova.core.ethereum.Web3Api
 import io.novafoundation.nova.core_db.dao.ChainDao
 import io.novafoundation.nova.core_db.model.chain.NodeSelectionPreferencesLocal
+import io.novafoundation.nova.runtime.ethereum.EvmRpcProxy
+import io.novafoundation.nova.runtime.ethereum.supportsRpcProxy
+import io.novafoundation.nova.runtime.ext.wssNodes
 import io.novafoundation.nova.runtime.ext.isDisabled
 import io.novafoundation.nova.runtime.ext.isEnabled
 import io.novafoundation.nova.runtime.ext.isFullSync
@@ -46,6 +49,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.shareIn
@@ -66,7 +70,8 @@ class ChainRegistry(
     private val baseTypeSynchronizer: BaseTypeSynchronizer,
     private val runtimeSyncService: RuntimeSyncService,
     private val web3ApiPool: Web3ApiPool,
-    private val gson: Gson
+    private val gson: Gson,
+    private val evmRpcProxy: EvmRpcProxy
 ) : CoroutineScope by CoroutineScope(Dispatchers.Default) {
 
     val currentChains = chainDao.joinChainInfoFlow()
@@ -112,6 +117,10 @@ class ChainRegistry(
         }.getOrNull()
     }
 
+    fun hasRegisteredEthereumApi(chainId: ChainId): Boolean {
+        return web3ApiPool.getWeb3Api(chainId, ConnectionType.HTTPS) != null || web3ApiPool.getWeb3Api(chainId, ConnectionType.WSS) != null
+    }
+
     suspend fun getEthereumApi(chainId: String, connectionType: ConnectionType): Web3Api? {
         return runCatching {
             requireConnectionStateAtLeast(chainId, ConnectionState.LIGHT_SYNC)
@@ -137,6 +146,18 @@ class ChainRegistry(
         chainDao.setConnectionState(chainId, connectionState)
     }
 
+    fun selectableWssNodes(chain: Chain): Flow<List<Chain.Node>> {
+        val nodes = chain.nodes.wssNodes()
+        if (!chain.supportsRpcProxy()) return flowOf(nodes)
+
+        return evmRpcProxy.nodeFlow()
+            .map { result ->
+                val nova = result.getOrNull() ?: return@map nodes
+                if (nodes.any { it.unformattedUrl == nova.unformattedUrl }) nodes else listOf(nova) + nodes
+            }
+            .distinctUntilChanged()
+    }
+
     suspend fun setWssNodeSelectionStrategy(chainId: String, strategy: Chain.Nodes.NodeSelectionStrategy) {
         return when (strategy) {
             Chain.Nodes.NodeSelectionStrategy.AutoBalance -> enableAutoBalance(chainId)
@@ -151,7 +172,8 @@ class ChainRegistry(
     private suspend fun setSelectedNode(chainId: ChainId, unformattedNodeUrl: String) {
         val chain = getChain(chainId)
 
-        val chainSupportsNode = chain.nodes.nodes.any { it.unformattedUrl == unformattedNodeUrl }
+        val chainSupportsNode = chain.nodes.nodes.any { it.unformattedUrl == unformattedNodeUrl } ||
+            selectableWssNodes(chain).first().any { it.unformattedUrl == unformattedNodeUrl }
         require(chainSupportsNode) { "Node with url $unformattedNodeUrl is not found for chain $chainId" }
 
         chainDao.setNodePreferences(NodeSelectionPreferencesLocal(chainId, false, unformattedNodeUrl))

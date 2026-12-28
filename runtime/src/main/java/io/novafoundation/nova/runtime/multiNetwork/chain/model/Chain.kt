@@ -51,6 +51,9 @@ data class Chain(
 
     val assetsById = assets.associateBy(Asset::id)
 
+    val forcesLegacyEvmTransactions: Boolean
+        get() = additional?.evm?.txType == "legacy"
+
     data class Additional(
         val defaultTip: BigInteger?,
         val themeColor: String?,
@@ -65,8 +68,12 @@ data class Chain(
         val sessionLength: Int?,
         val sessionsPerEra: Int?,
         val timelineChain: ChainId?,
-        val newFeatures: Set<NewFeature>? = null
-    )
+        val newFeatures: Set<NewFeature>? = null,
+        val evm: Evm? = null
+    ) {
+
+        data class Evm(val txType: String?)
+    }
 
     enum class NewFeature {
         STAKING

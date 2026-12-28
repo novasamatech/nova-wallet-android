@@ -1,11 +1,11 @@
 package io.novafoundation.nova.feature_account_api.presenatation.mixin.importType
 
-import io.novafoundation.nova.common.base.BaseFragment
+import io.novafoundation.nova.common.base.BaseScreenMixin
 
-fun BaseFragment<*, *>.setupImportTypeChooser(mixin: ImportTypeChooserMixin) {
+fun BaseScreenMixin<*>.setupImportTypeChooser(mixin: ImportTypeChooserMixin) {
     mixin.showChooserEvent.observeEvent {
         ImportTypeChooserBottomSheet(
-            context = requireContext(),
+            context = providedContext,
             onChosen = it.onChosen,
             allowedSources = it.allowedTypes
         ).show()

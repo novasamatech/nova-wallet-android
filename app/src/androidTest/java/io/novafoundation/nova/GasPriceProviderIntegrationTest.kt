@@ -4,7 +4,7 @@ import android.util.Log
 import io.novafoundation.nova.common.utils.average
 import io.novafoundation.nova.common.utils.divideToDecimal
 import io.novafoundation.nova.runtime.ethereum.gas.LegacyGasPriceProvider
-import io.novafoundation.nova.runtime.ethereum.gas.MaxPriorityFeeGasProvider
+import io.novafoundation.nova.runtime.ethereum.gas.AutomaticGasPriceProvider
 import io.novafoundation.nova.runtime.ext.Ids
 import io.novafoundation.nova.runtime.multiNetwork.getCallEthereumApiOrThrow
 import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
@@ -21,14 +21,14 @@ class GasPriceProviderIntegrationTest : BaseIntegrationTest() {
         val api = chainRegistry.getCallEthereumApiOrThrow(Chain.Ids.MOONBEAM)
 
         val legacy = LegacyGasPriceProvider(api)
-        val improved = MaxPriorityFeeGasProvider(api)
+        val improved = AutomaticGasPriceProvider(api, legacy)
 
         val legacyStats = mutableSetOf<BigInteger>()
         val improvedStats = mutableSetOf<BigInteger>()
 
         api.newHeadsFlow().map {
-            legacyStats.add(legacy.getGasPrice())
-            improvedStats.add(improved.getGasPrice())
+            legacyStats.add(legacy.getGasPricing().expectedFeePerGas)
+            improvedStats.add(improved.getGasPricing().expectedFeePerGas)
         }
             .take(1000)
             .collect()

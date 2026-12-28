@@ -97,7 +97,7 @@ class SwapSettingsSheetViewModelTest {
         val viewModel = createViewModel()
         viewModel.selection.value = viewModel.selectionFromInput("15")
 
-        assertEquals("${R.string.swap_slippage_warning_too_big}", viewModel.slippageWarningState.first())
+        assertEquals("${R.string.swap_high_tolerance_warning}", viewModel.slippageWarningState.first())
         awaitEnabled(viewModel)
         viewModel.applyClicked()
         assertEquals(0.15, captureResponse().fraction, 1e-12)

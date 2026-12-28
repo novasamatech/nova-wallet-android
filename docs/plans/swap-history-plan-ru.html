@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>История свапов — план данных и реализации</title>
+  <style>
+    :root{--ink:#17263e;--muted:#596980;--blue:#275edb;--teal:#087f79;--line:#dce3ee;--paper:#fff;--bg:#f3f5f9;--amber:#916114}
+    *{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:84px}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+    a{color:var(--blue);text-decoration-thickness:1px;text-underline-offset:3px}a:focus-visible,summary:focus-visible{outline:3px solid #f0b747;outline-offset:4px}
+    .wrap{max-width:1180px;margin:auto;padding:0 36px}header{background:#142541;color:white;padding:64px 0 48px}.eyebrow{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#a9c0ec;font-weight:700}
+    h1{font-size:clamp(32px,4.5vw,56px);line-height:1.13;letter-spacing:-.035em;margin:18px 0 22px;max-width:850px}header p{max-width:820px;color:#d4dfef;font-size:19px}.meta{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:#b7c9e5}
+    nav{position:sticky;top:0;background:#ffffffed;backdrop-filter:blur(12px);border-bottom:1px solid var(--line);z-index:2}nav .wrap{display:flex;gap:24px;overflow:auto;padding-top:15px;padding-bottom:15px}nav a{font-size:13px;font-weight:650;white-space:nowrap;text-decoration:none;color:var(--ink)}
+    main{padding-top:24px;padding-bottom:64px}section{margin:24px 0 36px;padding:32px;background:var(--paper);border:1px solid var(--line);border-radius:18px}h2{font-size:28px;line-height:1.25;letter-spacing:-.025em;margin:0 0 18px}h3{font-size:19px;line-height:1.35;margin:26px 0 10px}p{margin:12px 0}ul,ol{padding-left:24px}li{margin:7px 0}.lead{font-size:18px}.muted,small{color:var(--muted)}.num{color:var(--blue);font-size:13px;font-weight:800;letter-spacing:.08em;display:block;margin-bottom:8px}
+    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.card{border:1px solid var(--line);border-radius:12px;padding:20px}.card h3{margin-top:0}.card p:last-child{margin-bottom:0}.callout{background:#eef4ff;border-left:4px solid var(--blue);padding:16px 20px;border-radius:0 10px 10px 0;margin:20px 0}.warn{background:#fff7e9;border-color:#d69a31}.ok{background:#eaf7f3;border-color:var(--teal)}
+    .badge{display:inline-block;font-size:11px;font-weight:750;line-height:1.6;padding:3px 9px;border-radius:20px;vertical-align:middle;letter-spacing:.03em}.done{color:#08634f;background:#e2f3ec}.todo{color:#204fb3;background:#e9efff}.decision{color:#865511;background:#fff0d5}.out{color:#626b7b;background:#edf0f4}
+    .table{overflow-x:auto;margin:18px 0}table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.55}th{text-align:left;font-weight:700;color:#42516b;background:#f2f5fa}th,td{padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top}td:first-child{font-weight:600}code{font: .88em ui-monospace,SFMono-Regular,Consolas,monospace;background:#edf1f7;border-radius:4px;padding:2px 5px;overflow-wrap:anywhere}header code{background:#293e5d;color:white}
+    details{border:1px solid var(--line);border-radius:12px;margin:13px 0;padding:0 18px}summary{cursor:pointer;font-weight:700;padding:16px 0;line-height:1.5}details .table{margin-top:0}details p{font-size:14px}summary code{font-size:.93em}.legend{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;margin:16px 0}.diagram{overflow:auto;border:1px solid var(--line);border-radius:12px;background:#fafcff;margin:22px 0}.diagram svg{display:block;width:100%;min-width:780px;height:auto}.diagram text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+    .flow{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap;margin:22px 0}.node{flex:1;min-width:155px;border:1px solid var(--line);border-top:3px solid var(--blue);border-radius:9px;padding:16px;background:#f8faff}.node strong{display:block;font-size:15px;line-height:1.4;margin:6px 0}.node span{font-size:13px;color:var(--muted)}.arrow{display:flex;align-items:center;color:#8798b3;font-size:22px}.step{display:grid;grid-template-columns:40px 1fr;gap:15px;margin:23px 0}.step>b{width:36px;height:36px;background:#eaf0ff;color:var(--blue);border-radius:50%;text-align:center;line-height:36px}.step h3{margin:1px 0 6px}.step p{margin:6px 0}
+    .sources{font-size:14px}.sources li{margin:12px 0}footer{border-top:1px solid var(--line);padding:24px 0 40px;font-size:13px;color:var(--muted)}.nowrap{white-space:nowrap}
+    @media(max-width:700px){.wrap{padding:0 16px}header{padding:36px 0}header p{font-size:17px}section{padding:22px 18px;border-radius:12px}h2{font-size:24px}.grid{grid-template-columns:1fr}nav .wrap{gap:18px;padding:12px 16px}.arrow{display:none}.flow{display:grid;grid-template-columns:1fr}.node{min-width:0}th,td{padding:10px}.meta{font-size:12px}}
+    @media print{body{background:white;font-size:11pt}header{background:white;color:var(--ink);padding:16px 0}header p,.eyebrow,.meta{color:var(--muted)}h1{font-size:32pt}nav{display:none}.wrap{max-width:none;padding:0}section{border:0;border-top:1px solid var(--line);border-radius:0;padding:20px 0;margin:12px 0;break-inside:auto}h2,h3,summary{break-after:avoid}.card,.callout,.step,tr,.diagram{break-inside:avoid}details{border:0;padding:0}details::details-content{display:block!important;content-visibility:visible!important}.diagram svg{min-width:0}table{font-size:9pt}.table{overflow:visible}a{color:inherit}.badge{border:1px solid #ccd3dd}footer{padding:12px 0}}
+  </style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="eyebrow">Nova Wallet · Android · NW-2504 / NW-2529</div>
+    <h1>История свапов:<br>данные, связи и исполнение</h1>
+    <p>Один пользовательский обмен — одна запись в истории свапов. Отдельные транзакции продолжают отображаться в истории ассетов через существующий механизм.</p>
+    <div class="meta"><span>9 декабря 2026</span><span>•</span><span>Итоговый план для обсуждения и реализации</span><span>•</span><span>Самостоятельный документ, без добавления в индекс</span></div>
+  </div>
+</header>
+<nav aria-label="Разделы плана"><div class="wrap">
+  <a href="#scope">Границы</a><a href="#today">Что уже есть</a><a href="#model">Схема данных</a><a href="#tables">Таблицы</a><a href="#flows">Сценарии</a><a href="#merge">Устранение дублей</a><a href="#states">Состояния</a><a href="#delivery">Этапы и проверки</a><a href="#sources">Источники</a>
+</div></nav>
+<main class="wrap">
+<section id="scope">
+  <span class="num">01 / ДОГОВОРЁННОСТИ</span><h2>Что именно делаем</h2>
+  <p class="lead">В Swaps → History показываем все новые свапы, запущенные на этом устройстве: обычные on-chain, прямые ChangeNOW и смешанные маршруты с ChangeNOW в конце.</p>
+  <div class="grid">
+    <div class="card"><h3>История свапов</h3><p>Одна строка на всю операцию, независимо от количества шагов, транзакций и попыток. Полная деталка показывает исходную цель, прогресс, фактические результаты и доступное действие.</p></div>
+    <div class="card"><h3>История ассета</h3><p>Существующие записи транзакций конкретного адреса, сети и актива. Сохраняем текущую деталку. Переход к полному составному свапу <strong>не входит в эту задачу</strong>.</p></div>
+  </div>
+  <div class="callout"><strong>ChangeNOW — строго последний шаг.</strong> Поддерживаем, например, Hydration → Polkadot Asset Hub → ChangeNOW → TAO. Выплата TAO завершает обмен. Маршрутов и продолжения после ChangeNOW сейчас нет.</div>
+  <ul>
+    <li>История открывается для <code>selectedMetaAccount</code>. Владелец уже созданной операции фиксируется в самой операции и не меняется при переключении кошелька.</li>
+    <li>Для действующего неоплаченного ордера доступно продолжение через новое подтверждение. Получение статуса по ID определяет условия оплаты. Повтор обмена создаёт новый свап.</li>
+    <li>Общая история кошелька и замена индексаторов новым Nova endpoint — отдельная задача. Наша история свапов не зависит от её выпуска.</li>
+    <li>Не импортируем задним числом все старые on-chain свапы в новую историю. Тестовые ChangeNOW-ордера из неопубликованных сборок не переносим; обычные свапы начинаем записывать после подключения нового пути.</li>
+    <li>Не обещаем синхронизацию журнала между устройствами или восстановление после переустановки.</li>
+  </ul>
+  <p class="muted">Этот документ учитывает последнюю корректировку объёма: прежние предложения связать нажатие в истории ассета с полной деталкой маршрута сейчас исключены. Связь шагов с транзакциями нужна самому исполнителю, но не означает добавление такого перехода в интерфейс.</p>
+</section>
+
+<section id="today">
+  <span class="num">02 / ИСХОДНОЕ СОСТОЯНИЕ</span><h2>Не строим историю с нуля</h2>
+  <div class="table"><table>
+    <thead><tr><th>Часть</th><th>Проверенное состояние</th><th>Что делаем дальше</th></tr></thead>
+    <tbody>
+      <tr><td>История ассетов <span class="badge done">ЕСТЬ В MASTER</span></td><td><code>operations</code> и <code>operation_swaps</code>. История приходит из индексатора; распознанные операции также сохраняются при обновлении баланса.</td><td>Переиспользуем её хранение и обновление.</td></tr>
+      <tr><td>Устранение дублей <span class="badge done">ЕСТЬ В MASTER</span></td><td><code>OperationDao.insertFromRemote()</code> заменяет записи с совпавшими хешами внутри адреса, сети и ассета.</td><td>Не создаём второй механизм сопоставления для свапов.</td></tr>
+      <tr><td>Ожидающая транзакция <span class="badge done">ЕСТЬ</span></td><td>Для on-chain шага хеш и локальная операция сохраняются в одной транзакции до RPC.</td><td>После обновления индексатором маршрут и исходные факты остаются в журнале.</td></tr>
+      <tr><td>Общая операция свапа <span class="badge done">ЕСТЬ</span></td><td>Схема 79 хранит обычные, внешние и смешанные маршруты с подтверждёнными условиями.</td><td>История использует ID свапа независимо от ID ордера.</td></tr>
+      <tr><td>Единый Nova endpoint <span class="badge decision">DRAFT PR</span></td><td><code>POST /v1/history/operations</code> реализован в открытом <a href="https://github.com/novasamatech/nova-infrastructure/pull/94">PR #94</a>. В проверенном <code>main</code> сервиса ещё нет. Работу развёрнутого endpoint не проверяли.</td><td>Готовим совместимые идентификаторы; интеграцию выполняем отдельно после согласования и доступности сервиса.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Новый endpoint собирает <strong>on-chain историю SubQuery</strong>, а не хранит наши маршруты исполнения. ChangeNOW как источник общей истории относится к последующему расширению. Это не замена локальному журналу свапа.</p>
+</section>
+
+<section id="model">
+  <span class="num">03 / МОДЕЛЬ</span><h2>Долговечный журнал и отображаемая история</h2>
+  <p>Разделяем данные, необходимые для безопасного исполнения и восстановления, и заменяемые строки истории ассета. Обновление кэша индексатора не может удалить условия операции, выполненные шаги или известный хеш.</p>
+  <div class="diagram">
+    <svg viewBox="0 0 1040 520" role="img" aria-labelledby="erd-title erd-desc">
+      <title id="erd-title">Связи таблиц истории свапов</title><desc id="erd-desc">Один свап содержит исполняемые шаги. У on-chain шага один внутренний маршрут и одно исполнение; batch хранится одной записью. Внешний шаг связан с отдельными попытками ордеров. История ассета получает отдельное представление транзакции.</desc>
+      <defs><marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#7a8da9"/></marker></defs>
+      <g fill="none" stroke="#7a8da9" stroke-width="2" marker-end="url(#arr)">
+        <path d="M520 110 V190"/><path d="M390 300 V345 H250 V390"/><path d="M650 300 V345 H800 V390"/>
+      </g>
+      <g font-size="13" fill="#596980"><text x="535" y="155">1 свап → N исполняемых шагов</text><text x="75" y="365">Внешний шаг → N попыток ордера</text><text x="665" y="365">Представление транзакции</text></g>
+      <g><rect x="340" y="25" width="360" height="85" rx="12" fill="#eaf0ff" stroke="#9db8ef"/><text x="360" y="55" font-size="16" font-weight="700" fill="#17263e">swaps</text><text x="360" y="82" font-size="14" fill="#42516b">Целый свап · кошелёк · исходная цель</text></g>
+      <g><rect x="260" y="190" width="520" height="110" rx="12" fill="#edf7f5" stroke="#8dbeb5"/><text x="280" y="220" font-size="16" font-weight="700" fill="#17263e">swap_steps</text><text x="280" y="246" font-size="14" fill="#42516b">Тип · порядок · внутренний маршрут в JSON</text><text x="280" y="274" font-size="14" fill="#42516b">Одно on-chain исполнение: состояние · хеш · результат</text></g>
+      <g><rect x="25" y="390" width="485" height="95" rx="12" fill="#fff" stroke="#bac8dc"/><text x="45" y="418" font-size="15" font-weight="700" fill="#17263e">swap_exchanger_a_order_links → exchanger_a_orders</text><text x="45" y="445" font-size="14" fill="#42516b">Отдельная запись на попытку создания ордера</text><text x="45" y="469" font-size="12" fill="#596980">Данные депозита хранятся в ордере</text></g>
+      <g><rect x="570" y="390" width="435" height="95" rx="12" fill="#fff8ec" stroke="#dbc28f"/><text x="590" y="418" font-size="16" font-weight="700" fill="#17263e">operations + operation_swaps</text><text x="590" y="445" font-size="14" fill="#42516b">Существующая история ассета</text><text x="590" y="469" font-size="12" fill="#596980">Без внешнего ключа к журналу свапа</text></g>
+      <text x="520" y="512" text-anchor="middle" font-size="12" fill="#596980">Отдельных таблиц on-chain попыток и их связей больше нет.</text>
+    </svg>
+  </div>
+  <div class="grid">
+    <div class="card"><h3>Разные идентификаторы</h3><p><code>swapId</code> — весь свап. <code>stepId</code> — шаг. <code>sessionId</code> — текущая сессия подписания on-chain шага, защищающая от устаревших callback’ов. <code>orderAttemptId</code> — попытка внешнего ордера. <code>orderId</code> — ID ChangeNOW. <code>transactionHash</code> — подписанная on-chain транзакция.</p></div>
+    <div class="card"><h3>Разные сроки жизни</h3><p>Журнал свапа сохраняется после завершения. Локальная pending-строка истории заменяется индексированной. Кэш первой страницы может обновляться и очищаться. Ни одно из этих действий не удаляет журнал.</p></div>
+  </div>
+  <p><strong>Состояние всей операции вычисляет доменный слой</strong> из состояний исполнения шагов, попыток внешних ордеров и провайдера. Не поддерживаем независимо несколько изменяемых копий статуса для списка, Execution и деталки.</p>
+</section>
+
+<section id="tables">
+  <span class="num">04 / СХЕМА ХРАНЕНИЯ</span><h2>Таблицы и необходимые поля</h2>
+  <p>Ниже — целевой контракт данных, а не утверждение, что все поля уже реализованы. Названия существующих таблиц точные; новые поля и таблицы отмечены отдельно. Физический набор колонок уточняется при соответствующем инкременте и миграции.</p>
+  <div class="legend"><span><span class="badge done">ЕСТЬ</span> в текущем рабочем диффе</span><span><span class="badge todo">ДОБАВИТЬ</span> план реализации</span><span>PK — первичный ключ · FK — внешний ключ</span></div>
+
+  <details open><summary><code>swaps</code> — целая операция <span class="badge done">ЕСТЬ ОСНОВА</span></summary>
+    <div class="table"><table><thead><tr><th>Поле / группа</th><th>Смысл</th><th>Состояние</th></tr></thead><tbody>
+      <tr><td><code>id</code> · PK; <code>metaId</code> · владелец</td><td>Глобальный UUID свапа. FK на кошелёк с каскадным удалением. Индекс по metaId используется для выборки кошелька. Совпадение владельцев свапа и ордера проверяется в транзакции DAO.</td><td>Есть</td></tr>
+      <tr><td>Исходный и целевой актив</td><td>В <code>swaps</code> не дублируются: берём вход первого и выход последнего запланированного шага. Полный подтверждённый маршрут сохраняем до исполнения; выполненные шаги не удаляем при продолжении.</td><td>Поля хранятся только в <code>swap_steps</code>; общая проекция подключена в рабочем диффе</td></tr>
+      <tr><td><code>amountIn, estimatedAmountOut, createdAt</code></td><td>Сохранённые исходные суммы и время; текущий контракт допускает отсутствие даты.</td><td>Есть; текущие суммы — десятичные строки</td></tr>
+      <tr><td>Снимок подтверждения</td><td>Сторона ввода, запрошенная сумма, предельная сумма, допуск, адреса/получатель, подтверждённые комиссии и время. Оценка фиата — только если известна, с валютой и временем оценки.</td><td>В рабочем диффе: requestedAmount, specifiedIn, slippage, confirmedFees; лимиты и подписанты фиксируются в исполнении шага. Фиат и полное подтверждение продолжения — следующий этап</td></tr>
+    </tbody></table></div>
+    <p>Операция — не ссылка на один Exchange ID. Она существует до первого перемещения средств, включая период, когда до ChangeNOW ещё не дошли. Пересмотр условий требует отдельного сохранённого подтверждения; исполненные факты не переписываем.</p>
+  </details>
+
+  <details open><summary><code>swap_steps</code> — исполняемые шаги <span class="badge done">ЕСТЬ</span></summary>
+    <div class="table"><table><thead><tr><th>Поле / группа</th><th>Смысл</th></tr></thead><tbody>
+      <tr><td><code>swapId + id</code> · PK</td><td>FK по swapId → swaps.id. Владелец определяется через свап.</td></tr>
+      <tr><td><code>position, type</code></td><td>Уникальный порядок внутри свапа. Тип шага: ON_CHAIN или EXCHANGER_A.</td></tr>
+      <tr><td><code>route</code> · JSON</td><td>Типизированный список SwapRouteEdgeLocal; Room TypeConverter хранит его как JSON. Упорядоченные рёбра одной операции: exchangeType, входной и выходной актив (chainId + assetId), poolId. Batch — одна запись с несколькими рёбрами. Symbol и precision получаем из ChainRegistry; при отсутствии актива показываем неизвестный токен и не пересчитываем фактическую сумму.</td></tr>
+      <tr><td><code>execution_sessionId</code></td><td>ID только текущей сессии подписания. После отмены до отправки новая сессия заменяет старую; поздние callback’и старой сессии отвергаются.</td></tr>
+      <tr><td>Остальные <code>execution_*</code></td><td>Суммы и лимит в минимальных единицах, комиссии, сеть, время, состояние, подписанный хеш и блок, полученная сумма, отправитель, подписант и тип исполнения. Фактическое списание хранится в <code>actualSpentAmountInPlanks</code>. Для XCM сохраняются <code>destinationChainId</code>, <code>nextDestinationBlock</code>, <code>messageId</code> и <code>destinationBlockHash</code>.</td></tr>
+      <tr><td>Состояние и подписанный хеш</td><td>Хеш и pending истории ассета сохраняются атомарно до RPC. Известный хеш запрещает перезапуск того же шага; неизвестный исход не означает разрешение повторной отправки.</td></tr>
+    </tbody></table></div>
+    <p>Истории on-chain попыток и отдельной таблицы связей нет. До отправки повторное подписание обновляет одно исполнение. Retry из tracking создаёт новый свап. Успешное одобрение multisig и исполнение XCM в исходной сети не равны завершению обмена в целевой сети.</p>
+    <p>Не выводим завершение шага из существующего баланса: сумма следующего шага должна поступать из подтверждённого результата этого маршрута.</p>
+  </details>
+
+  <details open><summary><code>swap_exchanger_a_order_links</code> + существующие ордера <span class="badge done">ЕСТЬ</span></summary>
+    <div class="table"><table><thead><tr><th>Таблица / ключ</th><th>Назначение</th></tr></thead><tbody>
+      <tr><td><code>swap_exchanger_a_order_links</code><br>PK: <code>metaId + orderAttemptId</code></td><td>Связывает попытку ChangeNOW-ордера с <code>swapId + stepId</code>. Связь именно с Exchange A: FK (metaId, orderAttemptId) на его ордер, swapId на свап и (swapId, stepId) на шаг. DAO атомарно проверяет совпадение владельцев и принадлежность связи переданным свапу и шагу. Допускает журнал попыток одного внешнего шага; не означает поддержку нескольких внешних шагов в текущем маршруте.</td></tr>
+      <tr><td><code>exchanger_a_orders</code><br>PK: <code>metaId + orderAttemptId</code></td><td>Запрос создания, полученный <code>orderId</code>, адреса, суммы, пригодность ордера к оплате, подтверждение и данные депозита.</td></tr>
+      <tr><td><code>exchanger_a_order_statuses</code><br>PK: <code>orderId</code></td><td>Последние известные факты провайдера: статус, интервал опроса, фактические суммы, выплата/возврат и хеши.</td></tr>
+    </tbody></table></div>
+    <p>При добавлении общего журнала транзакций назначаем одного владельца состояния отправки депозита. Текущие поля отправки в ордере переносим либо оставляем временным источником с однозначным отображением; две независимо изменяемые копии не вводим. Это отдельная часть миграции, ещё не реализованная в 78 → 79.</p>
+  </details>
+
+  <details open><summary><code>operations</code> + <code>operation_swaps</code> — история ассета <span class="badge done">ЕСТЬ В MASTER</span></summary>
+    <div class="table"><table><thead><tr><th>Таблица / данные</th><th>Назначение</th></tr></thead><tbody>
+      <tr><td><code>operations</code><br>PK: <code>id + address + chainId + assetId</code></td><td>Хеш, время, статус и источник записи: приложение, блокчейн или удалённая история.</td></tr>
+      <tr><td><code>operation_swaps</code></td><td>Тип операции «свап»: входной и выходной актив с суммами, комиссия. FK на соответствующую запись <code>operations</code>.</td></tr>
+      <tr><td>Локальная pending-запись</td><td>Представление отправленной транзакции. Заменяется удалёнными данными при совпадении; не является всей составной операцией.</td></tr>
+    </tbody></table></div>
+    <p>Не добавляем из этой таблицы обязательный внешний ключ к журналу свапа и не меняем навигацию истории ассета. Очистка кэша не каскадирует в журнал.</p>
+  </details>
+  <div class="callout warn"><strong>Единицы сумм фиксируем до миграции.</strong> В существующей общей операции и API провайдера суммы представлены десятичными строками; в on-chain моделях — целыми минимальными единицами. Новые on-chain результаты храним как целые значения с точным активом. Конвертируем в API-формат только на границе провайдера. Не смешиваем обе единицы в одной колонке и не используем <code>Double</code>.</div>
+</section>
+
+<section id="flows">
+  <span class="num">05 / ПОВЕДЕНИЕ</span><h2>Как данные появляются и меняются</h2>
+  <h3>Обычный on-chain свап</h3>
+  <div class="flow">
+    <div class="node"><span>1 · Подтверждение</span><strong>Сохранить операцию и шаги</strong><span>Кошелёк, цель, условия; до первой подписи.</span></div><div class="arrow">→</div>
+    <div class="node"><span>2 · Подпись</span><strong>Сохранить исполнение и хеш</strong><span>Запись хеша обязательна до RPC.</span></div><div class="arrow">→</div>
+    <div class="node"><span>3 · Отправка</span><strong>Записать известный исход</strong><span>Добавить pending транзакции в существующую историю.</span></div><div class="arrow">→</div>
+    <div class="node"><span>4 · Подтверждение сети</span><strong>Сохранить фактический результат</strong><span>Обновить шаги и состояние целого свапа.</span></div>
+  </div>
+  <p>Открытие формы и котировка историю не пополняют. Подготовленная операция хранится до подписи для безопасности. В Swaps → History запись видна с момента запуска исполнения как Not started, в истории ассета pending появляется при сохранении подписанного хеша. Отмена до хеша не выдаётся за отправленную транзакцию.</p>
+  <p>Запись должна работать в обоих существующих путях: полном исполнении и отправке первого шага. Отправленное multisig-подтверждение не помечаем как исполненный обмен. Итог всей операции зависит от фактически завершённых шагов.</p>
+
+  <h3>Прямой ChangeNOW</h3>
+  <ol>
+    <li>Сохранить общую операцию и весь маршрут → атомарно зарезервировать запрос попытки и связь с существующим шагом → создать ордер → сохранить ответ. Потерянный ответ остаётся отдельным CreationPending с неизвестным результатом, без повторного POST.</li>
+    <li>Показать ордер в истории уже до отправки депозита. Сохранённый ордер без хеша — самостоятельное состояние, а не потерянная операция.</li>
+    <li>Проверить пригодность ордера и подтверждённые условия → подписать депозит → записать хеш → отправить через RPC.</li>
+    <li>Отслеживать депозит и ChangeNOW. Успешная отправка депозита не равна успешному обмену.</li>
+    <li>Показать фактическую выплату, возврат либо соответствующее состояние провайдера. Выплата завершает маршрут.</li>
+  </ol>
+
+  <h3>Hydration → Asset Hub → ChangeNOW → TAO</h3>
+  <div class="flow">
+    <div class="node"><span>On-chain шаги</span><strong>Исполнить на Hydration</strong><span>Сохранить фактический результат и использованные транзакции.</span></div><div class="arrow">→</div>
+    <div class="node"><span>XCM</span><strong>Дождаться подтверждённой доставки</strong><span>Исходная отправка и получение на Asset Hub — разные факты.</span></div><div class="arrow">→</div>
+    <div class="node"><span>Внешний шаг</span><strong>Создать ордер по фактической сумме</strong><span>Учесть комиссии, точность, лимиты и свежую котировку.</span></div><div class="arrow">→</div>
+    <div class="node"><span>Финал</span><strong>Отправить депозит и дождаться TAO</strong><span>Всё время сохраняется один ID общей операции.</span></div>
+  </div>
+  <p>Если после on-chain части ордер создать нельзя, операция не исчезает: видно, что выполнено и в каком активе/сети остались средства. Не используем весь баланс Asset Hub как сумму этого маршрута. При изменении допустимых условий требуется обновлённое подтверждение.</p>
+
+  <h3>Два экрана — согласованные факты</h3>
+  <div class="table"><table><thead><tr><th>Где</th><th>Что видит пользователь</th></tr></thead><tbody>
+    <tr><td>Swaps → History</td><td>Один смешанный обмен с исходным Pay, конечной целью Receive и состоянием всей операции.</td></tr>
+    <tr><td>Деталка свапа из этого списка</td><td>Шаги, их исполнение, попытки внешних ордеров, реквизиты и реальные результаты; действие определяется доменным состоянием.</td></tr>
+    <tr><td>История ассета Hydration / Asset Hub / TAO</td><td>Существующие распознанные свапы, переводы или зачисления, которые предоставляет источник соответствующей сети. Не обещаем одинаковое число строк на всех сетях и не преобразуем их в целый маршрут.</td></tr>
+  </tbody></table></div>
+</section>
+
+<section id="merge">
+  <span class="num">06 / ЛОКАЛЬНОЕ И УДАЛЁННОЕ</span><h2>Устранение дублей уже существует</h2>
+  <p>Сопоставляем <strong>локальную pending-транзакцию и ту же транзакцию из индексатора</strong>. Нам не нужно угадывать полный маршрут по истории ассета.</p>
+  <div class="flow">
+    <div class="node"><span>Сразу после отправки</span><strong>Локальная запись</strong><span>Адрес A · сеть C · актив X · хеш H · в обработке</span></div><div class="arrow">→</div>
+    <div class="node"><span>Индексатор догнал сеть</span><strong>Получена запись с хешем H</strong><span>Подтверждённые статус, суммы и комиссия</span></div><div class="arrow">→</div>
+    <div class="node"><span>Одна транзакция Room</span><strong>Заменить локальное представление</strong><span>Общая операция и журнал исполнения сохраняются.</span></div>
+  </div>
+  <p><code>OperationDao.insertFromRemote()</code> уже удаляет совпадающие по хешу записи в границах <code>address + chainId + assetId</code>, затем сохраняет полученный набор. Несколько удалённых событий одной batch-транзакции могут остаться несколькими корректными строками — хеш не является уникальным ID строки истории.</p>
+  <div class="grid">
+    <div class="card"><h3>Что переиспользуем</h3><ul><li>Таблицы и DAO истории ассета.</li><li>Существующий путь регистрации отправленного перевода.</li><li>Атомарную замену записей по хешу.</li><li>Текущие источники индексированной истории.</li></ul></div>
+    <div class="card"><h3>Как обновляется история ассета</h3><ul><li>Ожидающая запись on-chain свапа сохраняется вместе с подписанным хешем.</li><li>Очистка старой страницы сохраняет ожидающие операции, пока их хеш не появился в сети или у индексатора.</li><li>Если ответ RPC пришёл позже сетевых данных, локальная запись перевода не создаёт дубль.</li><li>Ошибка записи в историю ассета после RPC не отменяет известный результат отправки депозита.</li></ul></div>
+  </div>
+  <h3>Когда появится интеграция нового endpoint</h3>
+  <p>В проверенном draft-контракте уже определены два ключа: <code>id</code> — устранение дублей между серверными страницами; <code>address + chainId + extrinsicHash</code> — замена локального pending. Не придумываем иной контракт заранее. На стороне endpoint уже выполняются группировка свапа, скрытие служебных переводов и определение типа.</p>
+  <p>Кэшируем только успешную первую страницу без фильтров, отдельно для кошелька и ассета. Следующие/фильтрованные страницы живут в сессии списка. Ошибка загрузки сохраняет кэш и pending. Пустая страница с ненулевым <code>nextCursor</code> не означает конец истории; неполные сети берём из <code>missingChains</code>.</p>
+  <p class="muted">Эта интеграция относится к общей истории, не является блокером NW-2529 и не добавляется к текущему объёму только ради свапов.</p>
+</section>
+
+<section id="states">
+  <span class="num">07 / СОСТОЯНИЯ И ВЛАДЕЛЬЦЫ</span><h2>Экран отображает состояние, а не вычисляет его</h2>
+  <div class="table"><table><thead><tr><th>Доменная ситуация</th><th>Что показываем / разрешаем</th><th>Что нельзя заключать</th></tr></thead><tbody>
+    <tr><td>Ордер готов к депозиту</td><td>В истории доступно продолжение с повторной проверкой условий ордера и подтверждением.</td><td>Не запускать подпись при открытии истории или восстановлении процесса.</td></tr>
+    <tr><td>Идёт подпись</td><td>Одна активная сессия подписания; параллельное подтверждение заблокировано.</td><td>Повторный тап не создаёт вторую отправку.</td></tr>
+    <tr><td>Хеш сохранён, исход неизвестен</td><td>Сохранённый хеш и неопределённость. Наблюдаем исход.</td><td>Нельзя считать, что транзакция точно отправлена или точно не отправлена. Не повторять депозит.</td></tr>
+    <tr><td>XCM отправлен, доставка неизвестна</td><td>Ожидание получения на целевой сети.</td><td>Старый баланс в целевой сети не подтверждает доставку.</td></tr>
+    <tr><td>Сеть получения подтвердила ошибку XCM</td><td>Показываем ошибку доставки и блок назначения. Завершаем опрос.</td><td>Ошибка доставки не доказывает возврат. Продолжение и повторное списание недоступны.</td></tr>
+    <tr><td>ChangeNOW обрабатывает обмен</td><td>Последний известный этап, реквизиты и доступность обновления.</td><td>Ошибка GET / 404 не означает Failed или Expired.</td></tr>
+    <tr><td>Выплата / возврат подтверждены</td><td>Фактические суммы и доступные хеши. Неизвестные реквизиты остаются неизвестными.</td><td>Не выдавать оценку за фактически полученную сумму.</td></tr>
+    <tr><td>Ошибка после выполненного префикса</td><td>Выполненные шаги и место оставшихся средств сохранены.</td><td>Не представлять весь маршрут как успешно завершённый и не повторять выполненные шаги.</td></tr>
+  </tbody></table></div>
+  <p>Названия конкретных sealed-вариантов определяем в доменной модели. Состояние не выводится во Fragment из <code>null</code>-хеша. Отсутствующие необязательные реквизиты могут быть nullable; режимы исполнения и исходы — явные варианты.</p>
+  <div class="table"><table><thead><tr><th>Слой</th><th>Ответственность</th></tr></thead><tbody>
+    <tr><td>Исполнитель / интерактор</td><td>Подтверждение, последовательность шагов, разрешение следующего действия, финансовые ограничения, сохранение фактов до необратимого действия.</td></tr>
+    <tr><td>Источники и DAO</td><td>Хранение, транспорт, транзакционность, уникальность и защита от устаревших записей. Кэш остаётся в источнике.</td></tr>
+    <tr><td>Репозиторий</td><td>Преобразование сохранённых/полученных данных в доменную модель; объединение нужных источников без утечки Room-моделей в UI.</td></tr>
+    <tr><td>ViewModel</td><td>Наблюдение, состояние экрана, форматирование через существующих владельцев, обработка действий.</td></tr>
+    <tr><td>Fragment</td><td>Отрисовка общей модели и передача нажатий. Без ветвления по источнику, типу ордера или правилам исполнения.</td></tr>
+  </tbody></table></div>
+  <p>Execution, список и деталка читают одни факты. Опрос провайдера делят через существующий tracker; фон останавливает периодический опрос. Просмотр локальных данных доступен при offline и региональном отказе.</p>
+</section>
+
+<section id="delivery">
+  <div class="card"><h3>Два экрана деталей</h3><p>История ассета открывает исходную деталку транзакции. Swaps → History показывает весь маршрут, его попытки и состояния из локального журнала выбранного кошелька.</p></div>
+  <span class="num">08 / ПОСЛЕДОВАТЕЛЬНОСТЬ</span><h2>Реализация и проверка на 14 декабря 2026 года</h2>
+  <div class="step"><b>0</b><div><h3>Основа общей операции</h3><p>Room 78 → 79 создаёт три таблицы. Один swapId объединяет маршрут, его исполнения и внешние попытки. Тестовые ордера не импортируются в журнал.</p></div></div>
+  <div class="step"><b>1</b><div><h3>Журнал исполнения и обычные свапы</h3><p>Одиночный on-chain шаг запускается на Confirm. Остальные маршруты запускает Execution. Общий startSwap сохраняет путь до подписи. Одна batch-транзакция соответствует одному исполняемому шагу.</p></div></div>
+  <div class="card"><h3>Возобновление после перезапуска</h3><p>История сверяет исходную транзакцию и фактическое получение. Для XCM учитываются ID сообщения, финализированный блок, актив и адрес получателя. Без однозначного совпадения дальнейшая трата заблокирована. Продолжение пересчитывает остаток исходного маршрута и сохраняет его ID. Автоматического пропуска шагов по балансу нет.</p></div>
+  <div class="step"><b>2</b><div><h3>Первый смешанный маршрут до ChangeNOW</h3><p>Перед созданием ордера проверяется финальность исходной операции и фактическое зачисление. Учитываются комиссия, точность и подтверждённый минимум. При невозможности продолжить видны полученный актив, сумма и сеть.</p></div></div>
+  <div class="step"><b>3</b><div><h3>Продолжение неоплаченного ордера</h3><p>Для D2 получаем актуальные условия существующего ордера по ID. Повторный POST не нужен. Если ID так и не был получен, пользователь может явно подтвердить новую попытку в рамках того же шага.</p></div></div>
+  <div class="step"><b>4</b><div><h3>Полнота списка и деталей</h3><p>Доступны группировка по дням, фильтры состояния и маршрута, шаги, попытки, поддержка и повтор. Сумма возврата относится к активу депозита.</p></div></div>
+  <div class="step"><b>5</b><div><h3>Отдельный проход по корнер-кейсам перед релизом</h3><p>Сохранены прежние сообщения и интервалы опроса, сверка с индексатором, RPC и ChangeNOW. После появления хеша депозит можно отслеживать в истории, закрыв ожидание. Неизвестный исход исключает повторную отправку.</p></div></div>
+  <div class="callout"><strong>Смена backend-источника — отдельный поток работ.</strong> Не реализуем параллельно весь NW-2402 в задаче свапов. При подключении нового endpoint сохраняем ту же роль pending и используем его контракт идентификаторов.</div>
+
+  <h3>Миграции и сохранность данных</h3>
+  <ul>
+    <li>78 → 79 создаёт пустые таблицы через Room AutoMigration, без вставок и onPostMigrate. ChangeNOW ещё не опубликован: перенос тестовых ордеров не нужен. Новые свапы получают отдельный ID.</li>
+    <li>Неизвестные старые даты и отсутствующие факты не заполняем текущим временем, балансом или котировкой.</li>
+    <li>Будущие изменения уже опубликованной схемы потребуют отдельной миграции. Текущую неопубликованную схему 79 исправляем без повышения версии; on-chain таблицы попыток не планируются.</li>
+    <li>Замена строки индексатором не удаляет свап, исполнение шага или попытку внешнего ордера. Удаление кошелька очищает принадлежащий ему журнал; поздний ответ не восстанавливает запись.</li>
+  </ul>
+
+  <h3>Матрица обязательных проверок</h3>
+  <div class="table"><table><thead><tr><th>Сценарий</th><th>Ожидаемый результат</th></tr></thead><tbody>
+    <tr><td>Повторное подтверждение / двойной тап</td><td>Не создаёт дубли операций, ордеров или одновременных отправок.</td></tr>
+    <tr><td>Остановка до/после записи хеша и RPC</td><td>Сохраняется точная граница между неподписанным, подписанным и известным исходом; неизвестная отправка не повторяется.</td></tr>
+    <tr><td>Несколько рёбер в одном batch</td><td>Один исполняемый шаг хранит внутренний маршрут batch и одно исполнение транзакции; корректные отдельные события истории ассета не теряются.</td></tr>
+    <tr><td>Локальный pending → запись индексатора</td><td>Нет дубликата в одном scope; journal не удаляется; обновляется фактический результат строки.</td></tr>
+    <tr><td>Индексатор запаздывает / первая страница не содержит транзакцию</td><td>Pending не исчезает из-за возраста или обновления страницы. Политика бесконечно неподтверждённых записей остаётся явной.</td></tr>
+    <tr><td>XCM и старый баланс / два параллельных свапа</td><td>Посторонние средства не считаются результатом нужного шага; одно зачисление не используется как результат двух маршрутов.</td></tr>
+    <tr><td>Ордер не создан после успешного префикса</td><td>История сохраняет выполненные шаги и место средств; автоматического повторного POST или списания нет.</td></tr>
+    <tr><td>Ошибка статуса, 404, On hold, поздний ответ</td><td>Последние факты не теряются, состояние не откатывается; ошибка обновления не превращается в терминальный исход.</td></tr>
+    <tr><td>Смена / удаление кошелька</td><td>Чужие строки не появляются, старый запрос не перезаписывает новую историю, удалённый журнал не восстанавливается.</td></tr>
+    <tr><td>Создание таблиц 78 → 79</td><td>Новые таблицы пусты, внешние ключи и индексы корректны; существующие таблицы не меняются. Перенос тестовых ордеров не выполняется.</td></tr>
+    <tr><td>Offline / 451 / исчезнувший каталог</td><td>Сохранённая история доступна, ошибка чтения отличима от пустой/удалённой записи, просмотр не требует новой котировки.</td></tr>
+  </tbody></table></div>
+  <p class="muted">Локальная проверка включает JVM-тесты и сгенерированный SQL перехода 78 → 79 на SQLite. Для выпуска остаются проверка человеком, Android-тесты на устройстве и сверка событий реальных сетей. <a href="NW-2466-exchanger-a-tao.md">Реестр D/S/M/H с реализацией и сценариями проверки</a>.</p>
+</section>
+
+<section id="questions">
+  <span class="num">09 / РЕШЕНИЯ, КОТОРЫЕ НЕЛЬЗЯ ПОДМЕНИТЬ ДОГАДКОЙ</span><h2>Что остаётся согласовать</h2>
+  <p>План структуры и последовательности определён. Следующие продуктовые и внешние контракты остаются открытыми; это не повод отмечать соответствующие сценарии реализованными.</p>
+  <ol>
+    <li><strong>Pending, которого нет у индексатора.</strong> Сколько ждать и что показывать при длительной неопределённости. В спецификации общей истории это открытый вопрос; время само по себе не доказывает ошибку транзакции.</li>
+    <li><strong>Приёмка XCM на поддержанных сетях.</strong> Проверить реальные события и примеры с изменением ID сообщения на промежуточной сети. При недостатке доказательств средства не отправляются дальше.</li>
+
+    <li><strong>Поздние факты провайдера.</strong> Гарантии выплаты/возврата и их хешей в первом финальном ответе, поздний депозит, недоплата/переплата, поздний статус после expiry (D6/S6).</li>
+
+    <li><strong>Приёмка нового endpoint.</strong> PR и контракт пока Draft; наличие реализации не подтверждает deployment. Интеграция клиентов требует проверки доступного сервиса и согласования контракта.</li>
+  </ol>
+</section>
+
+<section id="sources" class="sources">
+  <span class="num">10 / ИСТОЧНИКИ</span><h2>На чём основан план</h2>
+  <ol>
+    <li><a href="https://github.com/novasamatech/nova-team-hub/blob/spec/transaction-history/specs/transaction-history/index.md#architecture">Архитектура общей истории</a> — отдельные pending и кэш, единый источник; история вкладки Swaps пока остаётся отдельной. Draft от 23 ноября.</li>
+    <li><a href="https://github.com/novasamatech/nova-team-hub/blob/spec/transaction-history/specs/transaction-history/history-loading.md">Правила загрузки и объединения истории</a> — scope кошелька/ассета, первая страница, замена pending, фильтры и ошибки.</li>
+    <li><a href="https://github.com/novasamatech/nova-infrastructure/pull/94">PR #94: сервис истории</a> и <a href="https://github.com/novasamatech/nova-infrastructure/blob/e8cf4faa8cbafd048b0c1199c439ac75099b9de9/history/docs/contracts/client-api.md">проверенный клиентский контракт</a> — <code>POST /v1/history/operations</code>, ключи сопоставления и пагинация. На момент проверки PR открыт и Draft.</li>
+    <li><a href="https://github.com/novasamatech/nova-wallet-android/blob/master/core-db/src/main/java/io/novafoundation/nova/core_db/dao/OperationDao.kt#L145-L189">OperationDao</a> — существующее сопоставление по хешам и очистка кэша.</li>
+    <li><a href="https://github.com/novasamatech/nova-wallet-android/blob/master/feature-assets/src/main/java/io/novafoundation/nova/feature_assets/data/repository/TransactionHistoryRepository.kt#L85-L117">Загрузка первой страницы истории ассета</a> — получение и сохранение удалённых записей.</li>
+    <li><a href="https://github.com/novasamatech/nova-wallet-android/blob/master/feature-wallet-impl/src/main/java/io/novafoundation/nova/feature_wallet_impl/data/network/blockchain/updaters/balance/FullSyncPaymentUpdater.kt#L76-L150">История при обновлении баланса</a> — сохранение распознанных on-chain свапов.</li>
+    <li><a href="https://github.com/novasamatech/nova-wallet-android/blob/master/feature-swap-impl/src/main/java/io/novafoundation/nova/feature_swap_impl/data/repository/SwapTransactionHistoryRepository.kt#L28-L52">Заготовка pending-свапа</a> — закомментированная запись при отправке.</li>
+    <li>Рабочая ветка <code>codex/NW-2529-mixed-routes</code>, основа <code>482da5049</code>, незакоммиченный первый инкремент и решения пользователя от 9 декабря: ChangeNOW только последним, D2 после первого смешанного маршрута, без перехода из истории ассета в полный свап.</li>
+  </ol>
+</section>
+</main>
+<footer><div class="wrap">Документ автономный: стили и схемы включены в HTML, внешних библиотек и сетевых запросов для просмотра нет. Ссылки на источники открываются по нажатию. В индекс документации не добавлен.</div></footer>
+</body>
+</html>

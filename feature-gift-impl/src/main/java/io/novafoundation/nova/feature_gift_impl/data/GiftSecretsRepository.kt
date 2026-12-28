@@ -13,6 +13,8 @@ interface GiftSecretsRepository {
     suspend fun putGiftAccountSeed(accountId: ByteArray, seed: ByteArray)
 
     suspend fun getGiftAccountSeed(accountId: ByteArray): ByteArray?
+
+    suspend fun removeGiftAccountSeed(accountId: ByteArray)
 }
 
 class RealGiftSecretsRepository(
@@ -20,11 +22,18 @@ class RealGiftSecretsRepository(
 ) : GiftSecretsRepository {
 
     override suspend fun putGiftAccountSeed(accountId: ByteArray, seed: ByteArray) = withContext(Dispatchers.IO) {
-        encryptedPreferences.putEncryptedString(giftAccountKey(accountId), seed.toHexString())
+        val key = giftAccountKey(accountId)
+        val encodedSeed = seed.toHexString()
+        encryptedPreferences.putEncryptedStringAndCommit(key, encodedSeed)
+        check(encryptedPreferences.getDecryptedString(key) == encodedSeed) { "Could not verify stored gift seed" }
     }
 
     override suspend fun getGiftAccountSeed(accountId: ByteArray): ByteArray? = withContext(Dispatchers.IO) {
         encryptedPreferences.getDecryptedString(giftAccountKey(accountId))?.fromHex()
+    }
+
+    override suspend fun removeGiftAccountSeed(accountId: ByteArray) = withContext(Dispatchers.IO) {
+        encryptedPreferences.removeKey(giftAccountKey(accountId))
     }
 
     private fun giftAccountKey(accountId: ByteArray) = "${accountId.toHexString()}:$GIFT_SECRETS"

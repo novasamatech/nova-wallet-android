@@ -3,6 +3,7 @@ package io.novafoundation.nova.feature_settings_impl.di
 import android.content.Context
 import coil.ImageLoader
 import io.novafoundation.nova.analytics.AnalyticsOptOutManager
+import io.novafoundation.nova.analytics.AnalyticsService
 import io.novafoundation.nova.common.address.AddressIconGenerator
 import io.novafoundation.nova.common.data.network.AppLinksProvider
 import io.novafoundation.nova.common.data.network.coingecko.CoinGeckoLinkParser
@@ -50,6 +51,8 @@ interface SettingsFeatureDependencies {
     fun preferences(): io.novafoundation.nova.common.data.storage.Preferences
 
     val analyticsOptOutManager: AnalyticsOptOutManager
+
+    val analyticsService: AnalyticsService
 
     val maskingModeUseCase: MaskingModeUseCase
 

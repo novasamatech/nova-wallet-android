@@ -11,6 +11,7 @@ import io.novafoundation.nova.common.utils.multiResult.RetriableMultiResult
 import io.novafoundation.nova.common.utils.multiResult.runMultiCatching
 import io.novafoundation.nova.common.utils.orZero
 import io.novafoundation.nova.common.utils.provideContext
+import io.novafoundation.nova.common.utils.runCatchingCancellable
 import io.novafoundation.nova.common.utils.takeWhileInclusive
 import io.novafoundation.nova.common.utils.tip
 import io.novafoundation.nova.feature_account_api.data.ethereum.transaction.TransactionOrigin
@@ -19,6 +20,7 @@ import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicServic
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicService.SubmissionOptions
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSplitter
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
+import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmissionCallbacks
 import io.novafoundation.nova.feature_account_api.data.extrinsic.FormExtrinsicWithOrigin
 import io.novafoundation.nova.feature_account_api.data.extrinsic.FormMultiExtrinsicWithOrigin
 import io.novafoundation.nova.feature_account_api.data.extrinsic.SubmissionOrigin
@@ -95,12 +97,20 @@ class RealExtrinsicService(
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
         formExtrinsic: FormExtrinsicWithOrigin
-    ): Result<ExtrinsicSubmission> = runCatching {
-        val (extrinsic, submissionOrigin, _, callExecutionType, signingHierarchy) = buildSubmissionExtrinsic(chain, origin, formExtrinsic, submissionOptions)
-        val hash = rpcCalls.submitExtrinsic(chain.id, extrinsic)
-
-        ExtrinsicSubmission(hash, submissionOrigin, callExecutionType, signingHierarchy)
+    ): Result<ExtrinsicSubmission> = runCatchingCancellable {
+        val singleSubmission = buildSubmissionExtrinsic(chain, origin, formExtrinsic, submissionOptions)
+        if (submissionCallbacks != null) {
+            val submission = singleSubmission.toSubstrateSubmission()
+            submissionCallbacks.broadcastRecorded(submission) {
+                rpcCalls.submitExtrinsic(chain.id, singleSubmission.extrinsic, expectedHash = submission.hash)
+            }
+            submission
+        } else {
+            val hash = rpcCalls.submitExtrinsic(chain.id, singleSubmission.extrinsic)
+            singleSubmission.toSubstrateSubmission(hash)
+        }
     }
 
     override suspend fun submitMultiExtrinsicAwaitingInclusion(
@@ -129,10 +139,13 @@ class RealExtrinsicService(
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
         formExtrinsic: FormExtrinsicWithOrigin
     ): Result<Flow<ExtrinsicWatchResult<ExtrinsicStatus>>> = runCatching {
         val singleSubmission = buildSubmissionExtrinsic(chain, origin, formExtrinsic, submissionOptions)
 
+        submissionCallbacks?.onSigned()
+        submissionCallbacks?.onBeforeBroadcast(singleSubmission.toSubstrateSubmission())
         rpcCalls.submitAndWatchExtrinsic(chain.id, singleSubmission.extrinsic)
             .map { ExtrinsicWatchResult(it, singleSubmission.submissionHierarchy) }
             .takeWhileInclusive { !it.status.terminal }
@@ -142,9 +155,10 @@ class RealExtrinsicService(
         chain: Chain,
         origin: TransactionOrigin,
         submissionOptions: SubmissionOptions,
+        submissionCallbacks: ExtrinsicSubmissionCallbacks?,
         formExtrinsic: FormExtrinsicWithOrigin
     ): Result<ExtrinsicExecutionResult> {
-        return submitAndWatchExtrinsic(chain, origin, submissionOptions, formExtrinsic)
+        return submitAndWatchExtrinsic(chain, origin, submissionOptions, submissionCallbacks, formExtrinsic)
             .awaitInBlock()
             .map { determineExtrinsicOutcome(it, chain) }
     }
@@ -368,6 +382,15 @@ class RealExtrinsicService(
         val signingHierarchy = signer.getSigningHierarchy()
 
         return SingleSubmission(extrinsic, submissionOrigin, feePayment, signer.callExecutionType(), signingHierarchy)
+    }
+
+    private fun SingleSubmission.toSubstrateSubmission(hash: String = extrinsic.extrinsicHex.extrinsicHash()): ExtrinsicSubmission.Substrate {
+        return ExtrinsicSubmission.Substrate(
+            hash = hash,
+            submissionOrigin = submissionOrigin,
+            callExecutionType = callExecutionType,
+            submissionHierarchy = submissionHierarchy
+        )
     }
 
     private fun SubmissionOptions.toBuilderFactoryOptions(): ExtrinsicBuilderFactory.Options {

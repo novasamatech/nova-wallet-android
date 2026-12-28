@@ -34,7 +34,7 @@ class Web3ApiPool(private val web3ApiFactory: Web3ApiFactory) {
         }
 
         val (web3Api, updatableNodes) = pool.getOrPut(chain.id to ConnectionType.HTTPS) {
-            web3ApiFactory.createHttps(chainNodes)
+            web3ApiFactory.createHttps(chain)
         }
 
         updatableNodes?.updateNodes(chainNodes)

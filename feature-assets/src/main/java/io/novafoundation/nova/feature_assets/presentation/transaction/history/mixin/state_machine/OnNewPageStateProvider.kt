@@ -82,10 +82,9 @@ object OnNewPageStateProvider : TransactionStateMachine.StateProvider<Action.New
         page: DataPage<Operation>,
         sideEffectListener: (TransactionStateMachine.SideEffect) -> Unit
     ): State {
+        val newData = appendIndexedPage(state.data, page)
         return when (nextPageOffset) {
             is PageOffset.Loadable -> {
-                val newData = state.data + page
-
                 // we want to load at least one complete page without user scrolling
                 // we also don't wont to stop loading if no relevant items were fetched
                 if (newData.size < TransactionStateMachine.PAGE_SIZE || page.isEmpty()) {
@@ -108,10 +107,27 @@ object OnNewPageStateProvider : TransactionStateMachine.StateProvider<Action.New
             }
 
             PageOffset.FullData -> State.FullData(
-                data = state.data + page,
+                data = newData,
                 allAvailableFilters = state.allAvailableFilters,
                 usedFilters = state.usedFilters
             )
         }
     }
+
+    private fun appendIndexedPage(existing: List<Operation>, page: List<Operation>): List<Operation> {
+        val indexedTransfers = page.mapNotNull { it.transferKey() }.toHashSet()
+        val retained = existing.filterNot { operation ->
+            val key = operation.transferKey()
+            operation.isLocalDraft && key != null && key in indexedTransfers
+        }
+        return retained + page
+    }
+
+    private fun Operation.transferKey(): TransferKey? {
+        if (type !is Operation.Type.Transfer) return null
+        val hash = extrinsicHash?.lowercase() ?: return null
+        return TransferKey(chainId = chainAsset.chainId, assetId = chainAsset.id, account = address.lowercase(), hash = hash)
+    }
+
+    private data class TransferKey(val chainId: String, val assetId: Int, val account: String, val hash: String)
 }

@@ -75,7 +75,8 @@ fun mapRemoteChainToLocal(
             sessionLength = it[SESSION_LENGTH].asGsonParsedIntOrNull(),
             sessionsPerEra = it[SESSIONS_PER_ERA].asGsonParsedIntOrNull(),
             timelineChain = it[TIMELINE_CHAIN] as? ChainId,
-            newFeatures = mapNewChainFeatures(it["newFeatures"])
+            newFeatures = mapNewChainFeatures(it["newFeatures"]),
+            evm = (it["evm"] as? Map<*, *>)?.let { evm -> Chain.Additional.Evm(txType = evm["txType"] as? String) }
         )
     }
 

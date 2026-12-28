@@ -275,7 +275,12 @@ class BittensorSubmissionExecutor(
             coroutineScope {
                 val build = async {
                     val options = ExtrinsicService.SubmissionOptions(batchMode = BatchMode.BATCH_ALL)
-                    extrinsicService.submitAndWatchExtrinsic(chain, TransactionOrigin.WalletWithId(metaId), options, formExtrinsic)
+                    extrinsicService.submitAndWatchExtrinsic(
+                        chain,
+                        TransactionOrigin.WalletWithId(metaId),
+                        options,
+                        formExtrinsic = formExtrinsic
+                    )
                 }
 
                 if (bounded) {

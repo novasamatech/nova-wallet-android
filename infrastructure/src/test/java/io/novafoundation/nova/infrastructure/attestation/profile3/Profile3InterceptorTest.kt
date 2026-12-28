@@ -2,8 +2,11 @@ package io.novafoundation.nova.infrastructure.attestation.profile3
 
 import com.google.gson.Gson
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.awaitCancellation
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -62,6 +65,7 @@ class Profile3InterceptorTest {
                 .code(answer.status)
                 .message("test")
                 .body(body)
+                .header("Content-Type", body.contentType().toString())
                 .apply { answer.challenge?.let { header("WWW-Authenticate", it) } }
                 .build()
         }
@@ -80,14 +84,28 @@ class Profile3InterceptorTest {
 
         val responses = mutableListOf<Int>()
 
+        val retryAfterValues = mutableListOf<String?>()
+
         var calls = 0
 
         var waitForever = false
 
         var failAtCall: Int? = null
 
+        var cancelBootstrap = false
+
+        var rejectAdmission = false
+
+        var admissions = 0
+
+        override suspend fun beforeNetwork(origin: HttpUrl) {
+            admissions += 1
+            if (rejectAdmission) throw IOException("Rate cooldown")
+        }
+
         override suspend fun token(origin: HttpUrl): Profile3TokenRecord {
             calls += 1
+            if (cancelBootstrap) throw CancellationException("Cancelled")
             if (waitForever) awaitCancellation()
             if (calls == failAtCall) throw IOException("Bootstrap unavailable")
             return factory.create(scope, "opaque-$calls", 1, 301, clock.now, clock.boot)
@@ -99,6 +117,7 @@ class Profile3InterceptorTest {
 
         override suspend fun recordResponse(record: Profile3TokenRecord, status: Int, code: String?, retryAfter: String?) {
             responses += status
+            retryAfterValues += retryAfter
         }
     }
 
@@ -107,7 +126,8 @@ class Profile3InterceptorTest {
     private val request = Request.Builder().url("https://infra.test/v1/bittensor/subnets?page=1").build()
 
     private fun execute(provider: Provider, backend: Backend, request: Request = this.request, timeout: Long = 150_000): Response {
-        val interceptor = Profile3Interceptor(provider, gson, timeout)
+        val authenticator = Profile3Authenticator(provider = provider, gson = gson)
+        val interceptor = Profile3Interceptor(authenticator = authenticator, bootstrapTimeoutMillis = timeout)
         val client = OkHttpClient.Builder().addInterceptor(interceptor).addInterceptor(backend).build()
         return client.newCall(request).execute()
     }
@@ -201,6 +221,21 @@ class Profile3InterceptorTest {
     }
 
     @Test
+    fun `RPC capacity 429 preserves the response without recording a shared cooldown`() {
+        val provider = Provider()
+        val body = """{"jsonrpc":"2.0","id":1,"error":{"code":-32005,"message":"capacity exhausted"}}"""
+        val backend = Backend(Answer(status = 429, body = body))
+        executeNetwork(provider, backend).use { response ->
+            assertEquals(429, response.code)
+            assertEquals(body, response.body!!.string())
+        }
+        assertEquals(1, provider.calls)
+        assertEquals(1, backend.sent.size)
+        assertTrue(provider.responses.isEmpty())
+        assertTrue(provider.invalidated.isEmpty())
+    }
+
+    @Test
     fun `failed renewal closes denied response without reusing rejected bearer`() {
         val provider = Provider().apply { failAtCall = 2 }
         val backend = Backend(Answer(401, INVALID, CHALLENGE))
@@ -239,6 +274,175 @@ class Profile3InterceptorTest {
         val backend = Backend(Answer(200))
         assertTrue(runCatching { execute(provider, backend, timeout = 20) }.exceptionOrNull() is IOException)
         assertTrue(backend.sent.isEmpty())
+    }
+
+    @Test
+    fun `cached HTTP leaves admission to the network interceptor`() {
+        val provider = Provider().apply { rejectAdmission = true }
+        val backend = Backend(Answer(200))
+        execute(provider, backend).use { assertEquals(200, it.code) }
+        assertEquals(0, provider.admissions)
+    }
+
+    @Test
+    fun `a denial truncated after a valid JSON prefix does not invalidate the token`() {
+        val provider = Provider()
+        val oversized = INVALID.padEnd(4096) + "trailing"
+        val backend = Backend(Answer(status = 401, body = oversized, challenge = CHALLENGE))
+        execute(provider, backend).use { assertEquals(401, it.code) }
+        assertTrue(provider.invalidated.isEmpty())
+        assertEquals(1, backend.sent.size)
+    }
+
+    private fun executeNetwork(
+        provider: Provider,
+        backend: Interceptor,
+        request: Request = this.request,
+        timeout: Long = 150_000,
+        endpoint: suspend () -> HttpUrl = { "https://infra.test/v1/resource".toHttpUrl() }
+    ): Response {
+        val authenticator = Profile3Authenticator(provider = provider, gson = gson)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val call = Profile3HttpCall(chain = chain, authenticator = authenticator, bootstrapTimeoutMillis = timeout)
+                call.executeNetwork { chain.request().newBuilder().url(endpoint()).build() }
+            }
+            .addInterceptor(backend)
+            .build()
+        return client.newCall(request).execute()
+    }
+
+    @Test
+    fun `network bootstrap and admission failures permit fallback without sending an RPC`() {
+        val providers = listOf(
+            Provider().apply { failAtCall = 1 },
+            Provider().apply { rejectAdmission = true },
+            Provider().apply { waitForever = true }
+        )
+        providers.forEach { provider ->
+            val backend = Backend(Answer(200))
+            val failure = runCatching { executeNetwork(provider, backend, timeout = 20) }.exceptionOrNull()
+            assertTrue(failure is Profile3PreparationException)
+            assertTrue(backend.sent.isEmpty())
+        }
+        val provider = Provider()
+        val backend = Backend(Answer(200))
+        val failure = runCatching {
+            executeNetwork(provider, backend) { throw IOException("Missing endpoint") }
+        }.exceptionOrNull()
+        assertTrue(failure is Profile3PreparationException)
+        assertEquals(0, provider.calls)
+        assertTrue(backend.sent.isEmpty())
+    }
+
+    @Test
+    fun `cancelled bootstrap never permits fallback`() {
+        val provider = Provider().apply { cancelBootstrap = true }
+        val backend = Backend(Answer(200))
+        val failure = runCatching { executeNetwork(provider, backend) }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertFalse(failure is Profile3PreparationException)
+        assertTrue(backend.sent.isEmpty())
+    }
+
+    @Test
+    fun `cancelled HTTP call never permits fallback`() {
+        val provider = Provider()
+        val backend = Backend(Answer(200))
+        val authenticator = Profile3Authenticator(provider = provider, gson = gson)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                chain.call().cancel()
+                val call = Profile3HttpCall(chain = chain, authenticator = authenticator, bootstrapTimeoutMillis = 5_000)
+                call.executeNetwork { chain.request() }
+            }
+            .addInterceptor(backend)
+            .build()
+        val failure = runCatching { client.newCall(request).execute() }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertFalse(failure is Profile3PreparationException)
+        assertTrue(backend.sent.isEmpty())
+    }
+
+    @Test
+    fun `uncached call authenticates resolved endpoint and admits each token attempt`() {
+        val provider = Provider()
+        val backend = Backend(Answer(status = 401, body = INVALID, challenge = CHALLENGE), Answer(200))
+        executeNetwork(provider, backend).close()
+        assertEquals(2, provider.admissions)
+        assertEquals(2, backend.sent.size)
+        assertTrue(backend.sent.all { it.url.toString() == "https://infra.test/v1/resource" })
+        assertEquals(listOf("Bearer opaque-1", "Bearer opaque-2"), backend.sent.map { it.header("Authorization") })
+    }
+
+    @Test
+    fun `network loss and renewal failure never claim that submission was absent`() {
+        val provider = Provider()
+        val backend = Interceptor { throw IOException("Lost response") }
+        val failure = runCatching { executeNetwork(provider, backend) }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertFalse(failure is Profile3PreparationException)
+
+        val renewalProvider = Provider().apply { failAtCall = 2 }
+        val denial = Backend(Answer(status = 401, body = INVALID, challenge = CHALLENGE))
+        val renewalFailure = runCatching { executeNetwork(renewalProvider, denial) }.exceptionOrNull()
+        assertTrue(renewalFailure is IOException)
+        assertFalse(renewalFailure is Profile3PreparationException)
+        assertEquals(1, denial.sent.size)
+        assertTrue(denial.bodies.single().closed)
+    }
+
+    @Test
+    fun `uncached one shot request is admitted once and never replayed`() {
+        val provider = Provider()
+        val backend = Backend(Answer(status = 401, body = INVALID, challenge = CHALLENGE))
+        val body = object : RequestBody() {
+            override fun contentType() = "application/json".toMediaType()
+            override fun isOneShot() = true
+            override fun writeTo(sink: okio.BufferedSink) { sink.writeUtf8("signed-rpc") }
+        }
+        executeNetwork(provider, backend, request.newBuilder().post(body).build()).close()
+        assertEquals(1, backend.sent.size)
+        assertEquals(1, provider.admissions)
+        assertEquals(1, provider.invalidated.size)
+    }
+
+    @Test
+    fun `network authorization checks token origin and cooldown`() = runBlocking {
+        val provider = Provider()
+        val authenticator = Profile3Authenticator(provider = provider, gson = gson)
+        val record = authenticator.authorizeNetwork("https://infra.test/v1/resource".toHttpUrl())
+        assertEquals("opaque-1", record.accessToken)
+        assertEquals(1, provider.admissions)
+        val foreign = runCatching { authenticator.authorizeNetwork("https://foreign.test/".toHttpUrl()) }.exceptionOrNull()
+        assertTrue(foreign is IOException)
+        assertEquals(1, provider.admissions)
+        provider.rejectAdmission = true
+        assertTrue(runCatching { authenticator.authorizeNetwork("https://infra.test/".toHttpUrl()) }.exceptionOrNull() is IOException)
+    }
+
+    @Test
+    fun `bearer denial requires JSON strict body status and exactly one bearer challenge`() = runBlocking {
+        val provider = Provider()
+        val authenticator = Profile3Authenticator(provider = provider, gson = gson)
+        val record = provider.token("https://infra.test/".toHttpUrl())
+        val headers = mapOf("content-type" to listOf("application/json"), "www-authenticate" to listOf(CHALLENGE))
+        authenticator.recordResponse(record, 401, headers, INVALID.toByteArray())
+        assertEquals(listOf(record), provider.invalidated)
+        provider.invalidated.clear()
+        listOf("{broken", "{error:{code:invalid_token}}", INVALID + " trailing", "{}", INVALID + " ".repeat(4096)).forEach { body ->
+            authenticator.recordResponse(record, 401, headers, body.toByteArray())
+        }
+        authenticator.recordResponse(record, 401, headers - "www-authenticate", INVALID.toByteArray())
+        authenticator.recordResponse(record, 401, headers + ("content-type" to listOf("text/html")), INVALID.toByteArray())
+        authenticator.recordResponse(record, 401, headers + ("www-authenticate" to listOf(CHALLENGE, CHALLENGE)), INVALID.toByteArray())
+        authenticator.recordResponse(record, 403, headers, INVALID.toByteArray())
+        assertTrue(provider.invalidated.isEmpty())
+        val limitedHeaders = headers + ("retry-after" to listOf("17"))
+        authenticator.recordResponse(record, 429, limitedHeaders, null)
+        authenticator.recordResponse(record, 503, headers, null)
+        assertEquals(listOf(429, 503), provider.responses)
+        assertEquals(listOf("17", null), provider.retryAfterValues)
     }
 
     private companion object {

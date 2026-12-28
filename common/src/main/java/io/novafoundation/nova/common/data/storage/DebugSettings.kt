@@ -1,5 +1,6 @@
 package io.novafoundation.nova.common.data.storage
 
+import kotlinx.coroutines.flow.flowOf
 import io.novafoundation.nova.common.BuildConfig
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
@@ -39,9 +40,30 @@ class DebugSettings @Inject constructor(private val preferences: Preferences) {
         preferences.putBoolean(CLAIM_BUTTON_KEY, enabled)
     }
 
+    fun changeNowSimulation(): ChangeNowSimulation {
+        if (!BuildConfig.DEBUG) return ChangeNowSimulation.DISABLED
+        return mapChangeNowSimulation(preferences.getString(CHANGE_NOW_SIMULATION_KEY))
+    }
+
+    fun observeChangeNowSimulation(): Flow<ChangeNowSimulation> {
+        if (!BuildConfig.DEBUG) return flowOf(ChangeNowSimulation.DISABLED)
+        return preferences.stringFlow(CHANGE_NOW_SIMULATION_KEY).map(::mapChangeNowSimulation)
+    }
+
+    fun setChangeNowSimulation(scenario: ChangeNowSimulation) {
+        check(BuildConfig.DEBUG)
+        check(scenario in ChangeNowSimulation.selectable)
+        preferences.putString(CHANGE_NOW_SIMULATION_KEY, scenario.storageKey)
+    }
+
+    private fun mapChangeNowSimulation(value: String?): ChangeNowSimulation {
+        return ChangeNowSimulation.selectable.firstOrNull { it.storageKey == value } ?: ChangeNowSimulation.DISABLED
+    }
+
     private companion object {
         const val NODE_LOGS_KEY = "debug.nodeLogs.disabled"
         const val CLAIM_KEY = "debug.bittensor.claim.dryRun"
         const val CLAIM_BUTTON_KEY = "debug.bittensor.claim.alwaysEnabled"
+        const val CHANGE_NOW_SIMULATION_KEY = "debug.changeNow.simulation"
     }
 }

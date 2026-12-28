@@ -1,5 +1,6 @@
 package io.novafoundation.nova.feature_wallet_impl.data.network.blockchain.assets.transfers
 
+import io.novafoundation.nova.feature_wallet_api.domain.TransferPurpose
 import io.novafoundation.nova.feature_account_api.data.extrinsic.ExtrinsicSubmission
 import io.novafoundation.nova.feature_account_api.data.model.Fee
 import io.novafoundation.nova.feature_wallet_api.data.network.blockhain.assets.tranfers.AssetTransfer
@@ -28,7 +29,8 @@ open class UnsupportedAssetTransfers : AssetTransfers {
 
     override suspend fun performTransferAndAwaitExecution(
         transfer: WeightedAssetTransfer,
-        coroutineScope: CoroutineScope
+        coroutineScope: CoroutineScope,
+        purpose: TransferPurpose
     ): Result<TransactionExecution> {
         return Result.failure(UnsupportedOperationException("Unsupported"))
     }

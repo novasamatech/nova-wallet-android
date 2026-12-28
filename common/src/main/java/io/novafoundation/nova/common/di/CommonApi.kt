@@ -18,6 +18,7 @@ import io.novafoundation.nova.common.data.network.HttpExceptionHandler
 import io.novafoundation.nova.common.data.network.NetworkApiCreator
 import io.novafoundation.nova.common.data.network.coingecko.CoinGeckoLinkParser
 import io.novafoundation.nova.common.data.network.rpc.SocketSingleRequestExecutor
+import io.novafoundation.nova.common.data.network.rpc.SocketServiceFactory
 import io.novafoundation.nova.common.data.providers.deviceid.DeviceIdProvider
 import io.novafoundation.nova.common.data.repository.AssetsIconModeRepository
 import io.novafoundation.nova.common.data.repository.AssetsViewModeRepository
@@ -37,6 +38,7 @@ import io.novafoundation.nova.common.interfaces.FileProvider
 import io.novafoundation.nova.common.mixin.actionAwaitable.ActionAwaitableMixin
 import io.novafoundation.nova.common.mixin.api.CustomDialogDisplayer
 import io.novafoundation.nova.common.mixin.api.NetworkStateMixin
+import io.novafoundation.nova.common.mixin.retry.RetryMixin
 import io.novafoundation.nova.common.mixin.condition.ConditionMixinFactory
 import io.novafoundation.nova.common.mixin.copy.CopyTextLauncher
 import io.novafoundation.nova.common.mixin.hints.ResourcesHintsMixinFactory
@@ -112,6 +114,8 @@ interface CommonApi {
 
     val listChooserMixinFactory: ListChooserMixin.Factory
 
+    val retryMixinFactory: RetryMixin.Factory
+
     val partialRetriableMixinFactory: PartialRetriableMixin.Factory
 
     val automaticInteractionGate: AutomaticInteractionGate
@@ -185,6 +189,8 @@ interface CommonApi {
     fun provideJsonMapper(): Gson
 
     fun socketServiceCreator(): SocketService
+
+    fun socketServiceFactory(): SocketServiceFactory
 
     fun provideSocketSingleRequestExecutor(): SocketSingleRequestExecutor
 

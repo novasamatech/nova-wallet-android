@@ -39,7 +39,7 @@ class NativeAssetHistory(
             add(TransferExtractor().asSource())
 
             if (chain.swap.assetConversionSupported()) {
-                Source.Known.Id.ASSET_CONVERSION_SWAP.asSource()
+                add(Source.Known.Id.ASSET_CONVERSION_SWAP.asSource())
             }
 
             if (chain.swap.hydraDxSupported()) {
@@ -68,6 +68,17 @@ class NativeAssetHistory(
 
             val call = extrinsicVisit.call
             if (!call.isTransfer(runtime)) return null
+
+            if (!extrinsicVisit.success) {
+                // A failed call has no transfer event. transfer_all also has no signed amount.
+                val amount = call.arguments["value"] ?: return null
+                return RealtimeHistoryUpdate.Type.Transfer(
+                    senderId = extrinsicVisit.origin,
+                    recipientId = bindAccountIdentifier(call.arguments["dest"]),
+                    amountInPlanks = bindNumber(amount),
+                    chainAsset = chainAsset,
+                )
+            }
 
             val transferEvent = extrinsicVisit.events.findEvent(Modules.BALANCES, "Transfer") ?: return null
             val (_, toRaw, amountRaw) = transferEvent.arguments

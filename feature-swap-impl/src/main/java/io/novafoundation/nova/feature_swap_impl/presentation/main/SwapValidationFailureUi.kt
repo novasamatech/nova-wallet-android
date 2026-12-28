@@ -34,6 +34,13 @@ import io.novafoundation.nova.runtime.multiNetwork.chain.model.Chain
 import java.math.BigDecimal
 import java.math.BigInteger
 
+// ValidationExecutor.resumeFlow normally skips all remaining checks. An acknowledged warning only clears that warning.
+internal fun <P> ValidationFlowActions<P>.recheckOnProceed(recheck: () -> Unit): ValidationFlowActions<P> {
+    return object : ValidationFlowActions<P> by this {
+        override fun resumeFlow(modifyPayload: ((P) -> P)?) = recheck()
+    }
+}
+
 fun mapSwapValidationFailureToUI(
     resourceManager: ResourceManager,
     status: ValidationStatus.NotValid<SwapValidationFailure>,
@@ -67,6 +74,10 @@ fun mapSwapValidationFailureToUI(
         NonPositiveAmount -> handleNonPositiveAmount(resourceManager).asDefault()
 
         NotEnoughLiquidity -> TitleAndMessage(resourceManager.getString(R.string.swap_not_enought_liquidity_failure), second = null).asDefault()
+
+        SwapValidationFailure.RegionUnavailable -> TitleAndMessage(resourceManager.getString(R.string.swap_region_unavailable), second = null).asDefault()
+
+        SwapValidationFailure.QuoteUnavailable -> TitleAndMessage(resourceManager.getString(R.string.swap_quote_failed), second = null).asDefault()
 
         is SwapValidationFailure.AmountBelowPoolTradeMinimum -> handlePoolTradeMinimum(reason, resourceManager)
 
