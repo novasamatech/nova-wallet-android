@@ -202,6 +202,8 @@ class SwapExecutionViewModelTest {
         ArchTaskExecutor.getInstance().setDelegate(object : TaskExecutor() {
             override fun executeOnDiskIO(runnable: Runnable) = runnable.run()
             override fun postToMainThread(runnable: Runnable) = runnable.run()
+
+            // Always returning true would hide LiveData.setValue calls from a background thread.
             override fun isMainThread() = Thread.currentThread() === mainThread
         })
         whenever(operationLoader.state(any())).thenReturn(flowOf(state))
@@ -811,6 +813,8 @@ class SwapExecutionViewModelTest {
             executionAnalytics = executionAnalytics,
         )
         try {
+            // Let init run up to its first suspension, as it does with Main.immediate in the app.
+            runCurrent()
             block(viewModel)
         } finally {
             viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
