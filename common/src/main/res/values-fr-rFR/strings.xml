@@ -2545,8 +2545,8 @@
     <string name="gift_create_pending_message">Votre cadeau apparaîtra dans Cadeaux une fois le transfert confirmé.</string>
     <string name="gift_fee_changed">Les frais réseau ou le solde disponible ont changé. Vérifiez le cadeau mis à jour avant de confirmer à nouveau.</string>
     <string name="gift_fee_changed_title">Les frais réseau ont changé</string>
-    <string name="gift_funding_failed_message">Le cadeau n’a pas pu être créé. Veuillez réessayer.</string>
-    <string name="gift_funding_failed_title">Échec de la transaction</string>
+    <string name="gift_funding_failed_message">Nous n’avons pas pu confirmer ce cadeau. Attendez quelques minutes, puis ouvrez Cadeaux pour vérifier avant de réessayer.</string>
+    <string name="gift_funding_failed_title">Cadeau non confirmé</string>
     <string name="gift_transaction_pending_title">Cela prend plus de temps que prévu</string>
     <string name="swap_account_ledger">Ce portefeuille est connecté à Ledger, ses comptes sont donc ajoutés depuis l’appareil. Ajoutez un compte pour %1$s dans les détails du portefeuille, ou passez à un autre portefeuille pour %2$s.</string>
     <string name="swap_account_missing_title">Aucun compte %s dans ce portefeuille</string>

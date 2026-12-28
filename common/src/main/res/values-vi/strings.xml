@@ -2531,8 +2531,8 @@
     <string name="gift_create_pending_message">Quà tặng của bạn sẽ xuất hiện trong mục Quà tặng sau khi giao dịch chuyển tiền được xác nhận.</string>
     <string name="gift_fee_changed">Phí mạng hoặc số dư khả dụng đã thay đổi. Hãy xem lại thông tin quà tặng đã cập nhật trước khi xác nhận lại.</string>
     <string name="gift_fee_changed_title">Phí mạng đã thay đổi</string>
-    <string name="gift_funding_failed_message">Không thể tạo quà tặng. Vui lòng thử lại.</string>
-    <string name="gift_funding_failed_title">Giao dịch thất bại</string>
+    <string name="gift_funding_failed_message">Chúng tôi không thể xác nhận món quà này. Hãy đợi vài phút, sau đó mở mục Quà để kiểm tra trước khi thử lại.</string>
+    <string name="gift_funding_failed_title">Quà chưa được xác nhận</string>
     <string name="gift_transaction_pending_title">Mất nhiều thời gian hơn bình thường</string>
     <string name="swap_account_ledger">Ví này được kết nối với Ledger, vì vậy các tài khoản của ví được thêm từ thiết bị. Thêm tài khoản cho %1$s trong phần chi tiết ví hoặc chuyển sang ví khác để %2$s.</string>
     <string name="swap_account_missing_title">Ví này không có tài khoản %s</string>

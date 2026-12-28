@@ -2573,8 +2573,8 @@
     <string name="gift_create_pending_message">Twój prezent pojawi się w sekcji Prezenty po potwierdzeniu transferu.</string>
     <string name="gift_fee_changed">Opłata sieciowa lub dostępne saldo uległy zmianie. Przed ponownym potwierdzeniem sprawdź zaktualizowany prezent.</string>
     <string name="gift_fee_changed_title">Zmieniono opłatę sieciową</string>
-    <string name="gift_funding_failed_message">Nie udało się utworzyć prezentu. Spróbuj ponownie.</string>
-    <string name="gift_funding_failed_title">Transakcja nie powiodła się</string>
+    <string name="gift_funding_failed_message">Nie udało się potwierdzić tego prezentu. Odczekaj kilka minut, a następnie otwórz sekcję Prezenty i sprawdź go, zanim spróbujesz ponownie.</string>
+    <string name="gift_funding_failed_title">Prezent niepotwierdzony</string>
     <string name="gift_transaction_pending_title">Trwa to dłużej niż zwykle</string>
     <string name="swap_account_ledger">Ten portfel jest połączony z Ledgerem, więc jego konta są dodawane z urządzenia. Dodaj konto dla %1$s w szczegółach portfela lub przełącz się na inny portfel, aby %2$s.</string>
     <string name="swap_account_missing_title">Brak konta %s w tym portfelu</string>

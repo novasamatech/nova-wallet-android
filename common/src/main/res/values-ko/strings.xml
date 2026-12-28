@@ -2531,8 +2531,8 @@
     <string name="gift_create_pending_message">전송이 확인되면 선물이 선물 목록에 표시됩니다.</string>
     <string name="gift_fee_changed">네트워크 수수료 또는 사용 가능한 잔액이 변경되었습니다. 다시 확인하기 전에 업데이트된 선물 정보를 검토하세요.</string>
     <string name="gift_fee_changed_title">네트워크 수수료 변경됨</string>
-    <string name="gift_funding_failed_message">선물을 생성할 수 없습니다. 다시 시도해 주세요.</string>
-    <string name="gift_funding_failed_title">거래 실패</string>
+    <string name="gift_funding_failed_message">이 선물을 확인할 수 없습니다. 다시 시도하기 전에 몇 분 정도 기다린 후 선물 목록을 열어 확인하세요.</string>
+    <string name="gift_funding_failed_title">선물이 확인되지 않음</string>
     <string name="gift_transaction_pending_title">평소보다 오래 걸리는 중</string>
     <string name="swap_account_ledger">이 지갑은 Ledger에 연결되어 있으므로 계정이 기기에서 추가됩니다. 지갑 세부 정보에서 %1$s 계정을 추가하거나, 다른 지갑으로 전환하여 %2$s하세요.</string>
     <string name="swap_account_missing_title">이 지갑에 %s 계정 없음</string>

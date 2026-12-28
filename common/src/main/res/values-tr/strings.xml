@@ -2545,8 +2545,8 @@
     <string name="gift_create_pending_message">Transfer onaylandığında hediyeniz Hediyeler bölümünde görünecek.</string>
     <string name="gift_fee_changed">Ağ ücreti veya kullanılabilir bakiye değişti. Yeniden onaylamadan önce güncellenen hediye bilgilerini inceleyin.</string>
     <string name="gift_fee_changed_title">Ağ ücreti değişti</string>
-    <string name="gift_funding_failed_message">Hediye oluşturulamadı. Lütfen tekrar deneyin.</string>
-    <string name="gift_funding_failed_title">İşlem başarısız oldu</string>
+    <string name="gift_funding_failed_message">Bu hediyeyi doğrulayamadık. Birkaç dakika bekleyin, ardından tekrar denemeden önce Hediyeler bölümünü açıp kontrol edin.</string>
+    <string name="gift_funding_failed_title">Hediye doğrulanamadı</string>
     <string name="gift_transaction_pending_title">Her zamankinden uzun sürüyor</string>
     <string name="swap_account_ledger">Bu cüzdan Ledger\'a bağlıdır; bu nedenle hesapları cihazdan eklenir. Cüzdan ayrıntılarında %1$s için bir hesap ekleyin veya %2$s için başka bir cüzdana geçin.</string>
     <string name="swap_account_missing_title">Bu cüzdanda %s hesabı yok</string>

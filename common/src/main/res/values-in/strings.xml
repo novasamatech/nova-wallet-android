@@ -2531,8 +2531,8 @@
     <string name="gift_create_pending_message">Hadiah Anda akan muncul di Hadiah setelah transfer dikonfirmasi.</string>
     <string name="gift_fee_changed">Biaya jaringan atau saldo yang tersedia berubah. Tinjau kembali hadiah yang diperbarui sebelum mengonfirmasi lagi.</string>
     <string name="gift_fee_changed_title">Biaya jaringan berubah</string>
-    <string name="gift_funding_failed_message">Hadiah tidak dapat dibuat. Silakan coba lagi.</string>
-    <string name="gift_funding_failed_title">Transaksi gagal</string>
+    <string name="gift_funding_failed_message">Kami tidak dapat mengonfirmasi hadiah ini. Tunggu beberapa menit, lalu buka Hadiah untuk memeriksanya sebelum mencoba lagi.</string>
+    <string name="gift_funding_failed_title">Hadiah belum dikonfirmasi</string>
     <string name="gift_transaction_pending_title">Memerlukan waktu lebih lama dari biasanya</string>
     <string name="swap_account_ledger">Dompet ini terhubung ke Ledger, sehingga akunnya ditambahkan dari perangkat. Tambahkan akun untuk %1$s di detail dompet, atau beralih ke dompet lain untuk %2$s.</string>
     <string name="swap_account_missing_title">Tidak ada akun %s di dompet ini</string>

@@ -2531,8 +2531,8 @@
     <string name="gift_create_pending_message">送金が確認されると、ギフトに表示されます。</string>
     <string name="gift_fee_changed">ネットワーク手数料または利用可能残高が変更されました。再度確認する前に、更新されたギフトを確認してください。</string>
     <string name="gift_fee_changed_title">ネットワーク手数料が変更されました</string>
-    <string name="gift_funding_failed_message">ギフトを作成できませんでした。もう一度お試しください。</string>
-    <string name="gift_funding_failed_title">トランザクションに失敗しました</string>
+    <string name="gift_funding_failed_message">この贈り物を確認できませんでした。再度試す前に、数分待ってから「贈り物」を開いて確認してください。</string>
+    <string name="gift_funding_failed_title">贈り物は未確認です</string>
     <string name="gift_transaction_pending_title">通常より時間がかかっています</string>
     <string name="swap_account_ledger">このウォレットはLedgerに接続されているため、アカウントはデバイスから追加されます。ウォレットの詳細で%1$s用のアカウントを追加するか、別のウォレットに切り替えて%2$sしてください。</string>
     <string name="swap_account_missing_title">このウォレットに%sアカウントがありません</string>

@@ -2545,8 +2545,8 @@
     <string name="gift_create_pending_message">Seu presente aparecerá em Presentes assim que a transferência for confirmada.</string>
     <string name="gift_fee_changed">A taxa da rede ou o saldo disponível mudou. Revise o presente atualizado antes de confirmar novamente.</string>
     <string name="gift_fee_changed_title">A taxa da rede mudou</string>
-    <string name="gift_funding_failed_message">Não foi possível criar o presente. Tente novamente.</string>
-    <string name="gift_funding_failed_title">A transação falhou</string>
+    <string name="gift_funding_failed_message">Não foi possível confirmar este presente. Aguarde alguns minutos e abra Presentes para verificar antes de tentar novamente.</string>
+    <string name="gift_funding_failed_title">Presente não confirmado</string>
     <string name="gift_transaction_pending_title">Está demorando mais que o normal</string>
     <string name="swap_account_ledger">Esta carteira está conectada ao Ledger, então as contas são adicionadas a partir do dispositivo. Adicione uma conta para %1$s nos detalhes da carteira ou mude para outra carteira para %2$s.</string>
     <string name="swap_account_missing_title">Nenhuma conta %s nesta carteira</string>

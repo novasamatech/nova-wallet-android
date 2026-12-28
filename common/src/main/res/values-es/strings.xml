@@ -2545,8 +2545,8 @@
     <string name="gift_create_pending_message">Tu regalo aparecerá en Regalos cuando se confirme la transferencia.</string>
     <string name="gift_fee_changed">La comisión de red o el saldo disponible han cambiado. Revisa el regalo actualizado antes de volver a confirmar.</string>
     <string name="gift_fee_changed_title">La comisión de red ha cambiado</string>
-    <string name="gift_funding_failed_message">No se pudo crear el regalo. Inténtalo de nuevo.</string>
-    <string name="gift_funding_failed_title">Transacción fallida</string>
+    <string name="gift_funding_failed_message">No pudimos confirmar este regalo. Espera unos minutos y luego abre Regalos para comprobarlo antes de volver a intentarlo.</string>
+    <string name="gift_funding_failed_title">Regalo no confirmado</string>
     <string name="gift_transaction_pending_title">Está tardando más de lo habitual</string>
     <string name="swap_account_ledger">Esta wallet está conectada a Ledger, por lo que sus cuentas se añaden desde el dispositivo. Añade una cuenta para %1$s en los detalles de la wallet o cambia a otra wallet para %2$s.</string>
     <string name="swap_account_missing_title">No hay ninguna cuenta de %s en esta wallet</string>

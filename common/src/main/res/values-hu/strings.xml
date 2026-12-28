@@ -2545,8 +2545,8 @@
     <string name="gift_create_pending_message">Az ajándék az átutalás megerősítése után jelenik meg az Ajándékok között.</string>
     <string name="gift_fee_changed">A hálózati díj vagy az elérhető egyenleg megváltozott. A megerősítés előtt tekintse át a frissített ajándékot.</string>
     <string name="gift_fee_changed_title">A hálózati díj megváltozott</string>
-    <string name="gift_funding_failed_message">Az ajándékot nem sikerült létrehozni. Próbálja újra.</string>
-    <string name="gift_funding_failed_title">A tranzakció sikertelen</string>
+    <string name="gift_funding_failed_message">Nem tudtuk megerősíteni ezt az ajándékot. Várjon néhány percet, majd újrapróbálkozás előtt nyissa meg az Ajándékok részt, és ellenőrizze.</string>
+    <string name="gift_funding_failed_title">Az ajándék nincs megerősítve</string>
     <string name="gift_transaction_pending_title">A szokásosnál tovább tart</string>
     <string name="swap_account_ledger">Ez a tárca Ledgerhez csatlakozik, ezért a fiókjai az eszközről kerülnek hozzáadásra. Adjon hozzá egy %1$s-fiókot a tárca részleteinél, vagy váltson másik tárcára a(z) %2$s művelethez.</string>
     <string name="swap_account_missing_title">Nincs %s-fiók ebben a tárcában</string>

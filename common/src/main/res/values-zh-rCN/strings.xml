@@ -2531,8 +2531,8 @@
     <string name="gift_create_pending_message">转账确认后，您的礼物将显示在“礼物”中。</string>
     <string name="gift_fee_changed">网络费用或可用余额已更改。在再次确认之前，请检查更新后的礼物信息。</string>
     <string name="gift_fee_changed_title">网络费用已更改</string>
-    <string name="gift_funding_failed_message">无法创建礼物。请重试。</string>
-    <string name="gift_funding_failed_title">交易失败</string>
+    <string name="gift_funding_failed_message">我们无法确认此礼物。请等待几分钟，然后打开“礼物”查看，再决定是否重试。</string>
+    <string name="gift_funding_failed_title">礼物未确认</string>
     <string name="gift_transaction_pending_title">处理时间比平时更长</string>
     <string name="swap_account_ledger">此钱包已连接到 Ledger，因此其账户会从设备中添加。请在钱包详情中为 %1$s 添加账户，或切换到其他钱包以%2$s。</string>
     <string name="swap_account_missing_title">此钱包中没有 %s 账户</string>

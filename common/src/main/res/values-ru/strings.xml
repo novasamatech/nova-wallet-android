@@ -2573,8 +2573,8 @@
     <string name="gift_create_pending_message">Ваш подарок появится в разделе «Подарки» после подтверждения перевода.</string>
     <string name="gift_fee_changed">Комиссия сети или доступный баланс изменились. Перед повторным подтверждением проверьте обновлённые данные подарка.</string>
     <string name="gift_fee_changed_title">Комиссия сети изменилась</string>
-    <string name="gift_funding_failed_message">Не удалось создать подарок. Повторите попытку.</string>
-    <string name="gift_funding_failed_title">Транзакция не выполнена</string>
+    <string name="gift_funding_failed_message">Не удалось подтвердить подарок. Подождите несколько минут, затем откройте раздел «Подарки» и проверьте его, прежде чем пробовать снова.</string>
+    <string name="gift_funding_failed_title">Подарок не подтверждён</string>
     <string name="gift_transaction_pending_title">Это занимает больше времени, чем обычно</string>
     <string name="swap_account_ledger">Этот кошелёк подключён к Ledger, поэтому его аккаунты добавляются с устройства. Добавьте аккаунт для %1$s в настройках кошелька или переключитесь на другой кошелёк, чтобы %2$s.</string>
     <string name="swap_account_missing_title">В этом кошельке нет аккаунта %s</string>
