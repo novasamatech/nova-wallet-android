@@ -82,8 +82,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -198,10 +198,13 @@ class SwapExecutionViewModelTest {
 
     @Before
     fun setup() {
+        val mainThread = Thread.currentThread()
         ArchTaskExecutor.getInstance().setDelegate(object : TaskExecutor() {
             override fun executeOnDiskIO(runnable: Runnable) = runnable.run()
             override fun postToMainThread(runnable: Runnable) = runnable.run()
-            override fun isMainThread() = true
+
+            // Always returning true would hide LiveData.setValue calls from a background thread.
+            override fun isMainThread() = Thread.currentThread() === mainThread
         })
         whenever(operationLoader.state(any())).thenReturn(flowOf(state))
         whenever(feeLoaderMixinFactory.create<SwapFee, FeeDisplay>(any(), any(), any(), any(), any())).thenReturn(feeMixin)
@@ -785,7 +788,8 @@ class SwapExecutionViewModelTest {
         stepIndex: Int = 0,
         block: suspend (SwapExecutionViewModel) -> Unit,
     ) {
-        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        // Validation resumes from Dispatchers.Default. An unconfined Main would continue on that worker and race with the clicks below.
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val savedState = if (status == Status.NEW) {
             SwapExecutionSavedState(status = status)
         } else {
@@ -809,6 +813,8 @@ class SwapExecutionViewModelTest {
             executionAnalytics = executionAnalytics,
         )
         try {
+            // Let init run up to its first suspension, as it does with Main.immediate in the app.
+            runCurrent()
             block(viewModel)
         } finally {
             viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
