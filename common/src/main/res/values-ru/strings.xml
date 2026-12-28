@@ -2607,7 +2607,7 @@
     <string name="swap_external_payout_stage">Отправка на ваш адрес</string>
     <string name="swap_external_refund_pending_amount">ChangeNOW сообщил о возврате средств. Сумма пока недоступна.</string>
     <string name="swap_external_refunded">Средства возвращены</string>
-    <string name="swap_external_refunded_amount">ChangeNOW не удалось завершить обмен и вернуть %s на ваш счёт.</string>
+    <string name="swap_external_refunded_amount">ChangeNOW не удалось завершить обмен. %s возвращено на ваш счёт.</string>
     <string name="swap_external_slippage_description">Ваш кошелёк проверяет обновлённую котировку с учётом этого допуска. Все ончейн-обмены в маршруте также используют его. Обмен выполняется по плавающему курсу, поэтому итоговая сумма, которую вы получите, может отличаться от расчётной.</string>
     <string name="swap_external_view_token">Посмотреть %s</string>
     <string name="swap_floating_rate_description">Расчётный курс ChangeNOW с учётом комиссий</string>

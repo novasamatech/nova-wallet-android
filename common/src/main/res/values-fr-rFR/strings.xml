@@ -2601,7 +2601,7 @@
     <string name="swap_history_not_started">Non commencé</string>
     <string name="swap_history_not_submitted">Non soumis</string>
     <string name="swap_history_on_chain_filter">Échanges on-chain</string>
-    <string name="swap_history_on_hold">En attente</string>
+    <string name="swap_history_on_hold">Suspendu</string>
     <string name="swap_history_order_attempt">Tentative de commande</string>
     <string name="swap_history_order_missing">Cet échange n’est plus disponible.</string>
     <string name="swap_history_origin_executed">Exécuté sur le réseau expéditeur</string>

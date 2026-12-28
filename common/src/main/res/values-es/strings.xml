@@ -2608,7 +2608,7 @@
     <string name="swap_history_paid">Pagado</string>
     <string name="swap_history_pair">%1$s → %2$s</string>
     <string name="swap_history_partially_completed">Completado parcialmente</string>
-    <string name="swap_history_payout_transaction">Transacción de pago</string>
+    <string name="swap_history_payout_transaction">Transacción a tu dirección</string>
     <string name="swap_history_provider_deposit_transaction">Transacción de depósito informada por ChangeNOW</string>
     <string name="swap_history_received">Recibido</string>
     <string name="swap_history_receiving_block">Bloque de recepción</string>

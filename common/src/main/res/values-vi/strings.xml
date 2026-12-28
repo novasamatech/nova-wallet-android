@@ -2569,7 +2569,7 @@
     <string name="swap_external_slippage_description">Ví của bạn sẽ kiểm tra báo giá đã cập nhật theo mức dung sai này. Mọi giao dịch hoán đổi on-chain trong lộ trình cũng sử dụng mức này. Sàn giao dịch áp dụng tỷ giá thả nổi, vì vậy số tiền cuối cùng bạn nhận được có thể khác với ước tính.</string>
     <string name="swap_external_view_token">Xem %s</string>
     <string name="swap_floating_rate_description">Tỷ giá ước tính của ChangeNOW, đã bao gồm phí</string>
-    <string name="swap_high_tolerance_warning">Với mức dung sai trượt giá cao, ví của bạn có thể chấp nhận báo giá kém выгод hơn.</string>
+    <string name="swap_high_tolerance_warning">Với mức dung sai trượt giá cao, ví của bạn có thể chấp nhận báo giá kém thuận lợi hơn.</string>
     <string name="swap_history_active_description">Lịch sử, giao dịch hoán đổi đang diễn ra</string>
     <string name="swap_history_awaiting_execution">Đang chờ thực hiện</string>
     <string name="swap_history_delivery_failed">Giao dịch không thể được chuyển đến mạng nhận</string>

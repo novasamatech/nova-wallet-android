@@ -2639,7 +2639,7 @@
     <string name="swap_remaining_below_minimum">사용 가능한 입금액이 거래소의 최소 한도보다 적습니다. 입금액은 전송되지 않았습니다.</string>
     <string name="swap_remaining_credit">%2$s에서 %1$s 수령</string>
     <string name="swap_remaining_review">계속하기 전에 남은 스왑을 검토하세요. 완료된 단계는 반복되지 않습니다.</string>
-    <string name="swap_remaining_unavailable">남은 스왑을 이용할 수 없습니다. 스왑 기록에서 거래소를 다시 검토하세요.</string>
+    <string name="swap_remaining_unavailable">남은 스왑을 이용할 수 없습니다. 스왑 기록에서 해당 교환을 다시 확인하세요.</string>
     <string name="swap_review_wallet_changed">선택한 지갑이 변경되었습니다. 돌아가서 스왑을 다시 검토하세요.</string>
     <string name="swap_route_external_note">이 환율은 ChangeNOW의 예상치이며 수수료가 포함되어 있습니다. 최종 금액은 스왑이 완료되면 확인할 수 있습니다.</string>
     <string name="swap_route_external_terms">ChangeNOW 이용 약관</string>
